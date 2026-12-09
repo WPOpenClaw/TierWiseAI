@@ -7,7 +7,8 @@ patch series, pinned to llama.cpp `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`,
 that the planner can use. The full write-up is [docs/REPORT.md](docs/REPORT.md).
 Where things stand is [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md),
-[CHANGELOG.md](CHANGELOG.md), and [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
+[CHANGELOG.md](CHANGELOG.md), [REPRODUCIBILITY.md](REPRODUCIBILITY.md),
+and the file map [INDEX.md](INDEX.md).
 The verified RTX 3060 Laptop 3-way numbers are in
 [docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md).
 The technical whitepaper is [docs/WHITEPAPER.md](docs/WHITEPAPER.md).
@@ -181,8 +182,10 @@ LLAMA_MOE_CACHE_TRACE=serve.trace ./build/bin/llama-server ...
 tierwise profile learn --trace serve.trace --plan plan.json --idle -o proposal.json
 ```
 
-Prompt packs for physics and code are in `src/tierwiseai/prompts/`. They are
-short original prompts, not a benchmark corpus.
+Prompt packs live in `src/tierwiseai/prompts/`: `physics`, `code`,
+`agentic_tools`, `sysadmin_devops`, `long_context_rag`, and `writing_general`.
+They are original prompts, not a benchmark corpus. `long_context_rag` is the
+long prefill pack. The file map is [INDEX.md](INDEX.md).
 
 ## Command shape
 
@@ -210,7 +213,7 @@ are in [docs/HEATMAPS.md](docs/HEATMAPS.md).
 ```
 src/tierwiseai/          Python package and the `tierwise` CLI
 src/tierwiseai/data/     versioned spec table and mock probe fixtures
-src/tierwiseai/prompts/  sample physics and code prompt sets
+src/tierwiseai/prompts/  physics, code, agentic, sysadmin, long-context, writing
 docs/                    architecture, heatmaps, whitepaper, concentration, discrepancies
 tests/                   parsers, planner, synthetic GGUF, mock CLI
 ```

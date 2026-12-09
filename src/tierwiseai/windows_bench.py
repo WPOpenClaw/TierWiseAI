@@ -7,10 +7,45 @@ flags are dropped instead of failing the run.
 
 from __future__ import annotations
 
+import json
 import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Iterable
 
+from tierwiseai.heatmap import (
+    HeatmapError,
+    build_heatmap,
+    load_heatmap,
+    place_experts,
+    tiers_from_hardware,
+)
+from tierwiseai.prompt_packs import PROMPT_PACKS
 from tierwiseai.textio import read_json, read_text
+from tierwiseai.trace import TraceError, read_trace
+
+# Same shape as heatmap._DOMAIN. Trace file stems use it so a bench log is not a domain.
+_DOMAIN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+_LLAMA_VERSION = re.compile(r"version:\s*(\d+)\s*\(([0-9a-fA-F]+)\)", re.IGNORECASE)
+_LLAMA_BUILD_TAG = re.compile(r"\bb\d{3,}\b")
+_COMMIT = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_TRACE_PREFIXES = ("trace-", "router-", "mct1-")
+_NESTED_TRACE_SUFFIXES = {".jsonl", ".csv", ".tsv", ".txt", ".trace", ".mct1", ".log"}
+_TOP_EXPERTS = 8
+_DOMAIN_ROW_FIELDS = (
+    "model",
+    "mode",
+    "status",
+    "wall_s",
+    "prompt_tokens_per_second",
+    "gen_tokens_per_second",
+    "vram_peak_mib",
+    "host_fallback_seen",
+    "spill_inferred",
+    "expert_us_estimate",
+    "exit_code",
+)
 
 _PROMPT_TPS = re.compile(
     r"prompt eval time =.*?([\d.]+)\s+tokens per second",
@@ -419,7 +454,438 @@ def expert_us_estimate(plan: dict) -> float | None:
     return float(sum(layer.get("time_us") or 0.0 for layer in layers))
 
 
-def render_summary(rows: list[dict], *, patches: dict, notes: list[str] | None = None) -> str:
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def normalize_commit(value: str | None) -> str | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    token = text.split()[0]
+    if _COMMIT.fullmatch(token):
+        return token.lower()
+    return None
+
+
+def normalize_runner(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return text or None
+
+
+def parse_llama_version(text: str) -> str | None:
+    """Pull a llama.cpp version line out of ``--version`` text.
+
+    Recognizes ``version: 13104 (abcdef0)`` and a build tag such as ``b13104``.
+    Other text is not stored, so a usage error does not become a version.
+    """
+    if not text:
+        return None
+    match = _LLAMA_VERSION.search(text)
+    if match:
+        return f"{match.group(1)} ({match.group(2)})"
+    tag = _LLAMA_BUILD_TAG.search(text)
+    if tag:
+        return tag.group(0)
+    return None
+
+
+def patched_capabilities(help_text: str, list_devices: str = "") -> dict[str, bool]:
+    """Which TierWiseAI patch features this binary's text actually shows.
+
+    ``pci=`` is printed by ``--list-devices`` on the patched binary, not by
+    ``--help``, so the device listing is consulted for that one flag. The
+    other three are strings the help text would have to mention. A stock zip
+    is false on all four. This does not invent a capability the text lacks.
+    """
+    help_text = help_text or ""
+    folded = help_text.lower()
+    devices = list_devices or ""
+    return {
+        "pci_listing": ("pci=" in devices) or ("pci=" in help_text),
+        "moe_cache_seed": "--moe-cache-seed" in help_text,
+        "host_fallback": (
+            "GGML_GPU_HOST_FALLBACK" in help_text
+            or "LLAMA_GPU_NO_HOST_FALLBACK" in help_text
+            or "host fallback" in folded
+            or "no-host-fallback" in folded
+        ),
+        "hot_cold_tensors": (
+            "weight.cold" in folded
+            or "hot/cold" in folded
+            or "hot-cold" in folded
+            or "ffn_exps_cold" in folded
+            or "exps.weight.cold" in folded
+        ),
+    }
+
+
+def ram_gib(hardware: dict | None) -> float | None:
+    if not hardware:
+        return None
+    total = (hardware.get("ram") or {}).get("total_bytes")
+    if total is None:
+        return None
+    try:
+        value = int(total)
+    except (TypeError, ValueError):
+        return None
+    return round(value / (1024 ** 3), 2)
+
+
+def gpu_summary(hardware: dict | None) -> list[dict]:
+    if not hardware:
+        return []
+    summary = []
+    for gpu in hardware.get("gpus") or []:
+        summary.append(
+            {
+                "name": gpu.get("name"),
+                "vendor": gpu.get("vendor"),
+                "vram_mib": gpu.get("vram_total_mib"),
+                "llama_device": gpu.get("llama_device"),
+                "pci_id": gpu.get("pci_id"),
+            }
+        )
+    return summary
+
+
+def resolve_domain_names(explicit: str | None, rows: list[dict]) -> list[str]:
+    """Prompt packs this run asked for. ``all`` is the six shipped packs."""
+    text = (explicit or "").strip()
+    if text == "all":
+        return list(PROMPT_PACKS)
+    if text:
+        names: list[str] = []
+        for part in text.split(","):
+            name = part.strip()
+            if name and name not in names:
+                names.append(name)
+        return names
+    seen: list[str] = []
+    for row in rows:
+        name = str(row.get("prompt_name") or "").strip()
+        if name and name not in seen:
+            seen.append(name)
+    return seen
+
+
+def domain_results(rows: list[dict], domains: list[str]) -> dict[str, list[dict]]:
+    """Compact per-domain measurements. Full argv stays on ``rows``."""
+    grouped: dict[str, list[dict]] = {name: [] for name in domains}
+    for row in rows:
+        name = str(row.get("prompt_name") or "unknown")
+        grouped.setdefault(name, [])
+        grouped[name].append({key: row.get(key) for key in _DOMAIN_ROW_FIELDS})
+    return grouped
+
+
+def model_name_from_plan_path(path: str | Path) -> str:
+    name = Path(path).name
+    if name.startswith("plan-") and name.endswith(".json"):
+        return name[len("plan-") : -len(".json")]
+    return Path(path).stem
+
+
+def expert_footprint_bytes(plan: dict) -> int | None:
+    """One expert's bytes from a plan's model block. None when the plan has no size."""
+    model = plan.get("model") or {}
+    try:
+        total = int(model.get("expert_bytes") or 0)
+        count = int(model.get("n_expert") or 0)
+    except (TypeError, ValueError):
+        return None
+    if total <= 0 or count <= 0:
+        return None
+    return total // count
+
+
+def domain_from_trace_filename(filename: str) -> str | None:
+    stem = Path(filename).stem
+    folded = stem.lower()
+    for prefix in _TRACE_PREFIXES:
+        if folded.startswith(prefix):
+            stem = stem[len(prefix) :]
+            break
+    if _DOMAIN_NAME.fullmatch(stem):
+        return stem.lower()
+    return None
+
+
+def discover_router_traces(trace_dir: str | Path | None) -> dict[str, list[Path]]:
+    """Router traces next to a bench, keyed by domain.
+
+    ``results/traces/<domain>.jsonl`` and ``results/trace-<domain>.*`` count.
+    Bench logs (``log-*.txt``) and ``plan-*.json`` do not.
+    """
+    if not trace_dir:
+        return {}
+    root = Path(trace_dir)
+    if not root.is_dir():
+        return {}
+    grouped: dict[str, list[Path]] = {}
+
+    def take(path: Path) -> None:
+        domain = domain_from_trace_filename(path.name)
+        if domain is None:
+            return
+        grouped.setdefault(domain, []).append(path)
+
+    nested = root / "traces"
+    if nested.is_dir():
+        for path in sorted(nested.iterdir()):
+            if path.is_file() and path.suffix.lower() in _NESTED_TRACE_SUFFIXES:
+                take(path)
+    for path in sorted(root.iterdir()):
+        if not path.is_file():
+            continue
+        folded = path.name.lower()
+        if folded.startswith(_TRACE_PREFIXES) or path.suffix.lower() == ".mct1":
+            take(path)
+    return grouped
+
+
+def _is_mct1(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) == b"MCT1"
+    except OSError:
+        return False
+
+
+def _mct1_jsonl(paths: Iterable[Path]) -> str:
+    lines: list[str] = []
+    for path in paths:
+        trace = read_trace(path)
+        for record in trace.get("records") or []:
+            layer = int(record["layer"])
+            for expert in record.get("ids") or []:
+                lines.append(json.dumps({"layer": layer, "expert": int(expert)}))
+    if not lines:
+        raise HeatmapError("MCT1 trace has no expert ids")
+    return "\n".join(lines) + "\n"
+
+
+def heatmap_from_trace_files(paths: list[Path], domain: str) -> tuple[dict[str, float], dict]:
+    """Build one domain map from router text or an MCT1 file. Scores are shares of that file."""
+    mct1 = [path for path in paths if _is_mct1(path)]
+    other = [path for path in paths if path not in mct1]
+    with tempfile.TemporaryDirectory(prefix="tierwise-mct1-") as tmp:
+        build_paths = list(other)
+        if mct1:
+            dest = Path(tmp) / f"{domain}.jsonl"
+            dest.write_text(_mct1_jsonl(mct1), encoding="utf-8")
+            build_paths.append(dest)
+        if not build_paths:
+            raise HeatmapError(f"no router trace for domain {domain}")
+        built, stats = build_heatmap(build_paths, domain)
+    return built[domain], stats
+
+
+def compact_placement(placement: dict, plan: dict) -> dict:
+    tiers = []
+    for tier in placement.get("tiers") or []:
+        tiers.append(
+            {
+                "level": tier.get("level"),
+                "name": tier.get("name"),
+                "kind": tier.get("kind"),
+                "expert_count": len(tier.get("experts") or []),
+                "activation_pct": tier.get("activation_pct"),
+                "cumulative_activation_pct": tier.get("cumulative_activation_pct"),
+                "used_bytes": tier.get("used_bytes"),
+                "capacity_bytes": tier.get("capacity_bytes"),
+            }
+        )
+    overflow = placement.get("overflow") or []
+    model = plan.get("_model_name") or (plan.get("model") or {}).get("source")
+    return {
+        "model": model,
+        "expert_bytes": placement.get("expert_bytes"),
+        "estimate": True,
+        "tiers": tiers,
+        "overflow_count": len(overflow),
+        "unplaced_activation_pct": placement.get("unplaced_activation_pct"),
+    }
+
+
+def summarize_captured_heatmap(
+    heatmap: dict,
+    *,
+    domains: list[str],
+    hardware: dict | None,
+    plans: list[dict],
+    stats: dict[str, dict] | None = None,
+) -> dict:
+    """Top experts plus tier counts. Expert id lists stay in the heatmap file."""
+    stats = stats or {}
+    tiers = None
+    placement_error = None
+    if hardware and plans:
+        try:
+            tiers = tiers_from_hardware(hardware)
+        except HeatmapError as exc:
+            placement_error = str(exc)
+    out: dict[str, dict] = {}
+    for name, experts in heatmap.items():
+        top = [{"id": key, "score": score} for key, score in list(experts.items())[:_TOP_EXPERTS]]
+        entry: dict = {"expert_count": len(experts), "top_experts": top}
+        info = stats.get(name) or {}
+        if info:
+            entry["records"] = info.get("records")
+            entry["skipped_lines"] = info.get("skipped_lines")
+        if placement_error:
+            entry["placement_error"] = placement_error
+        elif tiers is not None:
+            placements = []
+            placement_errors: list[str] = []
+            for plan in plans:
+                footprint = expert_footprint_bytes(plan)
+                if not footprint:
+                    continue
+                try:
+                    placed = place_experts(heatmap, name, tiers, expert_bytes=footprint)
+                except HeatmapError as exc:
+                    placement_errors.append(str(exc))
+                    continue
+                placements.append(compact_placement(placed, plan))
+            if placements:
+                entry["placements"] = placements
+            elif placement_errors:
+                entry["placement_error"] = placement_errors[0]
+        out[name] = entry
+    missing = [name for name in domains if name not in out]
+    return {"status": "captured", "domains": out, "missing_domains": missing}
+
+
+def build_heatmap_field(
+    *,
+    domains: list[str],
+    heatmap_path: str | None = None,
+    trace_dir: str | None = None,
+    hardware: dict | None = None,
+    plans: list[dict] | None = None,
+) -> dict:
+    """Per-domain heatmap summary, or an explicit not-captured marker.
+
+    An explicit heatmap file wins. Otherwise router traces under ``trace_dir``
+    are aggregated with ``heatmap.build_heatmap``. With neither, the status
+    string tells a downstream agent that this binary did not capture routing.
+    """
+    plans = list(plans or [])
+    if heatmap_path:
+        loaded = load_heatmap(heatmap_path)
+        summary = summarize_captured_heatmap(
+            loaded, domains=domains, hardware=hardware, plans=plans
+        )
+        summary["source"] = "heatmap"
+        summary["path"] = str(heatmap_path)
+        return summary
+    found = discover_router_traces(trace_dir)
+    if not found:
+        return {"status": "not_captured_on_unpatched_binary", "domains": list(domains)}
+    loaded: dict[str, dict[str, float]] = {}
+    errors: dict[str, str] = {}
+    stats: dict[str, dict] = {}
+    for domain, paths in found.items():
+        try:
+            experts, info = heatmap_from_trace_files(paths, domain)
+        except (HeatmapError, TraceError, OSError, ValueError) as exc:
+            errors[domain] = str(exc)
+            continue
+        loaded[domain] = experts
+        stats[domain] = info
+    if not loaded:
+        return {
+            "status": "captured",
+            "source": "router_trace",
+            "domains": {name: {"error": message} for name, message in errors.items()},
+            "missing_domains": [name for name in domains if name not in errors],
+        }
+    summary = summarize_captured_heatmap(
+        loaded, domains=domains, hardware=hardware, plans=plans, stats=stats
+    )
+    for name, message in errors.items():
+        summary["domains"][name] = {"error": message}
+    summary["source"] = "router_trace"
+    return summary
+
+
+def _heatmap_markdown(heatmap: dict | None) -> str | None:
+    if not heatmap:
+        return None
+    if heatmap.get("status") == "not_captured_on_unpatched_binary":
+        return "Heatmap: not captured on this binary. See RESULTS.json meta.heatmap."
+    domains = heatmap.get("domains")
+    count = len(domains) if isinstance(domains, dict) else 0
+    noun = "domain" if count == 1 else "domains"
+    return (
+        f"Heatmap: captured for {count} {noun}. "
+        "Tier placement is in RESULTS.json meta.heatmap."
+    )
+
+
+def build_results(
+    rows: list[dict],
+    *,
+    patches: dict,
+    notes: list[str] | None = None,
+    hardware: dict | None = None,
+    runner: str = "",
+    version_text: str = "",
+    help_text: str = "",
+    list_devices: str = "",
+    repo_commit: str | None = None,
+    domains: str | None = None,
+    heatmap_path: str | None = None,
+    trace_dir: str | None = None,
+    plans: list[dict] | None = None,
+    generated_at: str | None = None,
+) -> tuple[str, dict]:
+    """Markdown for a person, and the JSON document for an agent.
+
+    The JSON keeps measurements that were already on ``rows``. It does not
+    fill tokens/s. Heatmap scores are copied from a heatmap file or from the
+    share of a router trace. Tier bytes are probed capacities or the plan's
+    per-expert size, and ``estimate`` stays true.
+    """
+    domain_names = resolve_domain_names(domains, rows)
+    heatmap = build_heatmap_field(
+        domains=domain_names,
+        heatmap_path=heatmap_path,
+        trace_dir=trace_dir,
+        hardware=hardware,
+        plans=plans,
+    )
+    meta = {
+        "generated_at": generated_at or utc_now(),
+        "repo_commit": normalize_commit(repo_commit),
+        "llama_runner": normalize_runner(runner),
+        "llama_version": parse_llama_version(version_text),
+        "patched_capabilities": patched_capabilities(help_text, list_devices),
+        "hardware_fingerprint": (hardware or {}).get("fingerprint") if hardware else None,
+        "ram_gib": ram_gib(hardware),
+        "gpus": gpu_summary(hardware),
+        "prompts": list(domain_names),
+        "heatmap": heatmap,
+    }
+    text = render_summary(rows, patches=patches, notes=notes, heatmap=heatmap)
+    payload = {
+        "meta": meta,
+        "domains": domain_results(rows, domain_names),
+        "rows": rows,
+        "patches": patches,
+    }
+    return text, payload
+
+
+def render_summary(
+    rows: list[dict],
+    *,
+    patches: dict,
+    notes: list[str] | None = None,
+    heatmap: dict | None = None,
+) -> str:
     lines = [
         "# Windows laptop bench (measured by llama-cli on this machine)",
         "",
@@ -429,9 +895,15 @@ def render_summary(rows: list[dict], *, patches: dict, notes: list[str] | None =
         "",
         patches.get("note", ""),
         "",
-        "| model | prompt | mode | status | wall s | prompt tok/s | gen tok/s | VRAM peak MiB | host-fallback log | expert µs estimate |",
-        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: |",
     ]
+    heat_line = _heatmap_markdown(heatmap)
+    if heat_line:
+        lines.append(heat_line)
+        lines.append("")
+    lines.append(
+        "| model | prompt | mode | status | wall s | prompt tok/s | gen tok/s | VRAM peak MiB | host-fallback log | expert µs estimate |"
+    )
+    lines.append("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: |")
     for row in rows:
         lines.append(
             "| {model} | {prompt_name} | {mode} | {status} | {wall} | {prompt_tps} | {gen_tps} | {vram} | {fallback} | {estimate} |".format(
@@ -510,6 +982,17 @@ def main(argv: list[str] | None = None) -> int:
     timings.add_argument("--rows", required=True)
     timings.add_argument("--patches", required=True)
     timings.add_argument("--notes")
+    timings.add_argument("--hardware")
+    timings.add_argument("--runner", default="")
+    timings.add_argument("--version-file")
+    timings.add_argument("--help-file")
+    timings.add_argument("--list-file")
+    timings.add_argument("--repo-commit", default="")
+    timings.add_argument("--domains", default="")
+    timings.add_argument("--heatmap")
+    timings.add_argument("--trace-dir")
+    timings.add_argument("--plan", action="append")
+    timings.add_argument("--generated-at", default="")
     timings.add_argument("--out-md", required=True)
     timings.add_argument("--out-json", required=True)
     args = parser.parse_args(argv)
@@ -546,18 +1029,47 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.out).write_text(json.dumps(info, indent=2), encoding="utf-8")
         return 0
     rows = read_json(args.rows)
-    patches = read_json(args.patches)
+    patches_doc = read_json(args.patches)
     notes = read_json(args.notes) if args.notes else None
     if isinstance(rows, dict):
         rows = [rows]
     if isinstance(notes, str):
         notes = [notes]
-    text = render_summary(rows, patches=patches, notes=notes)
+    hardware = read_json(args.hardware) if args.hardware else None
+    version_text = read_text(args.version_file) if args.version_file else ""
+    help_text = read_text(args.help_file) if args.help_file else ""
+    list_devices = read_text(args.list_file) if args.list_file else ""
+    plans = []
+    for plan_path in args.plan or []:
+        plan = read_json(plan_path)
+        if isinstance(plan, dict):
+            plan = dict(plan)
+            plan["_model_name"] = model_name_from_plan_path(plan_path)
+            plans.append(plan)
+    try:
+        text, payload = build_results(
+            rows,
+            patches=patches_doc,
+            notes=notes,
+            hardware=hardware,
+            runner=args.runner,
+            version_text=version_text,
+            help_text=help_text,
+            list_devices=list_devices,
+            repo_commit=args.repo_commit,
+            domains=args.domains,
+            heatmap_path=args.heatmap,
+            trace_dir=args.trace_dir,
+            plans=plans,
+            generated_at=args.generated_at or None,
+        )
+    except HeatmapError as exc:
+        import sys
+
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     Path(args.out_md).write_text(text, encoding="utf-8")
-    Path(args.out_json).write_text(
-        json.dumps({"rows": rows, "patches": patches, "markdown": text}, indent=2),
-        encoding="utf-8",
-    )
+    Path(args.out_json).write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return 0
 
 

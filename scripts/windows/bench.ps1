@@ -3,12 +3,16 @@
 # the install root. Does not change the system PATH.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\bench.ps1 -Root E:\TierWise
+#   -Prompts physics,code   (default) or -Prompts all
+#   -Heatmap E:\TierWise\results\heatmap.json   optional expert heatmap
 param()
 $Root = "E:\TierWise"
 $NPredict = 512
 $Repeat = 2
 $RunTimeoutSec = 600
 $Force = $false
+$PromptSpec = "physics,code"
+$Heatmap = ""
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" { $Root = [string]$args[++$i] }
@@ -16,12 +20,15 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-Repeat" { $Repeat = [int]$args[++$i] }
         "-RunTimeoutSec" { $RunTimeoutSec = [int]$args[++$i] }
         "-Force" { $Force = $true }
+        "-Prompts" { $PromptSpec = [string]$args[++$i] }
+        "-Heatmap" { $Heatmap = [string]$args[++$i] }
     }
 }
 if ($Repeat -lt 1) { $Repeat = 1 }
 $ErrorActionPreference = "Stop"
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 . (Join-Path $PSScriptRoot "json.ps1")
+. (Join-Path $PSScriptRoot "prompts.ps1")
 
 $envFile = Join-Path $Root "env.ps1"
 if (-not (Test-Path $envFile)) {
@@ -79,17 +86,18 @@ $helpPath = Join-Path $results "llama-help.txt"
 $listPath = Join-Path $results "list-devices.txt"
 Save-NativeExeOutput $runner "--help" $helpPath
 Save-NativeExeOutput $runner "--list-devices" $listPath
+$versionPath = Join-Path $results "llama-version.txt"
+Save-NativeExeOutput $runner "--version" $versionPath
 $patchPath = Join-Path $results "patches.json"
 & $py -m tierwiseai.windows_bench patches --help-file $helpPath --list-file $listPath --out $patchPath
 if ($LASTEXITCODE -ne 0) { throw "reading llama-cli --help failed with exit $LASTEXITCODE" }
 
 $promptDir = Join-Path $Root "repo\src\tierwiseai\prompts"
-$prompts = @(
-    @{ Name = "physics"; File = Join-Path $promptDir "physics.txt" },
-    @{ Name = "code"; File = Join-Path $promptDir "code.txt" }
-)
+# Do not wrap this call in @(). The function returns the array with a leading comma.
+$prompts = Resolve-TierwisePromptSet -PromptDir $promptDir -Spec $PromptSpec
+$domainNames = @()
 foreach ($prompt in $prompts) {
-    if (-not (Test-Path $prompt.File)) { throw "Missing prompt file $($prompt.File)" }
+    $domainNames += [string]$prompt.Name
 }
 
 $wanted = @(
@@ -446,7 +454,40 @@ $notesPath = Join-Path $results "notes.json"
 Write-Utf8NoBom $notesPath ($notes | ConvertTo-Json)
 $mdPath = Join-Path $results "RESULTS.md"
 $jsonPath = Join-Path $results "RESULTS.json"
-& $py -m tierwiseai.windows_bench summary --rows $rowsPath --patches $patchPath --notes $notesPath --out-md $mdPath --out-json $jsonPath
+$repoCommit = ""
+$repoDir = Join-Path $Root "repo"
+if (Test-Path -LiteralPath (Join-Path $repoDir ".git")) {
+    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+    if ($gitCmd) {
+        $sha = & git -C $repoDir rev-parse --short HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and $sha) { $repoCommit = ([string]$sha).Trim() }
+    }
+}
+$summaryArgs = @(
+    "-m", "tierwiseai.windows_bench", "summary",
+    "--rows", $rowsPath,
+    "--patches", $patchPath,
+    "--notes", $notesPath,
+    "--hardware", $hardware,
+    "--runner", $runner,
+    "--version-file", $versionPath,
+    "--help-file", $helpPath,
+    "--list-file", $listPath,
+    "--domains", ($domainNames -join ","),
+    "--trace-dir", $results,
+    "--out-md", $mdPath,
+    "--out-json", $jsonPath
+)
+if ($repoCommit) { $summaryArgs += @("--repo-commit", $repoCommit) }
+if ($Heatmap) {
+    if (-not (Test-Path -LiteralPath $Heatmap)) { throw "Heatmap file not found: $Heatmap" }
+    $summaryArgs += @("--heatmap", $Heatmap)
+}
+$planFiles = @(Get-ChildItem -Path $results -Filter "plan-*.json" -File -ErrorAction SilentlyContinue)
+foreach ($planFile in $planFiles) {
+    $summaryArgs += @("--plan", $planFile.FullName)
+}
+& $py @summaryArgs
 if ($LASTEXITCODE -ne 0) { throw "summary failed with exit $LASTEXITCODE" }
 Get-Content -Raw -Encoding UTF8 $mdPath
 Write-Host ""

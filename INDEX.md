@@ -1,0 +1,120 @@
+# TierWiseAI index
+
+One line per module, command, script, patch, and doc. Paths are relative to the repo root.
+
+## Python modules
+
+- [`src/tierwiseai/__init__.py`](src/tierwiseai/__init__.py) — `__version__`, llama.cpp pin `LLAMA_CPP_REV`.
+- [`src/tierwiseai/__main__.py`](src/tierwiseai/__main__.py) — `python -m tierwiseai` calls `cli.console`.
+- [`src/tierwiseai/bench.py`](src/tierwiseai/bench.py) — `scenarios`, `report`, `attach_measurements`; cost-model commands, no invented tok/s.
+- [`src/tierwiseai/calibrate.py`](src/tierwiseai/calibrate.py) — `mock_calibration`, `calibrate_live`, `calibrate_flags`, `lookup_profile`.
+- [`src/tierwiseai/cli.py`](src/tierwiseai/cli.py) — `main`, `console`; subcommands listed below.
+- [`src/tierwiseai/concentration.py`](src/tierwiseai/concentration.py) — `gini`, `normalized_entropy`, `classify_layer`, `layer_report`.
+- [`src/tierwiseai/errors.py`](src/tierwiseai/errors.py) — `UserFacingError`.
+- [`src/tierwiseai/gguf_model.py`](src/tierwiseai/gguf_model.py) — `read_gguf`, `synthetic_moe`, `mock_model`, `kv_bytes`.
+- [`src/tierwiseai/heatmap.py`](src/tierwiseai/heatmap.py) — `load_heatmap`, `build_heatmap`, `merge_heatmaps`, `place_experts`, `write_heatmap_seed`, `tiers_from_hardware`.
+- [`src/tierwiseai/imatrix.py`](src/tierwiseai/imatrix.py) — `imatrix_command`, `profile_from_imatrix`, `profile_from_trace`.
+- [`src/tierwiseai/io_util.py`](src/tierwiseai/io_util.py) — `dump_json`, `load_json`, `package_data`, `package_text`.
+- [`src/tierwiseai/learning.py`](src/tierwiseai/learning.py) — `new_state`, `ema_update`, `advance_streak`, `disposition`, `ingest_window`.
+- [`src/tierwiseai/orchestrate.py`](src/tierwiseai/orchestrate.py) — `dry_run`, `spill_reasons`, `host_fallback_detected`, `supervise_once`.
+- [`src/tierwiseai/pipeline.py`](src/tierwiseai/pipeline.py) — `run_mock`, `run_live_plan`.
+- [`src/tierwiseai/planner.py`](src/tierwiseai/planner.py) — `build_plan`, `build_argv`, `demote_coldest`, `choose_auto_kv`.
+- [`src/tierwiseai/probe.py`](src/tierwiseai/probe.py) — `probe_live`, `probe_mock`, `assemble`, `fingerprint`, `parse_nvidia_smi_csv`, `laptop_3060_snapshot`.
+- [`src/tierwiseai/profile.py`](src/tierwiseai/profile.py) — `Profile`, `empty_profile`, `load_profile`, `save_profile`, `mock_profile`.
+- [`src/tierwiseai/prompt_packs.py`](src/tierwiseai/prompt_packs.py) — `PROMPT_PACKS`, `resolve_prompt_name`.
+- [`src/tierwiseai/repack.py`](src/tierwiseai/repack.py) — `repack_gguf`, `write_cache_seed`, `expert_order`.
+- [`src/tierwiseai/specs.py`](src/tierwiseai/specs.py) — `load_specs`, `match_gpu`, `match_hardware`, `match_memory`.
+- [`src/tierwiseai/textio.py`](src/tierwiseai/textio.py) — `decode_tool_output`, `read_text`, `read_json` (UTF-16 and UTF-8 BOM).
+- [`src/tierwiseai/trace.py`](src/tierwiseai/trace.py) — `read_trace`, `write_trace`, `counts_from_trace` (MCT1).
+- [`src/tierwiseai/units.py`](src/tierwiseai/units.py) — `MIB`, `GIB`, `pcie_peak_gbps`, `margin_mib`.
+- [`src/tierwiseai/windows_bench.py`](src/tierwiseai/windows_bench.py) — `bench_commands`, `parse_llama_timings`, `build_results`, `render_summary`.
+- [`src/tierwiseai/data/specs.yaml`](src/tierwiseai/data/specs.yaml) — published peaks the matcher uses; every row has a source.
+- [`src/tierwiseai/data/`](src/tierwiseai/data/) — mock `nvidia-smi`, `amd-smi`, `dmidecode`, `lscpu`, and `--list-devices` fixtures.
+
+## Prompt packs
+
+- [`src/tierwiseai/prompts/physics.txt`](src/tierwiseai/prompts/physics.txt) — short physics questions.
+- [`src/tierwiseai/prompts/code.txt`](src/tierwiseai/prompts/code.txt) — short code and SQL questions.
+- [`src/tierwiseai/prompts/agentic_tools.txt`](src/tierwiseai/prompts/agentic_tools.txt) — JSON tool calls, schema adherence, multi-step plans.
+- [`src/tierwiseai/prompts/sysadmin_devops.txt`](src/tierwiseai/prompts/sysadmin_devops.txt) — Bash, PowerShell, YAML, SQL, GPU, PCIe, ROCm, CUDA.
+- [`src/tierwiseai/prompts/long_context_rag.txt`](src/tierwiseai/prompts/long_context_rag.txt) — long synthetic packet for prefill and exact-fact extraction.
+- [`src/tierwiseai/prompts/writing_general.txt`](src/tierwiseai/prompts/writing_general.txt) — technical prose drafting and editing.
+
+## CLI (`tierwise`)
+
+- `probe` — write `hardware.json` (`cli._cmd_probe`).
+- `specs match` — match a probe to `specs.yaml` (`cli._cmd_specs`).
+- `calibrate` — bandwidth fixture, or `calibrate_flags` when `--model` is set (`cli._cmd_calibrate`).
+- `inspect` — GGUF expert summary (`cli._cmd_inspect`).
+- `repack` — hot/cold GGUF split (`cli._cmd_repack`).
+- `cache-seed` — MoE cache seed from a profile (`cli._cmd_seed`).
+- `profile task` — imatrix command, imatrix import, or MCT1 import (`cli._cmd_profile_task`).
+- `profile learn` — EMA window and idle replan proposal (`cli._cmd_learn`).
+- `plan` — llama-server argv; optional `--heatmap` / `--domain` (`cli._cmd_plan`).
+- `serve` — dry-run supervision of one server (`cli._cmd_serve`).
+- `bench` — three cost-model commands (`cli._cmd_bench`).
+- `run` — mock probe, plan, and dry-run (`cli._cmd_run`).
+- `heatmap build` — traces to one domain map (`cli._cmd_heatmap_build`).
+- `heatmap merge` — combine heatmap JSON files (`cli._cmd_heatmap_merge`).
+- `heatmap show` — print a heatmap (`cli._cmd_heatmap_show`).
+- `heatmap place` — pack experts into tiers (`cli._cmd_heatmap_place`).
+- `heatmap export-seed` — `--moe-cache-seed` file from a heatmap (`cli._cmd_heatmap_export`).
+
+## `python -m tierwiseai.windows_bench`
+
+- `plan` — laptop plan JSON (`write_plan`).
+- `commands` — stock, baseline-moe, and tuned argv (`bench_commands`).
+- `parse-log` — prompt and generation tok/s from a llama log (`parse_llama_timings`).
+- `select-runner` — prefer `llama-completion` (`select_runner`).
+- `patches` — which patch flags `--help` lists (`detect_patches`).
+- `summary` — `RESULTS.md` plus `RESULTS.json` `meta` (`build_results`).
+
+## Windows scripts
+
+- [`scripts/windows/setup.ps1`](scripts/windows/setup.ps1) — portable uv, CPython, repo, and the llama.cpp Windows zip under `-Root`.
+- [`scripts/windows/update.ps1`](scripts/windows/update.ps1) — refresh only the repo checkout.
+- [`scripts/windows/fetch-models.ps1`](scripts/windows/fetch-models.ps1) — resume GGUF downloads and check byte lengths in `models.json`.
+- [`scripts/windows/models.json`](scripts/windows/models.json) — OLMoE Q4 and Qwen3-30B-A3B Q4/Q5 lengths and hashes.
+- [`scripts/windows/bench.ps1`](scripts/windows/bench.ps1) — stock vs baseline-moe vs tuned; `-Prompts`, `-Heatmap`, resumable `-Force`.
+- [`scripts/windows/prompts.ps1`](scripts/windows/prompts.ps1) — `Get-TierwisePromptCatalog`, `Resolve-TierwisePromptSet` (`all` or a comma list).
+- [`scripts/windows/calibrate.ps1`](scripts/windows/calibrate.ps1) — flag sweep into `results\profiles.json`.
+- [`scripts/windows/build-patched.ps1`](scripts/windows/build-patched.ps1) — optional CUDA build of the pinned llama.cpp; refuses to download a compiler.
+- [`scripts/windows/json.ps1`](scripts/windows/json.ps1) — `Read-JsonFile`, `Expand-JsonValue` for PowerShell 5.1.
+- [`scripts/windows/check-syntax.ps1`](scripts/windows/check-syntax.ps1) — parse every `.ps1` and run PSScriptAnalyzer.
+- [`scripts/windows/test-json.ps1`](scripts/windows/test-json.ps1) — runtime check of the JSON helpers.
+- [`scripts/windows/test-prompts.ps1`](scripts/windows/test-prompts.ps1) — runtime check of `-Prompts` selection.
+
+## llama.cpp patches
+
+- [`patches/llama.cpp/PIN`](patches/llama.cpp/PIN) — pinned llama.cpp commit.
+- [`patches/llama.cpp/0001-list-devices-pci-and-moe-cache-seed-flag.patch`](patches/llama.cpp/0001-list-devices-pci-and-moe-cache-seed-flag.patch) — `pci=` on `--list-devices`, `--moe-cache-seed`.
+- [`patches/llama.cpp/0002-fail-loud-on-gpu-host-or-gtt-fallback.patch`](patches/llama.cpp/0002-fail-loud-on-gpu-host-or-gtt-fallback.patch) — `GGML_GPU_HOST_FALLBACK`, `LLAMA_GPU_NO_HOST_FALLBACK`.
+- [`patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch`](patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch) — Qwen3-MoE hot prefix and `.weight.cold`.
+- [`patches/llama.cpp/0004-moe-cache-seed-and-runtime-reseed.patch`](patches/llama.cpp/0004-moe-cache-seed-and-runtime-reseed.patch) — seed preload, `POST /moe-cache/seed`, `SIGUSR1`.
+- [`patches/llama.cpp/README.md`](patches/llama.cpp/README.md) — how to apply the series.
+- [`scripts/apply_llama_patches.sh`](scripts/apply_llama_patches.sh) — `git apply` the series, or `--check`.
+
+## Docs
+
+- [`docs/architecture.md`](docs/architecture.md) — tiers, `-ot`, cost model, profiles.
+- [`docs/concentration.md`](docs/concentration.md) — skew metrics and whole-tensor waste.
+- [`docs/HEATMAPS.md`](docs/HEATMAPS.md) — heatmap JSON, traces, tier packing, cache seed.
+- [`docs/discrepancies.md`](docs/discrepancies.md) — where the design follows llama.cpp `PIN`.
+- [`docs/WINDOWS_LAPTOP_TEST.md`](docs/WINDOWS_LAPTOP_TEST.md) — Windows install and what the laptop bench can prove.
+- [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — what is verified in source.
+- [`docs/REPORT.md`](docs/REPORT.md) — full design write-up.
+- [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) — sourced technical whitepaper.
+- [`docs/results/2026-12-09-laptop-3060.md`](docs/results/2026-12-09-laptop-3060.md) — first owner paste; not a planner input.
+- [`docs/results/2026-12-09-laptop-3060-3way.md`](docs/results/2026-12-09-laptop-3060-3way.md) — pre-fix 512-token 3-way paste.
+- [`docs/results/2026-12-09-laptop-3060-3way-fixed.md`](docs/results/2026-12-09-laptop-3060-3way-fixed.md) — verified post-fix laptop numbers.
+- [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) — how those laptop numbers were produced.
+- [`CHANGELOG.md`](CHANGELOG.md) — release notes.
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — ideas and licenses, no copied GPL.
+
+## Simulation and tests
+
+- [`sim/hardware.py`](sim/hardware.py) — EPYC 7413 fixture builder; `verified` is false.
+- [`sim/run_sim.py`](sim/run_sim.py) — cost-model comparison; writes `sim/out/`.
+- [`sim/fixtures/`](sim/fixtures/) — hardware JSON for the four GPU layouts.
+- [`sim/out/`](sim/out/) — estimated placement tables, not measurements.
+- [`tests/`](tests/) — pytest for parsers, planner, heatmap, prompts, and Windows helpers.
