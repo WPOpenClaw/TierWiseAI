@@ -4,7 +4,8 @@
 for Mixture-of-Experts inference on [llama.cpp](https://github.com/ggml-org/llama.cpp).
 It is a planner and a wrapper. It is not a fork of llama.cpp. `0.2.0a1` adds a
 patch series, pinned to llama.cpp `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`,
-that the planner can use. See [patches/llama.cpp/README.md](patches/llama.cpp/README.md)
+that the planner can use. The full write-up is [docs/REPORT.md](docs/REPORT.md).
+See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md)
 and [CHANGELOG.md](CHANGELOG.md).
 
 The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI
