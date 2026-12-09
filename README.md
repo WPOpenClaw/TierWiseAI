@@ -54,7 +54,10 @@ its `hardware.json` as a fixture, not as a probe of the computer you are on.
 
 ## Install
 
-Ubuntu 24.04, Python 3.11 or newer.
+Ubuntu 24.04, Python 3.11 or newer. A Windows laptop kit for a first real
+test, before that machine exists, is in
+[docs/WINDOWS_LAPTOP_TEST.md](docs/WINDOWS_LAPTOP_TEST.md). It does not replace
+the Ubuntu target.
 
 ```bash
 python3 -m venv .venv

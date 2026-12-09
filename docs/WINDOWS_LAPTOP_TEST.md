@@ -1,0 +1,152 @@
+# Windows laptop test
+
+This is the first real run of TierWiseAI, on a Windows laptop, before the Ubuntu EPYC machine exists. The target platform is still Ubuntu. This kit does not install Python, Git, Visual Studio, or the CUDA toolkit on the system. It does not need administrator rights and it does not change the system PATH.
+
+The laptop in the fixture is an RTX 3060 Laptop GPU, treated as 6 GiB until `nvidia-smi` reports the real size, with 32 GiB of RAM. `E:` is the NVMe (571 GiB free in the owner's note). `C:` is a SATA SSD. Setup uses `E:\TierWise` unless you pass another root.
+
+## One command
+
+PowerShell. This changes execution policy for that process only.
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-setup.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/setup.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
+```
+
+The same script, still process-only, if you prefer `irm | iex`. Set `$env:TIERWISE_ROOT` first when the install should not use `E:\TierWise`.
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/setup.ps1 | iex
+```
+
+Another drive, after the file is saved:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File $p -Root D:\TierWise
+```
+
+Optional larger GGUF: add `-IncludeQ5`, or set `$env:TIERWISE_INCLUDE_Q5 = "1"` before `irm | iex`.
+
+After it finishes:
+
+```powershell
+. E:\TierWise\env.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\bench.ps1 -Root E:\TierWise
+```
+
+Paste back `E:\TierWise\results\RESULTS.md` and `E:\TierWise\results\RESULTS.json`.
+
+## What setup installs
+
+All of it under the root (default `E:\TierWise`):
+
+| Piece | Where | What it is |
+| --- | --- | --- |
+| uv | `uv\uv.exe` | Official portable Windows zip from the uv latest release. The version is written to `uv-version.txt`. |
+| Python 3.12 | `python\` and `venv\` | Installed by that uv. `UV_PYTHON_INSTALL_DIR` and `UV_CACHE_DIR` stay under the root. |
+| TierWiseAI | `repo\` | GitHub zip of branch `cursor/tierwiseai-windows-kit`. Git is not required. |
+| llama.cpp | `llama\` | Official Windows CUDA release zip plus the matching CUDA runtime zip. See the pin below. |
+| Models | `models\` | The GGUF files in the next section. |
+
+`env.ps1` only prepends those folders to `PATH` in the current PowerShell session.
+
+### llama.cpp pin
+
+Release tag **`b13101`**. Tag commit `882eca0e008e73a3f475e86416c10d59c6c0ca90`.
+
+TierWiseAI's patch series is pinned to `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. GitHub's compare of `279ba5e94...b13101` reports that tag **behind by 43 commits**. No llama.cpp release at or after the patch pin existed when this kit was written (9 Dec 2026). The newest release that day was `b13101`.
+
+Setup reads `nvidia-smi --query-gpu=driver_version`. Driver major **580 or newer** downloads the CUDA 13.5 zip. Anything older downloads CUDA 12.4. CUDA 13.x needs a 580+ driver. Asset names:
+
+- `llama-b13101-bin-win-cuda-12.4-x64.zip` (377,022,752 bytes) and `cudart-llama-bin-win-cuda-12.4-x64.zip` (391,443,627 bytes)
+- `llama-b13101-bin-win-cuda-13.5-x64.zip` (235,438,592 bytes) and `cudart-llama-bin-win-cuda-13.5-x64.zip` (426,314,199 bytes)
+
+Those byte counts are `Content-Length` from a HEAD request on 9 Dec 2026. The unpacked tree was not measured here. Plan on about 2 GB of disk for the unpacked binaries and CUDA runtime DLLs. The DLLs are copied next to `llama-cli.exe`.
+
+If `nvidia-smi` is missing, setup stops and tells you to install the NVIDIA driver. It does not install the driver.
+
+## Models
+
+HEAD `Content-Length` on 9 Dec 2026. GiB is bytes / 1024^3.
+
+| Role | Hugging Face repo | File | Bytes | GiB |
+| --- | --- | --- | --- | --- |
+| Smoke | `allenai/OLMoE-1B-7B-0924-GGUF` | `olmoe-1b-7b-0924-q4_k_m.gguf` | 4,213,511,776 | 3.92 |
+| Stress | `Qwen/Qwen3-30B-A3B-GGUF` | `Qwen3-30B-A3B-Q4_K_M.gguf` | 18,556,685,824 | 17.28 |
+| Optional | `Qwen/Qwen3-30B-A3B-GGUF` | `Qwen3-30B-A3B-Q5_K_M.gguf` | 21,725,580,800 | 20.23 |
+
+The smoke file is a small MoE (about 1B active, 7B total). The Q4_K_M file is the stress test: about 17.3 GiB of weights cannot reside in a 6 GiB GPU, so expert tensors have to be read from RAM. Q5_K_M is the same architecture at a larger quant. It fits in 32 GiB of RAM only if Windows is not already using most of that RAM. It is off unless you pass `-IncludeQ5`.
+
+A larger MoE such as Qwen3-235B does not fit in 32 GiB plus 6 GiB and is not downloaded.
+
+## Disk and time
+
+Verified download sizes, CUDA 12.4 path, without Q5:
+
+- llama.cpp zip + cudart zip: 0.77 GB compressed
+- smoke GGUF: 4.21 GB
+- Q4_K_M GGUF: 18.56 GB
+- uv, CPython, and the TierWiseAI zip: not sized in this repo; expect well under 1 GB
+- unpacked llama tree: not measured; allow about 2 GB
+
+That is about 25 GB. With Q5_K_M, add 21.7 GB, about 47 GB. `E:` at 571 GiB free has room. `C:` is not used.
+
+Time is not a measurement from this repository. The arithmetic from the byte counts at a steady 100 Mbit/s is about 30 minutes for the 23.5 GB of verified files, before uv and the unpacked tree. A slower link takes longer. Model load and generation were not timed here. The four smoke runs (physics and code, stock and tierwise, 32 new tokens) should be the short part. The four Q4_K_M runs spill experts into RAM and can take much longer; leave on the order of an hour or more, and stop the script if the machine starts paging the 17 GB model against Windows itself.
+
+## What the bench runs
+
+`scripts/windows/bench.ps1`:
+
+1. `tierwise probe` writes `results\hardware.json`. On Windows that uses `nvidia-smi` for the GPU and PowerShell CIM (`Win32_Processor`, `Win32_PhysicalMemory`, `Win32_ComputerSystem`, `Get-PhysicalDisk`, `Win32_LogicalDisk`) for CPU, RAM, and disks. It does not read Linux sysfs, `dmidecode`, or `lscpu`.
+2. Runs `llama-cli --help` and `--list-devices` and records which patch features the binary advertises.
+3. For each GGUF that is present, builds a TierWiseAI plan (empty routing profile, so no invented hot set) and writes two commands:
+   - **stock:** `llama-cli -m ... -ngl 99 --fit on` plus the prompt file.
+   - **tuned:** the plan's `llama-server` argv pointed at `llama-cli`, without `--host` and `--port`. Flags the help text does not mention are removed. `-ot` placement and `--fit off` stay.
+4. Runs both on `src/tierwiseai/prompts/physics.txt` and `code.txt`.
+5. Samples `nvidia-smi` memory.used while each process runs and keeps the peak.
+6. Parses `prompt eval time` and `eval time` tokens per second from the log.
+7. Writes `results\RESULTS.md` and `results\RESULTS.json`.
+
+The cost-model column is the sum of per-layer expert-read microseconds from the planner. Tokens per second are the llama-cli log. Those units are different. A smaller microsecond estimate is not a prediction of tokens per second. The results file says that in the same table.
+
+`spill_inferred` is true when the GGUF is larger than the sampled VRAM peak. That means the weights were not all resident on the GPU. It is not the patch's `GGML_GPU_HOST_FALLBACK` log line. A stock binary does not print that line.
+
+## What this test can and cannot prove
+
+It can prove, on this laptop, with the stock binary:
+
+- TierWiseAI installs and probes a Windows NVIDIA machine without system Python or a compiler.
+- The planner emits `-ot` lines that the stock `llama-cli` accepts, and `--fit off` runs beside `--fit on`.
+- A 17 GiB MoE does not stay inside a 6 GiB GPU: VRAM peak versus file size shows the spill into host memory.
+- You get measured prompt and generation tokens/s for stock offload versus the TierWiseAI placement, on the physics and code prompts, at 32 generated tokens.
+
+It cannot prove:
+
+- `--moe-cache-seed`, runtime re-seed, or the MoE cache seed file. Those flags are in the 0.2.0a1 patches and are absent from release `b13101`.
+- `pci=` on `--list-devices`. The stock line has no PCI id. The probe then pairs CUDA0 by vendor order. With one NVIDIA GPU that pairing is still the laptop GPU.
+- `GGML_GPU_HOST_FALLBACK` and `LLAMA_GPU_NO_HOST_FALLBACK`. The CUDA host-memory guard is a patch. This binary will not log it.
+- Qwen3-MoE hot/cold split tensors (`blk.N.ffn_*_exps.weight.cold`). The stock loader does not know that layout. `tierwise repack` output is not part of this test.
+- ROCm, the R9700s, or the EPYC memory topology. None of that hardware is in the laptop.
+- That the cost model matches tokens/s. The results file keeps the two numbers side by side and does not convert one into the other.
+- A 12 Gbps 3060 Laptop SKU. The spec table uses 336 GB/s (192-bit times 14 Gbps) from NVIDIA's published 6 GB / 192-bit config plus the Notebookcheck 14 Gbps listing. A 12 Gbps SKU is 288 GB/s. `nvidia-smi` still supplies the real VRAM size. Laptop RAM channel count is unverified, so the planner uses its 100 GB/s DRAM fallback until a calibration file replaces it.
+
+## Optional patched build
+
+`scripts/windows/build-patched.ps1` does not run as part of setup. Without Visual Studio Build Tools, the CUDA toolkit, CMake, and Git it prints those requirements and exits. With the tools on PATH, pass `-Build` to clone llama.cpp, check out `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`, apply `patches/llama.cpp/*.patch`, and configure CUDA for architecture **86** (Ampere, the 3060). Do this from the x64 Native Tools prompt so `cl.exe` is visible. The stock bench keeps using the release zip.
+
+## Troubleshooting
+
+**`nvidia-smi` was not found.** Install the NVIDIA Game Ready or Studio driver from NVIDIA, reboot, and open a new PowerShell. The script will not install it.
+
+**Execution policy error.** Use the one-liners above. They set `Bypass` for the process. They do not change the machine policy.
+
+**Download stops part way.** Delete the partial file under `E:\TierWise\models` or `E:\TierWise\llama` and run setup again. Files that already exist are left in place.
+
+**`llama-cli.exe` starts and immediately closes with a missing DLL.** The cudart zip did not land next to the exe. Re-run setup. It copies every `cudart` DLL into the folder that contains `llama-cli.exe`.
+
+**CUDA 13.5 fails to load.** The driver is older than 580. Delete `E:\TierWise\llama` and run setup again; a driver major below 580 selects the CUDA 12.4 zip.
+
+**The Q4 run is extremely slow or Windows warns about memory.** That is the spill. Close browsers and other large apps. Skip Q5. The smoke GGUF is the path that should still finish.
+
+**Plan flags rejected.** `bench.ps1` is supposed to drop flags missing from `llama-cli --help`. If a run still fails, the log is `results\log-*.err.txt`. The patch-only flags are the ones listed above; their absence is expected on this zip.
+
+**Want the Ubuntu machine later.** Keep using the same planner. Build llama.cpp there with the patch script `scripts/apply_llama_patches.sh` on the pinned commit. This Windows tree does not replace that build.

@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable
 
@@ -356,6 +357,192 @@ def parse_nvme(entries: list[dict]) -> list[dict]:
     return out
 
 
+def parse_windows_inventory(payload: dict) -> dict:
+    """Turn a CIM/PowerShell snapshot into CPU, RAM, and disk records.
+
+    ``payload`` is plain data so tests do not need Windows. BusType 17 is
+    NVMe and 11 is SATA in ``MSFT_PhysicalDisk``. MediaType text is only a
+    fallback. This does not read sysfs.
+    """
+    cpu_in = payload.get("cpu") or {}
+    cpu = {
+        "model": cpu_in.get("name") or cpu_in.get("model"),
+        "vendor_id": cpu_in.get("manufacturer"),
+        "sockets": _int_or_none(cpu_in.get("sockets")) or 1,
+        "cores_per_socket": _int_or_none(cpu_in.get("cores")),
+        "cpus": _int_or_none(cpu_in.get("logical")),
+        "source": "windows-cim",
+    }
+    sticks = payload.get("memory") or []
+    if isinstance(sticks, dict):
+        sticks = [sticks]
+    speeds = []
+    total = 0
+    mem_type = None
+    type_names = {26: "DDR4", 34: "DDR5", 24: "DDR3"}
+    for stick in sticks:
+        cap = _int_or_none(stick.get("capacity_bytes"))
+        if cap:
+            total += cap
+        speed = _int_or_none(stick.get("speed_mts"))
+        if speed:
+            speeds.append(speed)
+        code = _int_or_none(stick.get("smbios_type"))
+        if mem_type is None and code in type_names:
+            mem_type = type_names[code]
+    ram = {
+        "total_bytes": total or _int_or_none((payload.get("computer") or {}).get("total_physical_bytes")),
+        "type": mem_type,
+        "speed_mts": min(speeds) if speeds else None,
+        "configured_speed_mts": min(speeds) if speeds else None,
+        "populated_dimms": len(sticks) or None,
+        "channels_populated": None,
+        "verified": bool(sticks),
+        "source": "windows-cim",
+    }
+    disks = []
+    raw_disks = payload.get("disks") or []
+    if isinstance(raw_disks, dict):
+        raw_disks = [raw_disks]
+    for disk in raw_disks:
+        bus = _int_or_none(disk.get("bus_type"))
+        text = " ".join(
+            str(disk.get(key) or "")
+            for key in ("friendly_name", "model", "media_type", "interface")
+        ).lower()
+        if bus == 17:
+            kind = "nvme"
+        elif bus == 11:
+            kind = "sata-ssd"
+        elif "nvme" in text:
+            kind = "nvme"
+        elif "ssd" in text or "solid" in text:
+            kind = "sata-ssd"
+        else:
+            kind = "other"
+        disks.append(
+            {
+                "name": disk.get("device_id") or disk.get("friendly_name") or disk.get("model"),
+                "model": disk.get("friendly_name") or disk.get("model"),
+                "kind": kind,
+                "size_bytes": _int_or_none(disk.get("size_bytes")),
+                "free_bytes": _int_or_none(disk.get("free_bytes")),
+                "source": "windows-cim",
+            }
+        )
+    return {"cpu": cpu, "ram": ram, "disks": disks, "nvme": [d for d in disks if d["kind"] == "nvme"]}
+
+
+def merge_windows_volumes(volumes: list | dict | None, logical: list | dict | None) -> list[dict]:
+    """Join drive letters to bus type, then attach free space from logical disks.
+
+    A drive letter is not a bus. ``C:`` stays NVMe when the partition's disk
+    reports BusType 17. Letters with no bus type stay ``other``.
+    """
+    if isinstance(volumes, dict):
+        volumes = [volumes]
+    if isinstance(logical, dict):
+        logical = [logical]
+    parsed = parse_windows_inventory({"disks": volumes or []})
+    by_letter = {}
+    for item in logical or []:
+        letter = str(item.get("device_id") or "").upper()
+        if letter:
+            by_letter[letter] = item
+    disks = []
+    seen = set()
+    for disk in parsed["disks"]:
+        letter = str(disk.get("name") or "").upper()
+        extra = by_letter.get(letter) or {}
+        if extra.get("free_bytes") is not None:
+            disk["free_bytes"] = _int_or_none(extra.get("free_bytes"))
+        if not disk.get("size_bytes") and extra.get("size_bytes"):
+            disk["size_bytes"] = _int_or_none(extra.get("size_bytes"))
+        disks.append(disk)
+        if letter:
+            seen.add(letter)
+    for letter, item in by_letter.items():
+        if letter in seen:
+            continue
+        disks.append(
+            {
+                "name": letter,
+                "model": letter,
+                "kind": "other",
+                "size_bytes": _int_or_none(item.get("size_bytes")),
+                "free_bytes": _int_or_none(item.get("free_bytes")),
+                "source": "windows-cim",
+            }
+        )
+    return disks
+
+
+def nvme_install_target(hardware: dict) -> dict | None:
+    """Pick the NVMe disk with the most free space. That is the install drive."""
+    candidates = [disk for disk in hardware.get("disks") or [] if disk.get("kind") == "nvme"]
+    if not candidates:
+        candidates = list(hardware.get("nvme") or [])
+    if not candidates:
+        return None
+    return max(candidates, key=lambda disk: int(disk.get("free_bytes") or 0))
+
+
+def laptop_3060_snapshot() -> dict:
+    """Fixture for a Windows laptop: RTX 3060 Laptop GPU, 32 GiB RAM, NVMe E: and SATA C:.
+
+    6 GiB is the assumed VRAM until ``nvidia-smi`` on the machine replaces it.
+    571 GiB free on E: is the owner's stated free space, stored as GiB.
+    """
+    gib = 1024**3
+    return {
+        "platform": "windows",
+        "nvidia_smi": (
+            "name, pci.bus_id, memory.total [MiB], memory.free [MiB], pcie.link.gen.current, pcie.link.width.current\n"
+            "NVIDIA GeForce RTX 3060 Laptop GPU, 00000000:01:00.0, 6144 MiB, 5800 MiB, 4, 16\n"
+        ),
+        "ram_total_bytes": 32 * gib,
+        "windows_cpu": {
+            "model": "Laptop CPU (fixture, not a live CIM read)",
+            "sockets": 1,
+            "cores": 8,
+            "logical": 16,
+        },
+        "windows_ram": {
+            "total_bytes": 32 * gib,
+            "type": "DDR4",
+            "speed_mts": 3200,
+            "configured_speed_mts": 3200,
+            "populated_dimms": 2,
+            "channels_populated": None,
+            "verified": False,
+            "source": "fixture",
+        },
+        "windows_disks": [
+            {
+                "name": "E:",
+                "model": "NVMe (owner-stated)",
+                "kind": "nvme",
+                "size_bytes": 1000 * gib,
+                "free_bytes": 571 * gib,
+                "source": "fixture",
+            },
+            {
+                "name": "C:",
+                "model": "SATA SSD (owner-stated)",
+                "kind": "sata-ssd",
+                "size_bytes": 500 * gib,
+                "free_bytes": 80 * gib,
+                "source": "fixture",
+            },
+        ],
+        "list_devices": "Available devices:\n  CUDA0: NVIDIA GeForce RTX 3060 Laptop GPU (6144 MiB, 5800 MiB free)\n",
+        "notes": [
+            "Windows laptop fixture. VRAM is an assumption of 6144 MiB until nvidia-smi runs. "
+            "Stock llama.cpp builds do not print pci=."
+        ],
+    }
+
+
 def assemble(snapshot: dict, *, mock: bool) -> dict:
     warnings: list[str] = []
     gpus: list[dict] = []
@@ -399,36 +586,49 @@ def assemble(snapshot: dict, *, mock: bool) -> dict:
         warnings.append(f"llama-server --list-devices unavailable: {snapshot['list_devices_error']}")
     _attach_llama(gpus, llama, warnings)
 
-    ram_dmi = parse_dmidecode_memory(snapshot.get("dmidecode") or "")
-    if snapshot.get("dmidecode_error") and not ram_dmi.get("verified"):
-        ram_dmi["error"] = snapshot["dmidecode_error"]
-        ram_dmi["verified"] = False
-        warnings.append(
-            "dmidecode did not return DIMM data. RAM type and channel count are unverified. "
-            "Re-run as root to fill them in."
-        )
-    elif not ram_dmi.get("verified"):
-        warnings.append(ram_dmi.get("error") or "RAM SPD data is unverified")
     total_bytes = snapshot.get("ram_total_bytes")
-    ram = {
-        "total_bytes": total_bytes if total_bytes is not None else ram_dmi.get("dimm_bytes_total"),
-        "type": ram_dmi.get("type"),
-        "speed_mts": ram_dmi.get("configured_speed_mts") or ram_dmi.get("speed_mts"),
-        "rated_speed_mts": ram_dmi.get("speed_mts"),
-        "configured_speed_mts": ram_dmi.get("configured_speed_mts"),
-        "populated_dimms": ram_dmi.get("populated_dimms"),
-        "channels_populated": ram_dmi.get("channels_populated"),
-        "verified": bool(ram_dmi.get("verified")),
-        "source": ram_dmi.get("source"),
-    }
-
-    cpu = parse_lscpu(snapshot.get("lscpu") or "")
-    if not cpu.get("model"):
-        warnings.append("lscpu did not report a CPU model")
-
-    nvme = parse_nvme(snapshot.get("nvme") or [])
-    if not nvme:
-        warnings.append("no NVMe device recorded")
+    disks: list[dict] = []
+    if snapshot.get("platform") == "windows":
+        cpu = dict(snapshot.get("windows_cpu") or {})
+        cpu.setdefault("source", "windows-cim")
+        ram = dict(snapshot.get("windows_ram") or {})
+        ram["total_bytes"] = total_bytes if total_bytes is not None else ram.get("total_bytes")
+        ram.setdefault("source", "windows-cim")
+        ram.setdefault("verified", False)
+        disks = list(snapshot.get("windows_disks") or [])
+        nvme = [disk for disk in disks if disk.get("kind") == "nvme"]
+        if not cpu.get("model"):
+            warnings.append("Windows CIM did not report a CPU model")
+        if not nvme:
+            warnings.append("no NVMe device recorded")
+    else:
+        ram_dmi = parse_dmidecode_memory(snapshot.get("dmidecode") or "")
+        if snapshot.get("dmidecode_error") and not ram_dmi.get("verified"):
+            ram_dmi["error"] = snapshot["dmidecode_error"]
+            ram_dmi["verified"] = False
+            warnings.append(
+                "dmidecode did not return DIMM data. RAM type and channel count are unverified. "
+                "Re-run as root to fill them in."
+            )
+        elif not ram_dmi.get("verified"):
+            warnings.append(ram_dmi.get("error") or "RAM SPD data is unverified")
+        ram = {
+            "total_bytes": total_bytes if total_bytes is not None else ram_dmi.get("dimm_bytes_total"),
+            "type": ram_dmi.get("type"),
+            "speed_mts": ram_dmi.get("configured_speed_mts") or ram_dmi.get("speed_mts"),
+            "rated_speed_mts": ram_dmi.get("speed_mts"),
+            "configured_speed_mts": ram_dmi.get("configured_speed_mts"),
+            "populated_dimms": ram_dmi.get("populated_dimms"),
+            "channels_populated": ram_dmi.get("channels_populated"),
+            "verified": bool(ram_dmi.get("verified")),
+            "source": ram_dmi.get("source"),
+        }
+        cpu = parse_lscpu(snapshot.get("lscpu") or "")
+        if not cpu.get("model"):
+            warnings.append("lscpu did not report a CPU model")
+        nvme = parse_nvme(snapshot.get("nvme") or [])
+        if not nvme:
+            warnings.append("no NVMe device recorded")
 
     hardware = {
         "schema": SCHEMA,
@@ -439,6 +639,7 @@ def assemble(snapshot: dict, *, mock: bool) -> dict:
         "ram": ram,
         "cpu": cpu,
         "nvme": nvme,
+        "disks": disks,
         "llama_devices": llama,
         "notes": [
             "Patched llama-server --list-devices appends pci=<bus id>. "
@@ -504,8 +705,115 @@ def probe_mock() -> dict:
     return hardware
 
 
+def _nvidia_smi_bin() -> str | None:
+    candidates = [
+        shutil.which("nvidia-smi"),
+        r"C:\Windows\System32\nvidia-smi.exe",
+        r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+    ]
+    for candidate in candidates:
+        if candidate and Path(candidate).exists():
+            return str(candidate)
+    return shutil.which("nvidia-smi")
+
+
+def _windows_live_snapshot(runner: Callable[..., tuple[int, str, str]]) -> dict:
+    """Collect a Windows laptop without sysfs, dmidecode, or lscpu."""
+    snap: dict[str, Any] = {
+        "platform": "windows",
+        "ram_total_bytes": _ram_bytes(),
+        "sysfs": {},
+        "nvme": [],
+    }
+    smi = _nvidia_smi_bin()
+    if smi is None:
+        snap["nvidia_smi_error"] = (
+            "nvidia-smi was not found. Install the NVIDIA driver, then open a new "
+            "PowerShell window. TierWiseAI does not install the driver."
+        )
+    else:
+        code, out, err = runner(
+            [
+                smi,
+                "--query-gpu=name,pci.bus_id,memory.total,memory.free,pcie.link.gen.current,pcie.link.width.current",
+                "--format=csv",
+            ]
+        )
+        if code == 0 and out.strip():
+            snap["nvidia_smi"] = out
+        else:
+            snap["nvidia_smi_error"] = err or "nvidia-smi failed"
+    script = r"""
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+$mem = @(Get-CimInstance Win32_PhysicalMemory | ForEach-Object {
+  [pscustomobject]@{ capacity_bytes = [int64]$_.Capacity; speed_mts = $_.Speed; smbios_type = $_.SMBIOSMemoryType }
+})
+$cs = Get-CimInstance Win32_ComputerSystem
+$phys = @(Get-PhysicalDisk | ForEach-Object {
+  [pscustomobject]@{ friendly_name = $_.FriendlyName; media_type = [string]$_.MediaType; bus_type = [int]$_.BusType; size_bytes = [int64]$_.Size }
+})
+$logical = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
+  [pscustomobject]@{ device_id = $_.DeviceID; free_bytes = [int64]$_.FreeSpace; size_bytes = [int64]$_.Size }
+})
+$volumes = @(Get-Partition | Where-Object { $_.DriveLetter } | ForEach-Object {
+  $disk = Get-Disk -Number $_.DiskNumber
+  [pscustomobject]@{
+    device_id = "$($_.DriveLetter):"
+    friendly_name = $disk.FriendlyName
+    media_type = [string]$disk.MediaType
+    bus_type = [int]$disk.BusType
+    size_bytes = [int64]$_.Size
+  }
+})
+[pscustomobject]@{
+  cpu = [pscustomobject]@{ name = $cpu.Name; manufacturer = $cpu.Manufacturer; cores = $cpu.NumberOfCores; logical = $cpu.NumberOfLogicalProcessors; sockets = $cs.NumberOfProcessors }
+  memory = $mem
+  computer = [pscustomobject]@{ total_physical_bytes = [int64]$cs.TotalPhysicalMemory }
+  disks = $phys
+  volumes = $volumes
+  logical = $logical
+} | ConvertTo-Json -Depth 6 -Compress
+"""
+    code, out, err = runner(["powershell", "-NoProfile", "-Command", script])
+    start = out.find("{")
+    end = out.rfind("}")
+    if code == 0 and start >= 0 and end > start:
+        payload = json.loads(out[start : end + 1])
+        parsed = parse_windows_inventory(payload)
+        snap["windows_cpu"] = parsed["cpu"]
+        snap["windows_ram"] = parsed["ram"]
+        # Letters come from partitions joined to the physical bus. Free space
+        # comes from the logical disk. A letter with no partition match stays other.
+        snap["windows_disks"] = merge_windows_volumes(payload.get("volumes") or payload.get("disks"), payload.get("logical"))
+        if parsed["ram"].get("total_bytes"):
+            snap["ram_total_bytes"] = parsed["ram"]["total_bytes"]
+    else:
+        snap["windows_cpu"] = {"model": None, "source": "windows-cim"}
+        snap["windows_ram"] = {"source": "windows-cim", "verified": False}
+        snap["windows_disks"] = []
+    llama = shutil.which("llama-server")
+    if llama:
+        code, out, err = runner([llama, "--list-devices"])
+        if code == 0:
+            snap["list_devices"] = out
+        else:
+            snap["list_devices_error"] = err or "llama-server --list-devices failed"
+    else:
+        snap["list_devices_error"] = "llama-server not on PATH"
+    return snap
+
+
+def probe_laptop_3060() -> dict:
+    """Assemble the Windows laptop fixture. Not a live probe."""
+    hardware = assemble(laptop_3060_snapshot(), mock=True)
+    hardware["probe"] = "fixture-windows-laptop"
+    return hardware
+
+
 def probe_live(run: Callable[..., subprocess.CompletedProcess] | None = None) -> dict:
     runner = run or _run
+    if sys.platform == "win32":
+        return assemble(_windows_live_snapshot(runner), mock=False)
     snap: dict[str, Any] = {
         "ram_total_bytes": _ram_bytes(),
         "sysfs": _read_sysfs(),
