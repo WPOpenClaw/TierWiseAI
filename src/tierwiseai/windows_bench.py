@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
+from tierwiseai.textio import read_json, read_text
+
 _PROMPT_TPS = re.compile(
     r"prompt eval time =.*?([\d.]+)\s+tokens per second",
     re.IGNORECASE | re.DOTALL,
@@ -263,7 +265,7 @@ def write_plan(hardware_path: str, model_path: str, out_path: str) -> dict:
     from tierwiseai.planner import build_plan
     from tierwiseai.profile import empty_profile
 
-    hardware = json.loads(Path(hardware_path).read_text(encoding="utf-8"))
+    hardware = read_json(hardware_path)
     model = read_gguf(model_path)
     plan = build_plan(hardware, model, empty_profile(), calibration=None, n_ctx=2048, n_parallel=1)
     Path(out_path).write_text(json.dumps(plan, indent=2), encoding="utf-8")
@@ -291,9 +293,14 @@ def main(argv: list[str] | None = None) -> int:
     parse_log = sub.add_parser("parse-log")
     parse_log.add_argument("--log", required=True)
     parse_log.add_argument("--out", required=True)
+    patches = sub.add_parser("patches")
+    patches.add_argument("--help-file", required=True)
+    patches.add_argument("--list-file", required=True)
+    patches.add_argument("--out", required=True)
     timings = sub.add_parser("summary")
     timings.add_argument("--rows", required=True)
     timings.add_argument("--patches", required=True)
+    timings.add_argument("--notes")
     timings.add_argument("--out-md", required=True)
     timings.add_argument("--out-json", required=True)
     args = parser.parse_args(argv)
@@ -301,8 +308,8 @@ def main(argv: list[str] | None = None) -> int:
         write_plan(args.hardware, args.model, args.out)
         return 0
     if args.cmd == "commands":
-        plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
-        help_text = Path(args.help_file).read_text(encoding="utf-8") if args.help_file else ""
+        plan = read_json(args.plan)
+        help_text = read_text(args.help_file) if args.help_file else ""
         payload = bench_commands(
             plan,
             args.llama_cli,
@@ -313,12 +320,21 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.out).write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return 0
     if args.cmd == "parse-log":
-        text = Path(args.log).read_text(encoding="utf-8", errors="replace")
+        text = read_text(args.log)
         Path(args.out).write_text(json.dumps(parse_llama_timings(text), indent=2), encoding="utf-8")
         return 0
-    rows = json.loads(Path(args.rows).read_text(encoding="utf-8"))
-    patches = json.loads(Path(args.patches).read_text(encoding="utf-8"))
-    text = render_summary(rows, patches=patches)
+    if args.cmd == "patches":
+        info = detect_patches(read_text(args.help_file), read_text(args.list_file))
+        Path(args.out).write_text(json.dumps(info, indent=2), encoding="utf-8")
+        return 0
+    rows = read_json(args.rows)
+    patches = read_json(args.patches)
+    notes = read_json(args.notes) if args.notes else None
+    if isinstance(rows, dict):
+        rows = [rows]
+    if isinstance(notes, str):
+        notes = [notes]
+    text = render_summary(rows, patches=patches, notes=notes)
     Path(args.out_md).write_text(text, encoding="utf-8")
     Path(args.out_json).write_text(
         json.dumps({"rows": rows, "patches": patches, "markdown": text}, indent=2),

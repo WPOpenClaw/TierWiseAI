@@ -7,6 +7,8 @@ Windows laptop kit. No version bump. The Ubuntu target is unchanged.
 - `scripts/windows/setup.ps1` installs a portable uv, a uv-managed CPython, this repo, and the official llama.cpp Windows CUDA zip for tag `b13101` under `E:\TierWise` (or `-Root`). No admin, no system PATH edit, no Visual Studio or CUDA toolkit. `nvidia-smi` must already exist.
 - `b13101` is 43 commits behind the patch pin `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. The stock zip cannot exercise `--moe-cache-seed`, `pci=`, `GGML_GPU_HOST_FALLBACK`, or Qwen3-MoE hot/cold tensors. `scripts/windows/bench.ps1` drops flags the binary's `--help` does not list. `scripts/windows/build-patched.ps1` is optional and refuses to download a compiler.
 - Windows probe reads `nvidia-smi` and CIM. It does not touch sysfs. The RTX 3060 Laptop fixture is in `probe.laptop_3060_snapshot`. Spec-table bandwidth for that GPU is 336 GB/s (192-bit × 14 Gbps), with the 12 Gbps SKU called out as 288 GB/s.
+- PowerShell 5.1 `*>` writes UTF-16LE. Bench capture uses `cmd.exe` redirection, and tool output is decoded by sniffing UTF-16 and UTF-8 BOMs. `Out-File -Encoding utf8` (UTF-8 BOM) is not what Python reads.
+- NVMe is `BusType` 17 or the name `NVMe` from `Get-PhysicalDisk`, joined to a drive letter with `Get-Partition`. `MediaType SSD` alone stays a SATA SSD. `scripts/windows/update.ps1` refreshes only the repo.
 
 ## 0.3.0a1
 
