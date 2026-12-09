@@ -1,0 +1,1151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TierWiseAI 5-Domain Benchmark</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f3f0e8;
+    --ink: #1b1915;
+    --muted: #5c564c;
+    --faint: #847c70;
+    --line: #e2dbd0;
+    --line-strong: #cfc6b6;
+    --surface: #fffcf8;
+    --success: #0c6a3e;
+    --warning: #8a4e0b;
+    --series-stock: #9a9488;
+    --series-base: #3c627f;
+    --series-tuned: #0e7a46;
+    --seg-on: #1b1915;
+    --seg-on-ink: #f6f2ea;
+    --tooltip-bg: #1b1915;
+    --tooltip-ink: #f6f2ea;
+    --hover: rgba(27, 25, 21, 0.045);
+    --focus: #1b1915;
+    --sans: "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Times New Roman", serif;
+    --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
+  }
+
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  .wrap {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 36px 22px 72px;
+  }
+
+  .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+
+  .eyebrow {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    color: var(--faint);
+  }
+
+  h1 {
+    font-family: var(--serif);
+    font-size: clamp(1.9rem, 4vw, 2.55rem);
+    font-weight: 560;
+    letter-spacing: -0.025em;
+    line-height: 1.12;
+    margin: 0 0 12px;
+  }
+
+  .summary {
+    margin: 0 0 10px;
+    max-width: 68ch;
+    font-size: 1.05rem;
+    color: var(--ink);
+  }
+
+  .source {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+
+  .section {
+    margin-top: 34px;
+    padding-top: 26px;
+    border-top: 1px solid var(--line);
+  }
+
+  .section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px 24px;
+    flex-wrap: wrap;
+  }
+
+  h2 {
+    font-family: var(--serif);
+    font-size: 1.35rem;
+    font-weight: 560;
+    letter-spacing: -0.02em;
+    margin: 0;
+  }
+
+  .caption, .prose {
+    margin: 12px 0 0;
+    max-width: 78ch;
+    color: var(--ink);
+  }
+
+  .caption { color: var(--muted); font-size: 0.92rem; }
+
+  .chart-note {
+    margin: 14px 0 0;
+    max-width: 78ch;
+  }
+
+  .seg {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .seg button {
+    appearance: none;
+    font: inherit;
+    font-size: 0.84rem;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    padding: 6px 12px;
+    min-height: 36px;
+    cursor: pointer;
+  }
+
+  .seg button[aria-checked="true"] {
+    background: var(--seg-on);
+    color: var(--seg-on-ink);
+    border-color: var(--seg-on);
+  }
+
+  .seg button:focus-visible,
+  .bar:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+  }
+
+  .metric {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-top: 2px solid var(--success);
+    border-radius: 10px;
+    padding: 14px 14px 12px;
+  }
+
+  .metric[data-tone="warning"] { border-top-color: var(--warning); }
+
+  .metric .value {
+    font-family: var(--serif);
+    font-size: 1.85rem;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+    color: var(--success);
+  }
+
+  .metric[data-tone="warning"] .value { color: var(--warning); }
+
+  .metric .label {
+    margin-top: 8px;
+    font-size: 0.72rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .metric .detail {
+    margin-top: 4px;
+    font-size: 0.86rem;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    list-style: none;
+    padding: 0;
+    margin: 16px 0 8px;
+    font-size: 0.88rem;
+  }
+
+  .legend li { display: flex; align-items: center; gap: 8px; }
+
+  .swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+
+  .swatch.s0, .tip-swatch.s0 { background: var(--series-stock); }
+  .swatch.s1, .tip-swatch.s1 { background: var(--series-base); }
+  .swatch.s2, .tip-swatch.s2 { background: var(--series-tuned); }
+
+  .chart-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 22px;
+    margin-top: 8px;
+  }
+
+  .chart-block { min-width: 0; margin-top: 8px; }
+
+  h3.chart-title {
+    font-family: var(--sans);
+    font-size: 0.92rem;
+    font-weight: 650;
+    margin: 8px 0 4px;
+  }
+
+  svg.chart {
+    width: 100%;
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  svg.chart text {
+    fill: var(--faint);
+    font-size: 12px;
+    font-family: var(--sans);
+  }
+
+  svg.chart .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  svg.chart .axis { stroke: var(--line-strong); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  svg.chart .bar { cursor: pointer; vector-effect: non-scaling-stroke; }
+  svg.chart .bar.s0 { fill: var(--series-stock); }
+  svg.chart .bar.s1 { fill: var(--series-base); }
+  svg.chart .bar.s2 { fill: var(--series-tuned); }
+  svg.chart .bar:hover,
+  svg.chart .bar:focus { stroke: var(--ink); stroke-width: 1.5; }
+
+  .readout {
+    min-height: 1.4em;
+    margin: 4px 0 0;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    margin-top: 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 640px;
+  }
+
+  table.wide { min-width: 860px; }
+
+  th, td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  th {
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 650;
+    text-align: left;
+    background: var(--surface);
+  }
+
+  th.num, td.num { text-align: right; }
+  td.domain { font-family: var(--mono); font-size: 0.86rem; }
+  tbody tr:hover { background: var(--hover); }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr.group-start:not(:first-child) td { border-top: 1px solid var(--line-strong); }
+
+  td.tone-success { color: var(--success); font-weight: 650; }
+  td.tone-warning { color: var(--warning); font-weight: 650; }
+
+  .notes { margin-top: 8px; }
+
+  .note {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .note:last-child { border-bottom: 0; }
+
+  .lead {
+    margin: 0 0 4px;
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+
+  .note h3 {
+    margin: 0 0 6px;
+    font-family: var(--serif);
+    font-size: 1.08rem;
+    font-weight: 560;
+    letter-spacing: -0.015em;
+  }
+
+  .note p { margin: 0; max-width: 82ch; }
+
+  .props { margin: 8px 0 0; }
+  .props div {
+    display: grid;
+    grid-template-columns: minmax(140px, 220px) 1fr;
+    gap: 12px 20px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .props dt { margin: 0; color: var(--muted); }
+  .props dd { margin: 0; }
+
+  .foot {
+    margin-top: 36px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    color: var(--faint);
+    font-size: 0.82rem;
+  }
+
+  .tooltip {
+    position: fixed;
+    z-index: 30;
+    pointer-events: none;
+    background: var(--tooltip-bg);
+    color: var(--tooltip-ink);
+    border-radius: 8px;
+    padding: 8px 10px;
+    min-width: 140px;
+    box-shadow: none;
+  }
+
+  .tooltip[hidden] { display: none; }
+  .tip-domain { font-size: 12px; opacity: 0.75; }
+  .tip-series { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 2px; }
+  .tip-swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+  .tip-value {
+    margin-top: 2px;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 900px) {
+    .metrics { grid-template-columns: 1fr 1fr; }
+    .chart-grid { grid-template-columns: 1fr; }
+  }
+
+  @media (max-width: 640px) {
+    .wrap { padding: 24px 16px 56px; }
+    .metrics { grid-template-columns: 1fr; }
+    .props div { grid-template-columns: 1fr; gap: 2px; }
+    .top { flex-direction: column; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .seg button { transition: none; }
+  }
+</style>
+<style id="theme-dark" media="(prefers-color-scheme: dark)">
+  :root {
+    color-scheme: dark;
+    --bg: #131311;
+    --ink: #f3efe6;
+    --muted: #b7b0a4;
+    --faint: #8e877c;
+    --line: #2c2a26;
+    --line-strong: #3e3b34;
+    --surface: #1c1b18;
+    --success: #7dcea5;
+    --warning: #e2b56a;
+    --series-stock: #a39e93;
+    --series-base: #8eb4d0;
+    --series-tuned: #6dcb96;
+    --seg-on: #f3efe6;
+    --seg-on-ink: #161513;
+    --tooltip-bg: #f3efe6;
+    --tooltip-ink: #161513;
+    --hover: rgba(243, 239, 230, 0.05);
+    --focus: #f3efe6;
+  }
+</style>
+<script>
+(function () {
+  try {
+    var mode = localStorage.getItem("tierwise-benchmark-theme");
+    var sheet = document.getElementById("theme-dark");
+    if (!sheet) return;
+    if (mode === "dark") sheet.media = "all";
+    else if (mode === "light") sheet.media = "not all";
+  } catch (e) {}
+})();
+</script>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<div class="tooltip" id="tooltip" hidden>
+  <div class="tip-domain"></div>
+  <div class="tip-series"><span class="tip-swatch"></span><span class="tip-name"></span></div>
+  <div class="tip-value"></div>
+</div>
+<script>
+/* ===================== BENCHMARK_DATA =====================
+   Single source for this page. Charts, tables, deltas, and
+   tones are derived from it. When a new run arrives (for
+   example the patched llama.cpp b13104 bench), edit this
+   object and mirror the same values on the Grok Bot canvas.
+   Raise chart ceilings if a series exceeds them.
+   domains is DomainRow[]: one object per prompt pack.
+   ========================================================== */
+const BENCHMARK_DATA = {
+  meta: {
+    title: "TierWiseAI 5-Domain Benchmark",
+    summary: "Qwen3-30B-A3B Q4_K_M (18.56 GB) on RTX 3060 Laptop 6 GB / 32 GB RAM — Stock vs Baseline-MoE vs TierWiseAI across five domains.",
+    sources: ["RESULTS.json (2026-12-09T22:10:40Z, median of 2 repeats, upstream llama-completion.exe)"],
+    keyHeading: "Key results",
+    keyResult: "On a 3× VRAM-oversubscribed 30B MoE model, TierWiseAI delivers 5.8× Stock decode speed, beats Baseline-MoE on prompt throughput in every domain (+6.8% to +19.3%), trims wall time to 29.0–29.5 s with RAM-gated load mode, and saves 86 MiB of VRAM on every run.",
+    chartHeading: "Performance across five domains",
+    chartCaption: "Median of 2 repeats on Qwen3-30B-A3B Q4_K_M (-c 2048, -n 512). Higher is better for Decode TPS and Prompt TPS; lower is better for Wall Time.",
+    tableHeading: "Exact measurements",
+    notesHeading: "Technical notes",
+    configHeading: "Run configuration",
+  },
+  defaults: { chart: "overview", table: "delta" },
+  metrics: [
+    { value: "5.8×", label: "Decode TPS vs Stock", detail: "26.58 vs 4.57 tok/s avg", tone: "success" },
+    { value: "+14.6%", label: "Prompt TPS vs Baseline-MoE", detail: "Wins 5 of 5 domains", tone: "success" },
+    { value: "29.2 s", label: "Avg Wall Time", detail: "vs 30.6 s Baseline, 154.5 s Stock", tone: "success" },
+    { value: "-86 MiB", label: "VRAM vs Baseline-MoE", detail: "5,027–5,031 vs 5,113–5,117 MiB", tone: "success" },
+  ],
+  series: [
+    { name: "Stock", key: "stock" },
+    { name: "Baseline-MoE", key: "base" },
+    { name: "TierWiseAI", key: "tuned" },
+  ],
+  chartViews: [
+    { id: "overview", label: "All 3" },
+    { id: "decode", label: "Decode TPS" },
+    { id: "prompt", label: "Prompt TPS" },
+    { id: "wall", label: "Wall Time" },
+  ],
+  charts: {
+    decode: {
+      title: "Decode TPS (tok/s, higher is better)",
+      ceiling: 30,
+      unit: "tok/s",
+      field: "Decode",
+      overviewDigits: 1,
+      detailDigits: 2,
+      note: "TierWiseAI sustains 26.46–26.71 tok/s across all five domains compared to 4.52–4.60 tok/s for Stock, and outperforms Baseline-MoE in 4 of 5 domains (peaking at +6.9% on sysadmin_devops).",
+    },
+    prompt: {
+      title: "Prompt TPS (tok/s, higher is better)",
+      ceiling: 140,
+      unit: "tok/s",
+      field: "Prompt",
+      overviewDigits: 0,
+      detailDigits: 1,
+      note: "TierWiseAI wins prompt ingestion in every single domain—reaching 123.59 tok/s on agentic_tools (+15.0% over Baseline-MoE, +42.3% over Stock) and +19.3% over Baseline-MoE on writing_general.",
+    },
+    wall: {
+      title: "Wall Time (seconds, lower is better)",
+      ceiling: 170,
+      unit: "s",
+      field: "Wall",
+      overviewDigits: 0,
+      detailDigits: 1,
+      note: "RAM-gated --load-mode auto keeps mmap active on 32 GB RAM, dropping TierWiseAI wall time from ~39.4 s down to 29.00–29.45 s—5.3× faster end-to-end than Stock and faster than Baseline-MoE in 4 of 5 domains.",
+    },
+  },
+  tableViews: [
+    { id: "delta", label: "TierWiseAI vs Baseline" },
+    { id: "qwen", label: "All Qwen3 runs" },
+    { id: "olmoe", label: "OLMoE control" },
+  ],
+  domains: [
+    {
+      key: "physics",
+      label: "Physics",
+      stockDecode: 4.59,
+      baseDecode: 26.12,
+      tunedDecode: 26.71,
+      stockPrompt: 58.97,
+      basePrompt: 56.18,
+      tunedPrompt: 66.6,
+      stockWall: 155.9,
+      baseWall: 31.05,
+      tunedWall: 29.05,
+      stockVram: 5955,
+      baseVram: 5113,
+      tunedVram: 5027,
+    },
+    {
+      key: "code",
+      label: "Code",
+      stockDecode: 4.6,
+      baseDecode: 27.09,
+      tunedDecode: 26.52,
+      stockPrompt: 54.53,
+      basePrompt: 51.32,
+      tunedPrompt: 54.81,
+      stockWall: 154.3,
+      baseWall: 28.9,
+      tunedWall: 29.0,
+      stockVram: 5955,
+      baseVram: 5113,
+      tunedVram: 5027,
+    },
+    {
+      key: "agentic_tools",
+      label: "Agentic",
+      stockDecode: 4.52,
+      baseDecode: 26.44,
+      tunedDecode: 26.46,
+      stockPrompt: 86.84,
+      basePrompt: 107.45,
+      tunedPrompt: 123.59,
+      stockWall: 153.3,
+      baseWall: 30.1,
+      tunedWall: 29.45,
+      stockVram: 5959,
+      baseVram: 5117,
+      tunedVram: 5031,
+    },
+    {
+      key: "sysadmin_devops",
+      label: "Sysadmin",
+      stockDecode: 4.56,
+      baseDecode: 24.79,
+      tunedDecode: 26.51,
+      stockPrompt: 75.37,
+      basePrompt: 73.89,
+      tunedPrompt: 83.62,
+      stockWall: 156.05,
+      baseWall: 32.0,
+      tunedWall: 29.4,
+      stockVram: 5957,
+      baseVram: 5115,
+      tunedVram: 5029,
+    },
+    {
+      key: "writing_general",
+      label: "Writing",
+      stockDecode: 4.58,
+      baseDecode: 26.5,
+      tunedDecode: 26.71,
+      stockPrompt: 72.39,
+      basePrompt: 65.91,
+      tunedPrompt: 78.61,
+      stockWall: 152.75,
+      baseWall: 30.8,
+      tunedWall: 29.1,
+      stockVram: 5957,
+      baseVram: 5115,
+      tunedVram: 5029,
+    },
+  ],
+  olmoeNote: "OLMoE-1B-7B-0924 Q4_K_M fits completely inside 6 GB VRAM. Four domains sit within 1.6% of Stock/Baseline; the lower agentic_tools tuned decode rate (229.94 vs 242.46 tok/s) came from early EOS termination (4.0 s wall vs ~5.7 s for 512 tokens, while tuned prompt prefill was faster at 3,448 vs 2,968 tok/s).",
+  olmoe: [
+    { domain: "physics", stock: "250.01", base: "249.04", tuned: "248.49", vram: "4,477 MiB" },
+    { domain: "code", stock: "249.05", base: "248.33", tuned: "248.78", vram: "4,477 MiB" },
+    { domain: "agentic_tools", stock: "242.46", base: "241.86", tuned: "229.94", vram: "4,483 MiB" },
+    { domain: "sysadmin_devops", stock: "244.22", base: "244.36", tuned: "244.50", vram: "4,479 MiB" },
+    { domain: "writing_general", stock: "246.03", base: "245.64", tuned: "242.16", vram: "4,479 MiB" },
+  ],
+  technicalNotes: [
+    {
+      lead: "VRAM delta",
+      title: "Why every Qwen3 run saves exactly 86 MiB",
+      detail: "Both Baseline-MoE (--n-cpu-moe 38: CPU on layers 0–37, GPU on 38–47) and TierWiseAI (-ot layers 0–9 on CUDA0, 10–47 on CPU, plus --device CUDA0 --split-mode none --main-gpu 0 --parallel 1) keep the same 10 GPU / 38 CPU expert split. The deterministic 86 MiB reduction (5,027–5,031 vs 5,113–5,117 MiB) is CUDA buffer and graph allocation overhead from placement order and explicit single-slot flags, not fewer resident GPU experts.",
+    },
+    {
+      lead: "Control dip",
+      title: "OLMoE agentic_tools (229.94 vs 242.46 tok/s) is early EOS",
+      detail: "Full 512-token OLMoE runs take ~5.7 s wall time, whereas agentic_tools tuned stopped at 4.0 s on both repeats and Baseline-MoE repeat 1 stopped at 3.5 s with no decode phase (gen_tokens_per_second: null). Short decode windows pull reported decode TPS down even though tuned prompt prefill led at 3,448 vs 2,968 tok/s Stock. bench.ps1 now passes --ignore-eos so future runs generate all 512 tokens.",
+    },
+    {
+      lead: "Next step",
+      title: "Patched llama.cpp b13104 unlocks per-expert tiering",
+      detail: "These numbers are the upstream llama-completion.exe baseline (whole-layer offload only). Once the patched b13104 Windows CUDA release lands, TierWiseAI will test --moe-cache-seed and Qwen3-MoE per-expert hot/cold tensors across all 48 layers.",
+    },
+  ],
+  properties: [
+    { label: "GPU", value: "NVIDIA GeForce RTX 3060 Laptop GPU (6,144 MiB VRAM)" },
+    { label: "System RAM", value: "32.0 GiB (RAM-gated --load-mode auto kept mmap)" },
+    { label: "Target model", value: "Qwen3-30B-A3B-Q4_K_M.gguf (18.56 GB, ~3× VRAM)" },
+    { label: "Runner", value: "Upstream llama-completion.exe (-c 2048, -n 512, f16 KV, median of 2)" },
+    { label: "Next milestone", value: "Patched llama.cpp b13104 (--moe-cache-seed + per-expert hot/cold tensors)" },
+  ],
+};
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const THEME_KEY = "tierwise-benchmark-theme";
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  const props = attrs || {};
+  Object.keys(props).forEach(function (key) {
+    const value = props[key];
+    if (value == null || value === false) return;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = String(value);
+    else if (key === "hidden") node.hidden = true;
+    else node.setAttribute(key, value === true ? "" : String(value));
+  });
+  (children || []).forEach(function (child) {
+    if (child != null) node.append(child);
+  });
+  return node;
+}
+
+function svgEl(tag, attrs) {
+  const node = document.createElementNS(SVG_NS, tag);
+  Object.keys(attrs || {}).forEach(function (key) {
+    node.setAttribute(key, String(attrs[key]));
+  });
+  return node;
+}
+
+function storageGet(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+}
+
+function storageSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) {}
+}
+
+function formatPct(delta) {
+  const sign = delta >= 0 ? "+" : "";
+  return sign + delta.toFixed(1) + "%";
+}
+
+function formatSigned(value, digits, suffix) {
+  const sign = value >= 0 ? "+" : "";
+  return sign + value.toFixed(digits) + suffix;
+}
+
+function formatMeasure(value, digits, unit) {
+  const number = value.toFixed(digits);
+  return unit === "s" ? number + " s" : number + " " + unit;
+}
+
+function formatTick(value) {
+  if (Math.abs(value - Math.round(value)) < 1e-6) return String(Math.round(value));
+  return value.toFixed(1);
+}
+
+function niceTicks(ceiling) {
+  const rough = ceiling / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(rough)));
+  const residual = rough / mag;
+  let nice = 10;
+  if (residual <= 1) nice = 1;
+  else if (residual <= 2) nice = 2;
+  else if (residual <= 2.5) nice = 2.5;
+  else if (residual <= 5) nice = 5;
+  const step = nice * mag;
+  const ticks = [];
+  for (let value = 0; value < ceiling - step * 0.01; value += step) {
+    ticks.push(Math.round(value * 1000) / 1000);
+  }
+  ticks.push(ceiling);
+  return ticks;
+}
+
+function fieldValue(row, seriesKey, field) {
+  return row[seriesKey + field];
+}
+
+function themeMode() {
+  const sheet = document.getElementById("theme-dark");
+  if (!sheet) return "system";
+  if (sheet.media === "all") return "dark";
+  if (sheet.media === "not all") return "light";
+  return "system";
+}
+
+function applyTheme(mode) {
+  const sheet = document.getElementById("theme-dark");
+  if (!sheet) return;
+  if (mode === "dark") sheet.media = "all";
+  else if (mode === "light") sheet.media = "not all";
+  else sheet.media = "(prefers-color-scheme: dark)";
+  storageSet(THEME_KEY, mode);
+  document.querySelectorAll("[data-theme-mode]").forEach(function (button) {
+    button.setAttribute("aria-checked", button.getAttribute("data-theme-mode") === mode ? "true" : "false");
+  });
+}
+
+function showTooltip(clientX, clientY, payload) {
+  const tip = document.getElementById("tooltip");
+  tip.querySelector(".tip-domain").textContent = payload.domain;
+  tip.querySelector(".tip-name").textContent = payload.series;
+  tip.querySelector(".tip-swatch").className = "tip-swatch s" + payload.seriesIndex;
+  tip.querySelector(".tip-value").textContent = payload.valueText;
+  tip.hidden = false;
+  const rect = tip.getBoundingClientRect();
+  let x = clientX + 14;
+  let y = clientY + 16;
+  if (x + rect.width > window.innerWidth - 8) x = clientX - rect.width - 14;
+  if (y + rect.height > window.innerHeight - 8) y = clientY - rect.height - 12;
+  if (x < 8) x = 8;
+  if (y < 8) y = 8;
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+}
+
+function hideTooltip() {
+  document.getElementById("tooltip").hidden = true;
+}
+
+function renderChart(chartId, digits, pixelWidth) {
+  const spec = BENCHMARK_DATA.charts[chartId];
+  const labels = BENCHMARK_DATA.domains.map(function (row) { return row.label; });
+  const series = BENCHMARK_DATA.series.map(function (item) {
+    return {
+      name: item.name,
+      key: item.key,
+      values: BENCHMARK_DATA.domains.map(function (row) {
+        return fieldValue(row, item.key, spec.field);
+      }),
+    };
+  });
+  const width = Math.max(280, Math.round(pixelWidth || 720));
+  const narrow = width < 440;
+  const pad = { l: 44, r: 10, t: 14, b: narrow ? 72 : 34 };
+  const plotH = narrow ? 210 : 228;
+  const height = plotH + pad.t + pad.b;
+  const plotW = width - pad.l - pad.r;
+  const svg = svgEl("svg", {
+    class: "chart",
+    viewBox: "0 0 " + width + " " + height,
+    role: "group",
+    "aria-label": spec.title,
+  });
+  niceTicks(spec.ceiling).forEach(function (tick) {
+    const y = pad.t + plotH - (tick / spec.ceiling) * plotH;
+    svg.append(svgEl("line", {
+      class: "grid",
+      x1: pad.l,
+      x2: width - pad.r,
+      y1: y,
+      y2: y,
+    }));
+    const label = svgEl("text", {
+      x: pad.l - 8,
+      y: y,
+      "text-anchor": "end",
+      "dominant-baseline": "middle",
+    });
+    label.textContent = formatTick(tick);
+    svg.append(label);
+  });
+  svg.append(svgEl("line", {
+    class: "axis",
+    x1: pad.l,
+    x2: width - pad.r,
+    y1: pad.t + plotH,
+    y2: pad.t + plotH,
+  }));
+
+  const readout = el("p", { class: "readout", text: "Hover or focus a bar to read its value." });
+  const slot = plotW / labels.length;
+  const gap = 4;
+  const barW = Math.min(28, (slot * 0.72 - gap * (series.length - 1)) / series.length);
+
+  labels.forEach(function (label, domainIndex) {
+    const anchorX = pad.l + slot * domainIndex + slot / 2;
+    const anchorY = pad.t + plotH + (narrow ? 16 : 20);
+    const text = svgEl("text", {
+      x: anchorX,
+      y: anchorY,
+      "text-anchor": narrow ? "end" : "middle",
+    });
+    if (narrow) text.setAttribute("transform", "rotate(-40 " + anchorX + " " + anchorY + ")");
+    text.textContent = label;
+    svg.append(text);
+    series.forEach(function (item, seriesIndex) {
+      const value = item.values[domainIndex];
+      const groupWidth = barW * series.length + gap * (series.length - 1);
+      const groupX = pad.l + slot * domainIndex + (slot - groupWidth) / 2;
+      const x = groupX + seriesIndex * (barW + gap);
+      const barH = Math.max((value / spec.ceiling) * plotH, 1);
+      const y = pad.t + plotH - barH;
+      const valueText = formatMeasure(value, digits, spec.unit);
+      const rect = svgEl("rect", {
+        class: "bar s" + seriesIndex,
+        x: x,
+        y: y,
+        width: barW,
+        height: barH,
+        rx: 2,
+        tabindex: "0",
+        role: "img",
+        "aria-label": label + ", " + item.name + ", " + valueText,
+        "data-series": item.name,
+        "data-domain": label,
+      });
+      function reveal(clientX, clientY) {
+        readout.textContent = label + " · " + item.name + " · " + valueText;
+        showTooltip(clientX, clientY, {
+          domain: label,
+          series: item.name,
+          seriesIndex: seriesIndex,
+          valueText: valueText,
+        });
+      }
+      rect.addEventListener("pointerenter", function (event) {
+        reveal(event.clientX, event.clientY);
+      });
+      rect.addEventListener("pointermove", function (event) {
+        reveal(event.clientX, event.clientY);
+      });
+      rect.addEventListener("pointerleave", hideTooltip);
+      rect.addEventListener("focus", function () {
+        const box = rect.getBoundingClientRect();
+        reveal(box.left + box.width / 2, box.top);
+      });
+      rect.addEventListener("blur", hideTooltip);
+      svg.append(rect);
+    });
+  });
+
+  return el("div", {
+    class: "chart-block",
+    "data-chart-id": chartId,
+    "data-digits": String(digits),
+    "data-width": String(width),
+  }, [
+    el("h3", { class: "chart-title", text: spec.title }),
+    svg,
+    readout,
+  ]);
+}
+
+function chartPixelWidth(block) {
+  const section = document.getElementById("chart-heading").closest("section");
+  const full = section.clientWidth;
+  const inGrid = block.parentElement && block.parentElement.classList.contains("chart-grid");
+  const twoCol = window.matchMedia("(min-width: 901px)").matches;
+  if (inGrid && twoCol) return Math.max(280, Math.floor((full - 22) / 2));
+  return Math.max(280, full);
+}
+
+function layoutCharts() {
+  document.querySelectorAll(".chart-block").forEach(function (block) {
+    const width = chartPixelWidth(block);
+    if (block.getAttribute("data-width") === String(width) && block.querySelector("svg")) return;
+    const fresh = renderChart(block.getAttribute("data-chart-id"), Number(block.getAttribute("data-digits")), width);
+    block.replaceWith(fresh);
+  });
+}
+
+function cell(text, className) {
+  return el("td", { class: className || "", text: text });
+}
+
+function renderDeltaTable() {
+  const head = el("tr", {}, [
+    "Domain", "Decode TPS", "vs Baseline", "Prompt TPS", "vs Baseline", "Wall Time", "vs Baseline", "VRAM delta",
+  ].map(function (name, index) {
+    return el("th", { class: index === 0 ? "" : "num", text: name, scope: "col" });
+  }));
+  const body = el("tbody");
+  BENCHMARK_DATA.domains.forEach(function (row) {
+    const decodePct = ((row.tunedDecode - row.baseDecode) / row.baseDecode) * 100;
+    const promptPct = ((row.tunedPrompt - row.basePrompt) / row.basePrompt) * 100;
+    const wallDiff = row.tunedWall - row.baseWall;
+    const vramDiff = row.tunedVram - row.baseVram;
+    const decodeTone = decodePct >= 0 ? "tone-success" : "tone-warning";
+    const wallTone = wallDiff <= 0 ? "tone-success" : "tone-warning";
+    body.append(el("tr", {}, [
+      cell(row.key, "domain"),
+      cell(row.tunedDecode.toFixed(2) + " tok/s", "num"),
+      cell(formatPct(decodePct), "num " + decodeTone),
+      cell(row.tunedPrompt.toFixed(2) + " tok/s", "num"),
+      cell(formatPct(promptPct), "num tone-success"),
+      cell(row.tunedWall.toFixed(2) + " s", "num"),
+      cell(formatSigned(wallDiff, 2, " s"), "num " + wallTone),
+      cell(String(vramDiff) + " MiB", "num"),
+    ]));
+  });
+  const table = el("table", { class: "wide", "aria-label": "TierWiseAI versus Baseline-MoE" }, [
+    el("thead", {}, [head]),
+    body,
+  ]);
+  return el("div", { class: "table-wrap" }, [table]);
+}
+
+function renderQwenTable() {
+  const columns = ["Domain", "Mode", "Decode tok/s", "Prompt tok/s", "Wall Time", "Peak VRAM"];
+  const head = el("tr", {}, columns.map(function (name, index) {
+    return el("th", { class: index < 2 ? "" : "num", text: name, scope: "col" });
+  }));
+  const body = el("tbody");
+  const modes = [
+    { name: "Stock", key: "stock", tone: false },
+    { name: "Baseline-MoE", key: "base", tone: false },
+    { name: "TierWiseAI", key: "tuned", tone: true },
+  ];
+  BENCHMARK_DATA.domains.forEach(function (row) {
+    modes.forEach(function (mode, modeIndex) {
+      const tone = mode.tone ? " tone-success" : "";
+      const trClass = modeIndex === 0 ? "group-start" : "";
+      body.append(el("tr", { class: trClass }, [
+        cell(row.key, "domain"),
+        cell(mode.name),
+        cell(fieldValue(row, mode.key, "Decode").toFixed(2), "num" + tone),
+        cell(fieldValue(row, mode.key, "Prompt").toFixed(2), "num" + tone),
+        cell(fieldValue(row, mode.key, "Wall").toFixed(2) + " s", "num" + tone),
+        cell(fieldValue(row, mode.key, "Vram").toLocaleString("en-US") + " MiB", "num"),
+      ]));
+    });
+  });
+  return el("div", { class: "table-wrap" }, [
+    el("table", { "aria-label": "All Qwen3 runs" }, [el("thead", {}, [head]), body]),
+  ]);
+}
+
+function renderOlmoeTable() {
+  const columns = ["Domain", "Stock", "Baseline-MoE", "TierWiseAI", "Peak VRAM"];
+  const head = el("tr", {}, columns.map(function (name, index) {
+    return el("th", { class: index === 0 ? "" : "num", text: name, scope: "col" });
+  }));
+  const body = el("tbody");
+  BENCHMARK_DATA.olmoe.forEach(function (row) {
+    body.append(el("tr", {}, [
+      cell(row.domain, "domain"),
+      cell(row.stock + " tok/s", "num"),
+      cell(row.base + " tok/s", "num"),
+      cell(row.tuned + " tok/s", "num"),
+      cell(row.vram, "num"),
+    ]));
+  });
+  return el("div", {}, [
+    el("p", { class: "prose", text: BENCHMARK_DATA.olmoeNote }),
+    el("div", { class: "table-wrap" }, [
+      el("table", { "aria-label": "OLMoE control" }, [el("thead", {}, [head]), body]),
+    ]),
+  ]);
+}
+
+function segmented(views, attr, label, onSelect) {
+  const group = el("div", { class: "seg", role: "radiogroup", "aria-label": label });
+  views.forEach(function (view) {
+    const button = el("button", {
+      type: "button",
+      role: "radio",
+      "aria-checked": "false",
+      text: view.label,
+    });
+    button.setAttribute(attr, view.id);
+    button.addEventListener("click", function () { onSelect(view.id); });
+    group.append(button);
+  });
+  group.addEventListener("keydown", function (event) {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    const buttons = Array.prototype.slice.call(group.querySelectorAll("button"));
+    const index = buttons.indexOf(document.activeElement);
+    if (index < 0) return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    const next = buttons[(index + delta + buttons.length) % buttons.length];
+    next.focus();
+    next.click();
+  });
+  return group;
+}
+
+function selectByAttr(attr, panelAttr, id) {
+  document.querySelectorAll("[" + panelAttr + "]").forEach(function (panel) {
+    panel.hidden = panel.getAttribute(panelAttr) !== id;
+  });
+  document.querySelectorAll("[" + attr + "]").forEach(function (button) {
+    button.setAttribute("aria-checked", button.getAttribute(attr) === id ? "true" : "false");
+  });
+  hideTooltip();
+}
+
+function renderPage() {
+  const data = BENCHMARK_DATA;
+  document.title = data.meta.title;
+  const app = document.getElementById("app");
+
+  const theme = segmented(
+    [
+      { id: "light", label: "Light" },
+      { id: "dark", label: "Dark" },
+      { id: "system", label: "System" },
+    ],
+    "data-theme-mode",
+    "Color theme",
+    applyTheme
+  );
+
+  const legend = el("ul", { class: "legend" }, data.series.map(function (item, index) {
+    return el("li", {}, [
+      el("span", { class: "swatch s" + index, "aria-hidden": "true" }),
+      el("span", { text: item.name }),
+    ]);
+  }));
+
+  function chartMount(chartId, digits) {
+    return el("div", {
+      class: "chart-block",
+      "data-chart-id": chartId,
+      "data-digits": String(digits),
+    });
+  }
+
+  const chartPanels = el("div");
+  const overview = el("div", { "data-chart-panel": "overview" }, [
+    el("div", { class: "chart-grid" }, [
+      chartMount("decode", data.charts.decode.overviewDigits),
+      chartMount("prompt", data.charts.prompt.overviewDigits),
+    ]),
+    chartMount("wall", data.charts.wall.overviewDigits),
+  ]);
+  chartPanels.append(overview);
+  ["decode", "prompt", "wall"].forEach(function (id) {
+    chartPanels.append(el("div", { "data-chart-panel": id, hidden: true }, [
+      chartMount(id, data.charts[id].detailDigits),
+      el("p", { class: "chart-note", text: data.charts[id].note }),
+    ]));
+  });
+
+  const tablePanels = el("div");
+  tablePanels.append(el("div", { "data-table-panel": "delta" }, [renderDeltaTable()]));
+  tablePanels.append(el("div", { "data-table-panel": "qwen", hidden: true }, [renderQwenTable()]));
+  tablePanels.append(el("div", { "data-table-panel": "olmoe", hidden: true }, [renderOlmoeTable()]));
+
+  const notes = el("div", { class: "notes" }, data.technicalNotes.map(function (note) {
+    return el("article", { class: "note" }, [
+      el("p", { class: "lead", text: note.lead }),
+      el("h3", { text: note.title }),
+      el("p", { text: note.detail }),
+    ]);
+  }));
+
+  const props = el("dl", { class: "props" }, data.properties.map(function (item) {
+    return el("div", {}, [
+      el("dt", { text: item.label }),
+      el("dd", { text: item.value }),
+    ]);
+  }));
+
+  app.append(
+    el("header", {}, [
+      el("div", { class: "top" }, [
+        el("p", { class: "eyebrow", text: data.meta.sources[0] }),
+        theme,
+      ]),
+      el("h1", { text: data.meta.title }),
+      el("p", { class: "summary", text: data.meta.summary }),
+    ]),
+    el("section", { class: "section", "aria-labelledby": "key-heading" }, [
+      el("h2", { id: "key-heading", text: data.meta.keyHeading }),
+      el("p", { class: "prose", text: data.meta.keyResult }),
+      el("div", { class: "metrics" }, data.metrics.map(function (metric) {
+        return el("article", { class: "metric", "data-tone": metric.tone }, [
+          el("div", { class: "value", text: metric.value }),
+          el("div", { class: "label", text: metric.label }),
+          el("div", { class: "detail", text: metric.detail }),
+        ]);
+      })),
+    ]),
+    el("section", { class: "section", "aria-labelledby": "chart-heading" }, [
+      el("div", { class: "section-head" }, [
+        el("h2", { id: "chart-heading", text: data.meta.chartHeading }),
+        segmented(data.chartViews, "data-chart", "Chart metric", function (id) {
+          selectByAttr("data-chart", "data-chart-panel", id);
+        }),
+      ]),
+      el("p", { class: "caption", text: data.meta.chartCaption }),
+      legend,
+      chartPanels,
+    ]),
+    el("section", { class: "section", "aria-labelledby": "table-heading" }, [
+      el("div", { class: "section-head" }, [
+        el("h2", { id: "table-heading", text: data.meta.tableHeading }),
+        segmented(data.tableViews, "data-table", "Measurement table", function (id) {
+          selectByAttr("data-table", "data-table-panel", id);
+        }),
+      ]),
+      tablePanels,
+    ]),
+    el("section", { class: "section", "aria-labelledby": "notes-heading" }, [
+      el("h2", { id: "notes-heading", text: data.meta.notesHeading }),
+      notes,
+    ]),
+    el("section", { class: "section", "aria-labelledby": "config-heading" }, [
+      el("h2", { id: "config-heading", text: data.meta.configHeading }),
+      props,
+    ]),
+    el("p", {
+      class: "foot",
+      text: "Offline copy of the five-domain benchmark. Edit BENCHMARK_DATA at the top of the script in this file when the next run lands, and keep the Grok Bot canvas on the same object.",
+    })
+  );
+
+  selectByAttr("data-chart", "data-chart-panel", data.defaults.chart);
+  selectByAttr("data-table", "data-table-panel", data.defaults.table);
+  applyTheme(storageGet(THEME_KEY) || "system");
+  layoutCharts();
+  let chartTimer = 0;
+  window.addEventListener("resize", function () {
+    window.clearTimeout(chartTimer);
+    chartTimer = window.setTimeout(layoutCharts, 80);
+  });
+}
+
+renderPage();
+</script>
+<noscript>
+  <p>This report’s charts and tables are drawn by the script in this file. No network access is required.</p>
+</noscript>
+</body>
+</html>
