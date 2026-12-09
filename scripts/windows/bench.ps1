@@ -265,7 +265,7 @@ if ((Test-Path $rowsPath) -and -not $Force) {
 
 $rows = @()
 $notes = @()
-$notes += "Runner $runner. Stdin is closed so conversation mode cannot wait. Non-interactive flags are added only when this binary's --help lists them."
+$notes += "Runner $runner. Stdin is closed so conversation mode cannot wait. Non-interactive flags (--no-conversation, --single-turn, --ignore-eos) are added only when this binary's --help lists them. --ignore-eos keeps -n tokens from stopping on an early end-of-stream."
 $finishedWalls = New-Object System.Collections.Generic.List[double]
 $overallStart = Get-Date
 $catalogPath = Join-Path $Root "repo\scripts\windows\models.json"
