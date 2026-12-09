@@ -91,6 +91,81 @@ def filter_argv_for_binary(argv: list[str], help_text: str) -> tuple[list[str], 
     return kept, dropped
 
 
+_RUNNER_PREFERENCE = (
+    "llama-completion",
+    "llama-cli",
+    "llama-server",
+    "llama-bench",
+)
+
+
+def _runner_stem(path: str) -> str:
+    name = str(path).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name.endswith(".exe"):
+        name = name[: -len(".exe")]
+    return name
+
+
+def select_runner(paths: Iterable[str]) -> str | None:
+    """Pick a non-interactive binary.
+
+    b13101's Windows zip ships ``llama-completion.exe`` next to ``llama-cli.exe``.
+    ``llama-cli`` turns conversation mode on when the GGUF has a chat template
+    and then waits on stdin. ``llama-completion`` is the one-shot tool.
+    ``llama-bench`` does not run the prompt file, so it is only a last resort.
+    """
+    ranked: list[tuple[int, str]] = []
+    for path in paths:
+        stem = _runner_stem(path)
+        if stem in _RUNNER_PREFERENCE:
+            ranked.append((_RUNNER_PREFERENCE.index(stem), path))
+    if not ranked:
+        return None
+    ranked.sort(key=lambda item: item[0])
+    return ranked[0][1]
+
+
+def noninteractive_flags(help_text: str) -> list[str]:
+    """Flags this binary's --help actually lists.
+
+    On b13101, ``--no-conversation`` / ``-no-cnv`` is a completion flag.
+    ``--single-turn`` / ``-st`` is on both completion and llama-cli.
+    A flag that is not in the help text is not added.
+    """
+    text = help_text or ""
+    flags: list[str] = []
+    if "--no-conversation" in text:
+        flags.append("--no-conversation")
+    elif "-no-cnv" in text:
+        flags.append("-no-cnv")
+    if "--single-turn" in text:
+        flags.append("--single-turn")
+    elif re.search(r"(?:^|\s)-st(?:\s|,|$)", text):
+        flags.append("-st")
+    return flags
+
+
+def run_key(row: dict) -> str:
+    return "|".join(
+        str(row.get(field) or "")
+        for field in ("model", "prompt_name", "mode")
+    )
+
+
+def is_completed_run(row: dict) -> bool:
+    """A finished measurement can be skipped. A timeout or a crash cannot."""
+    status = str(row.get("status") or "")
+    if status == "timeout":
+        return False
+    if status == "ok":
+        return True
+    if status in {"error", "skipped"}:
+        return False
+    exit_code = row.get("exit_code")
+    measured = row.get("prompt_tokens_per_second") is not None or row.get("gen_tokens_per_second") is not None
+    return exit_code in (0, "0") and measured
+
+
 def stock_argv(
     llama_cli: str,
     model: str,
@@ -184,10 +259,18 @@ def bench_commands(
     if help_text:
         stock, stock_dropped = filter_argv_for_binary(stock, help_text)
         dropped = sorted(set(dropped + stock_dropped))
+    # Append only after filtering so a boolean flag is not eaten as a value.
+    extra = noninteractive_flags(help_text)
+    for flag in extra:
+        if flag not in stock:
+            stock.append(flag)
+        if flag not in tuned:
+            tuned.append(flag)
     return {
         "stock": stock,
         "tuned": tuned,
         "dropped": dropped,
+        "noninteractive": extra,
         "expert_us_estimate": expert_us_estimate(plan),
         "units_note": (
             "expert_us_estimate is the cost-model sum of per-layer expert-read microseconds. "
@@ -225,15 +308,17 @@ def render_summary(rows: list[dict], *, patches: dict, notes: list[str] | None =
         "",
         patches.get("note", ""),
         "",
-        "| model | prompt | mode | prompt tok/s | gen tok/s | VRAM peak MiB | host-fallback log | expert µs estimate |",
-        "| --- | --- | --- | ---: | ---: | ---: | --- | ---: |",
+        "| model | prompt | mode | status | wall s | prompt tok/s | gen tok/s | VRAM peak MiB | host-fallback log | expert µs estimate |",
+        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: |",
     ]
     for row in rows:
         lines.append(
-            "| {model} | {prompt_name} | {mode} | {prompt_tps} | {gen_tps} | {vram} | {fallback} | {estimate} |".format(
+            "| {model} | {prompt_name} | {mode} | {status} | {wall} | {prompt_tps} | {gen_tps} | {vram} | {fallback} | {estimate} |".format(
                 model=row.get("model", ""),
                 prompt_name=row.get("prompt_name", ""),
                 mode=row.get("mode", ""),
+                status=row.get("status") or "",
+                wall=_cell(row.get("wall_s")),
                 prompt_tps=_cell(row.get("prompt_tokens_per_second")),
                 gen_tps=_cell(row.get("gen_tokens_per_second")),
                 vram=_cell(row.get("vram_peak_mib")),
@@ -293,6 +378,8 @@ def main(argv: list[str] | None = None) -> int:
     parse_log = sub.add_parser("parse-log")
     parse_log.add_argument("--log", required=True)
     parse_log.add_argument("--out", required=True)
+    choose = sub.add_parser("select-runner")
+    choose.add_argument("--list", required=True)
     patches = sub.add_parser("patches")
     patches.add_argument("--help-file", required=True)
     patches.add_argument("--list-file", required=True)
@@ -322,6 +409,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "parse-log":
         text = read_text(args.log)
         Path(args.out).write_text(json.dumps(parse_llama_timings(text), indent=2), encoding="utf-8")
+        return 0
+    if args.cmd == "select-runner":
+        paths = [line.strip() for line in read_text(args.list).splitlines() if line.strip()]
+        chosen = select_runner(paths)
+        if not chosen:
+            return 1
+        print(chosen)
         return 0
     if args.cmd == "patches":
         info = detect_patches(read_text(args.help_file), read_text(args.list_file))

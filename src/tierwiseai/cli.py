@@ -184,6 +184,8 @@ def _cmd_probe(args: argparse.Namespace) -> int:
     print(f"wrote {args.output}  fingerprint={hardware['fingerprint']}  gpus={len(hardware['gpus'])}")
     for warning in hardware["warnings"]:
         print(f"warning: {warning}", file=sys.stderr)
+    for note in hardware.get("info") or []:
+        print(f"info: {note}", file=sys.stderr)
     return 0
 
 

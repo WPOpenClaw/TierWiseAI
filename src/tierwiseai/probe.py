@@ -718,7 +718,8 @@ def assemble(snapshot: dict, *, mock: bool) -> dict:
     llama = parse_list_devices(snapshot.get("list_devices") or "")
     if snapshot.get("list_devices_error"):
         warnings.append(f"llama-server --list-devices unavailable: {snapshot['list_devices_error']}")
-    _attach_llama(gpus, llama, warnings)
+    info: list[str] = []
+    _attach_llama(gpus, llama, warnings, info)
 
     total_bytes = snapshot.get("ram_total_bytes")
     disks: list[dict] = []
@@ -771,6 +772,7 @@ def assemble(snapshot: dict, *, mock: bool) -> dict:
         "probe": "mock" if mock else "live",
         "mock": mock,
         "warnings": warnings,
+        "info": info,
         "gpus": gpus,
         "ram": ram,
         "cpu": cpu,
@@ -1102,7 +1104,9 @@ def probe_live(run: Callable[..., subprocess.CompletedProcess] | None = None) ->
     return assemble(snap, mock=False)
 
 
-def _attach_llama(gpus: list[dict], llama: list[dict], warnings: list[str]) -> None:
+def _attach_llama(gpus: list[dict], llama: list[dict], warnings: list[str], info: list[str] | None = None) -> None:
+    if info is None:
+        info = []
     by_pci = {g.get("pci_id"): g for g in gpus if g.get("pci_id")}
     paired = 0
     for dev in llama:
@@ -1161,8 +1165,8 @@ def _attach_llama(gpus: list[dict], llama: list[dict], warnings: list[str]) -> N
             "GPU count from vendor tools does not match llama-server --list-devices. "
             "Pairing is by vendor order and may be wrong."
         )
-    else:
-        warnings.append(
+    elif len(nvidia) > 1 or len(amd) > 1:
+        info.append(
             "llama.cpp device names were paired with GPUs in vendor enumeration order. "
             "--list-devices does not print PCI ids."
         )

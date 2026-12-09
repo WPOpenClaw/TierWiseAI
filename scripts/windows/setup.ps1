@@ -63,6 +63,8 @@ New-Item -ItemType Directory -Force -Path $Root, "$Root\models", "$Root\results"
 $env:UV_INSTALL_DIR = "$Root\uv"
 $env:UV_PYTHON_INSTALL_DIR = "$Root\python"
 $env:UV_CACHE_DIR = "$Root\uv-cache"
+# Copy instead of hardlink. uv hardlinks fail across some Windows volumes.
+$env:UV_LINK_MODE = "copy"
 
 $uvZip = "$Root\uv\uv.zip"
 if (-not (Test-Path "$Root\uv\uv.exe")) {
@@ -143,6 +145,7 @@ foreach ($model in $models) {
 `$env:TIERWISE_HOME = "$Root"
 `$env:LLAMA_CPP_TAG = "$LlamaTag"
 `$env:LLAMA_CPP_CUDA = "$cuda"
+`$env:UV_LINK_MODE = "copy"
 "@ | Out-File "$Root\env.ps1" -Encoding utf8
 
 @"
