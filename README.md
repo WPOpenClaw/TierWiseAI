@@ -196,13 +196,22 @@ module map is in [docs/architecture.md](docs/architecture.md).
 Cache size and CPU share are estimates. Size them for real with llama.cpp's
 `scripts/moe-cache-tune.py` before leaving the server unattended.
 
+## Expert heatmaps
+
+`tierwise heatmap` turns routing traces into a per-domain activation map and
+packs the hottest experts across `4080 -> R9700 -> RAM -> NVMe`, or across a
+smaller probed machine. `tierwise plan` accepts `--heatmap`, `--domain`, and
+`--moe-cache-seed`. Leaving them off keeps the existing layer plan, including
+its single comma-separated `-ot` list. Schema, commands, and the seed file
+are in [docs/HEATMAPS.md](docs/HEATMAPS.md).
+
 ## Layout
 
 ```
 src/tierwiseai/          Python package and the `tierwise` CLI
 src/tierwiseai/data/     versioned spec table and mock probe fixtures
 src/tierwiseai/prompts/  sample physics and code prompt sets
-docs/                    architecture, whitepaper, concentration, llama.cpp discrepancies
+docs/                    architecture, heatmaps, whitepaper, concentration, discrepancies
 tests/                   parsers, planner, synthetic GGUF, mock CLI
 ```
 
