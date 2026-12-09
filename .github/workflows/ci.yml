@@ -54,6 +54,9 @@ jobs:
       - name: Parse scripts with Windows PowerShell 5.1
         shell: powershell
         run: powershell -NoProfile -File scripts/windows/check-syntax.ps1
+      - name: Exercise JSON helpers on Windows PowerShell 5.1
+        shell: powershell
+        run: powershell -NoProfile -File scripts/windows/test-json.ps1
       - name: Install PSScriptAnalyzer for PowerShell 7
         shell: pwsh
         run: |
@@ -63,3 +66,6 @@ jobs:
       - name: Parse scripts with PowerShell 7
         shell: pwsh
         run: pwsh -NoProfile -File scripts/windows/check-syntax.ps1
+      - name: Exercise JSON helpers on PowerShell 7
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/windows/test-json.ps1

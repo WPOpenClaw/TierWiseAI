@@ -13,6 +13,7 @@ Windows laptop kit. No version bump. The Ubuntu target is unchanged.
 - `UV_LINK_MODE=copy` is set for uv. A single GPU of one vendor no longer warns that device names were paired without PCI ids; more than one stays an info line. `update.ps1` passes `uv --quiet` unless `-Verbose`.
 - `update.ps1` had an extra `}` after the uv install check. `scripts/windows/check-syntax.ps1` parses every Windows script and runs PSScriptAnalyzer. The scripts stay ASCII so Windows PowerShell 5.1 does not misread them as ANSI.
 - Model downloads resume with `curl.exe -L -C - --retry 5` and are checked against the Hugging Face byte lengths for OLMoE Q4_K_M, Qwen3-30B-A3B Q4_K_M, and the optional Q5_K_M. `fetch-models.ps1` repairs a short file. `read_gguf` no longer reshapes tensor payloads, and a short file raises `truncated GGUF: expected N bytes, file has M`.
+- Windows PowerShell 5.1 `ConvertFrom-Json` results are expanded element by element. `@( ... | ConvertFrom-Json )` wrapped the model list, so `[int64]$entry.bytes` received an array. `scripts/windows/test-json.ps1` loads that map under 5.1 in CI.
 - Fresh Windows installs use llama.cpp `b13104`. KV auto keeps f16 only when it does not displace experts or the MoE cache; q8_0 is treated as about the same speed on CUDA after PR 33682. q4_0 KV is not used for CUDA context at or above 4096. MTP stays off unless requested, and 1 or 2 drafts warn about issue 33673. Qwen 4 KV bytes count only full-attention layers (10 of 40 at interval 4).
 
 ## 0.3.0a1

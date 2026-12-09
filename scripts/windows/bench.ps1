@@ -21,6 +21,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
 if ($Repeat -lt 1) { $Repeat = 1 }
 $ErrorActionPreference = "Stop"
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+. (Join-Path $PSScriptRoot "json.ps1")
 
 $envFile = Join-Path $Root "env.ps1"
 if (-not (Test-Path $envFile)) {
@@ -223,8 +224,8 @@ function Write-ResultFile([object[]]$Items, [string]$Path) {
 $rowsPath = Join-Path $results "rows.json"
 $previous = @{}
 if ((Test-Path $rowsPath) -and -not $Force) {
-    $loaded = Get-Content -Raw -Encoding UTF8 $rowsPath | ConvertFrom-Json
-    foreach ($old in @($loaded)) {
+    $loaded = Read-JsonFile $rowsPath
+    foreach ($old in (Expand-JsonValue $loaded)) {
         if (Test-CompletedRow $old) {
             $previous["$($old.model)|$($old.prompt_name)|$($old.mode)"] = $old
         }
@@ -239,8 +240,9 @@ $overallStart = Get-Date
 $catalogPath = Join-Path $Root "repo\scripts\windows\models.json"
 $expectedBytes = @{}
 if (Test-Path $catalogPath) {
-    foreach ($entry in @(Get-Content -Raw -Encoding UTF8 $catalogPath | ConvertFrom-Json)) {
-        $expectedBytes[$entry.file] = [int64]$entry.bytes
+    $catalog = Read-JsonFile $catalogPath
+    foreach ($entry in (Expand-JsonValue $catalog)) {
+        $expectedBytes[[string]$entry.file] = [int64]$entry.bytes
     }
 }
 $repair = "powershell -NoProfile -ExecutionPolicy Bypass -File $Root\repo\scripts\windows\fetch-models.ps1 -Root $Root"
@@ -308,19 +310,25 @@ foreach ($modelPath in $present) {
             }
             continue
         }
-        $cmds = Get-Content -Raw -Encoding UTF8 $cmdPath | ConvertFrom-Json
-        if ($cmds.dropped) {
-            $notes += ("{0} {1}: dropped flags the binary does not advertise: {2}" -f $modelName, $prompt.Name, ($cmds.dropped -join ", "))
+        $cmds = Read-JsonFile $cmdPath
+        $droppedFlags = @(Expand-JsonValue $cmds.dropped)
+        if ($droppedFlags.Count -gt 0) {
+            $notes += ("{0} {1}: dropped flags the binary does not advertise: {2}" -f $modelName, $prompt.Name, ($droppedFlags -join ", "))
         }
-        if ($cmds.noninteractive) {
-            $notes += ("{0} {1}: non-interactive flags: {2}" -f $modelName, $prompt.Name, ($cmds.noninteractive -join ", "))
+        $plainFlags = @(Expand-JsonValue $cmds.noninteractive)
+        if ($plainFlags.Count -gt 0) {
+            $notes += ("{0} {1}: non-interactive flags: {2}" -f $modelName, $prompt.Name, ($plainFlags -join ", "))
         }
         foreach ($mode in @("stock", "baseline-moe", "tuned")) {
+            $argv = New-Object System.Collections.Generic.List[string]
+            foreach ($part in (Expand-JsonValue $cmds.$mode)) {
+                [void]$argv.Add([string]$part)
+            }
             $planned += [pscustomobject]@{
                 Model = $modelName
                 Prompt = $prompt.Name
                 Mode = $mode
-                Argv = @($cmds.$mode)
+                Argv = $argv.ToArray()
                 Command = [string]$cmds.commands.$mode
                 FileBytes = $fileBytes
                 Estimate = $cmds.expert_us_estimate
@@ -378,7 +386,7 @@ foreach ($job in $planned) {
         if (Test-Path $logErr) { $combinedText += [System.IO.File]::ReadAllText($logErr) }
         Write-Utf8NoBom $combined $combinedText
         & $py -m tierwiseai.windows_bench parse-log --log $combined --out $parsedPath
-        $parsed = Get-Content -Raw -Encoding UTF8 $parsedPath | ConvertFrom-Json
+        $parsed = Read-JsonFile $parsedPath
         if ($measured.TimedOut) { $anyTimeout = $true }
         elseif ($measured.Exit -ne 0) { $anyError = $true }
         if ([bool]$parsed.host_fallback_seen) { $anyFallback = $true }

@@ -22,15 +22,16 @@ if ($env:TIERWISE_INCLUDE_Q5 -eq "1") { $IncludeQ5 = $true }
 
 $ErrorActionPreference = "Stop"
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+. (Join-Path $PSScriptRoot "json.ps1")
 
 $catalogPath = Join-Path $PSScriptRoot "models.json"
 if (-not (Test-Path $catalogPath)) { throw "Missing $catalogPath" }
-$catalog = Get-Content -Raw -Encoding UTF8 $catalogPath | ConvertFrom-Json
+$catalog = Read-JsonFile $catalogPath
 $destDir = Join-Path $Root "models"
 New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 
 $failed = $false
-foreach ($model in @($catalog)) {
+foreach ($model in (Expand-JsonValue $catalog)) {
     $optional = [bool]$model.optional
     $dest = Join-Path $destDir $model.file
     $exists = Test-Path $dest
