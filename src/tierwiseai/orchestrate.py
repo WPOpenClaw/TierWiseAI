@@ -64,6 +64,18 @@ def throughput_collapsed(previous: float | None, current: float | None, ratio: f
     return current < previous * ratio
 
 
+FALLBACK_MARK = "GGML_GPU_HOST_FALLBACK"
+
+
+def host_fallback_detected(log: str) -> bool:
+    """True when the patched llama.cpp build reports a host or GTT allocation."""
+    return FALLBACK_MARK in log
+
+
+def reseed_body(path: str) -> dict:
+    return {"path": path}
+
+
 def parse_server_timings(log: str) -> dict:
     found = {}
     for kind, _tokens, rate in _EVAL.findall(log):

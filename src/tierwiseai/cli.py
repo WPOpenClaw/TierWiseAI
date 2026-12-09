@@ -62,6 +62,19 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("-o", "--output", type=Path)
     inspect.set_defaults(func=_cmd_inspect)
 
+    repack = sub.add_parser("repack", help="permute experts hot-first and split hot/cold tensors")
+    repack.add_argument("--model", type=Path, required=True)
+    repack.add_argument("--profile", type=Path, required=True)
+    repack.add_argument("-o", "--output", type=Path, required=True)
+    repack.add_argument("--hot-coverage", type=float, default=0.80)
+    repack.set_defaults(func=_cmd_repack)
+
+    seed = sub.add_parser("cache-seed", help="write a MoE cache seed file from a profile")
+    seed.add_argument("--profile", type=Path, required=True)
+    seed.add_argument("-o", "--output", type=Path, required=True)
+    seed.add_argument("--hot-coverage", type=float, default=0.80)
+    seed.set_defaults(func=_cmd_seed)
+
     profile = sub.add_parser("profile", help="task profiles and learning mode")
     prof_sub = profile.add_subparsers(dest="profile_cmd", required=True)
     task = prof_sub.add_parser("task", help="imatrix counts or an MCT1 trace")
@@ -193,6 +206,24 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
     print(f"wrote {args.output}")
     for note in payload.get("notes") or []:
         print(note)
+    return 0
+
+
+def _cmd_repack(args: argparse.Namespace) -> int:
+    from tierwiseai.repack import repack_gguf
+
+    profile = load_profile(args.profile)
+    report = repack_gguf(args.model, args.output, profile, hot_coverage=args.hot_coverage)
+    print(json_summary(report))
+    return 0
+
+
+def _cmd_seed(args: argparse.Namespace) -> int:
+    from tierwiseai.repack import write_cache_seed
+
+    profile = load_profile(args.profile)
+    write_cache_seed(profile, args.output, hot_coverage=args.hot_coverage)
+    print(f"wrote {args.output}")
     return 0
 
 

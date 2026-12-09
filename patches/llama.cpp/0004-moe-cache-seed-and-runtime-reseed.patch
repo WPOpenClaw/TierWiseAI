@@ -1,0 +1,328 @@
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index 69995e8d3..fd7f610b6 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -10,8 +10,10 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
+ #include <cerrno>
+ #include <cmath>
++#include <csignal>
+ #include <condition_variable>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -903,6 +905,24 @@ struct moe_cache_pins {
+ 
+ }
+ 
++// TierWiseAI seed. The file is "layer expert score" lines. Startup preloads
++// those experts into empty slots. A later request (POST /moe-cache/seed or
++// SIGUSR1) only updates CRF so the next misses prefer them. Moving an -ot
++// tensor to another device still requires a reload; buffer types are fixed
++// at load. The CRF idea is llama.cpp's own ClassLRU. Pinning a known hot set
++// at start is the same goal as MoE-Infinity / PowerInfer expert caches; the
++// code below is written against this file.
++static std::mutex       tierwise_seed_mu;
++static std::string      tierwise_seed_path;
++static std::atomic<int> tierwise_reseed{0};
++static std::atomic<int> tierwise_cache_alive{0};
++
++#ifndef _WIN32
++static void tierwise_on_usr1(int) {
++    tierwise_reseed.store(1);
++}
++#endif
++
+ struct llama_moe_cache::impl {
+     // a GPU with its own budget and banks, it caches the layers assigned to it
+     struct device {
+@@ -1380,6 +1400,18 @@ struct llama_moe_cache::impl {
+                     }
+                 }
+             }
++            if (const char * path = getenv("LLAMA_MOE_CACHE_SEED"); path != nullptr && *path != '\0') {
++                seed_path = path;
++                {
++                    std::lock_guard<std::mutex> lock(tierwise_seed_mu);
++                    tierwise_seed_path = path;
++                }
++                preload_seed(path);
++            }
++#ifndef _WIN32
++            signal(SIGUSR1, tierwise_on_usr1);
++#endif
++            tierwise_cache_alive.store(1);
+         }
+     }
+ 
+@@ -1426,7 +1458,160 @@ struct llama_moe_cache::impl {
+         fwrite(ids.data(), sizeof(int32_t), ids.size(), trace);
+     }
+ 
++    struct seed_row {
++        int32_t il;
++        int32_t expert;
++        float   score;
++    };
++
++    static std::vector<seed_row> read_seed_file(const char * path) {
++        std::vector<seed_row> rows;
++        FILE * f = fopen(path, "rb");
++        if (f == nullptr) {
++            LLAMA_LOG_ERROR("llama_moe_cache: cannot open seed %s\n", path);
++            return rows;
++        }
++        char line[512];
++        while (fgets(line, sizeof(line), f) != nullptr) {
++            if (line[0] == '#' || line[0] == '\n' || line[0] == '\r' || line[0] == '\0') {
++                continue;
++            }
++            int il = 0;
++            int expert = 0;
++            float score = 0.0f;
++            if (sscanf(line, "%d %d %f", &il, &expert, &score) == 3) {
++                rows.push_back({ il, expert, score });
++            }
++        }
++        fclose(f);
++        LLAMA_LOG_INFO("llama_moe_cache: read %zu seed rows from %s\n", rows.size(), path);
++        return rows;
++    }
++
++    void apply_crf(const std::vector<seed_row> & rows) {
++        for (const seed_row & row : rows) {
++            for (group & g : groups) {
++                if (g.n_slots == 0 || row.il < 0 || row.il >= (int32_t) g.lru.slot_map.size() || g.lru.slot_map[row.il] == nullptr) {
++                    continue;
++                }
++                if (std::find(g.layers.begin(), g.layers.end(), row.il) == g.layers.end()) {
++                    continue;
++                }
++                if (row.expert < 0 || row.expert >= g.lru.n_expert) {
++                    continue;
++                }
++                const int32_t key = g.lru.make_key(row.il, row.expert);
++                g.lru.crf[key] = row.score;
++                g.lru.last_use[key] = g.lru.clock[row.il];
++            }
++        }
++    }
++
++    void upload_current_fills(int32_t il) {
++        layer & l = layers[il];
++        if (l.ig < 0) {
++            return;
++        }
++        group & g = groups[l.ig];
++        ggml_backend_t dev_backend = devices[g.id].backend;
++        for (size_t ip = 0; ip < l.experts.size(); ++ip) {
++            const ggml_tensor * w = l.experts[ip];
++            ggml_tensor * bank = g.banks[ip];
++            const size_t expert_size = w->nb[2];
++            const bool use_reader = reader && !pins.has(w);
++            for (size_t i = 0; i < fills.size();) {
++                size_t n = 1;
++                while (i + n < fills.size() && fills[i + n].expert == fills[i].expert + (int32_t) n && fills[i + n].slot == fills[i].slot + (int32_t) n) {
++                    n++;
++                }
++                const uint8_t * src = (const uint8_t *) w->data + fills[i].expert * expert_size;
++                if (use_reader) {
++                    uploads.push_back({ bank, fills[i].slot * expert_size, src, n * expert_size });
++                } else {
++                    ggml_backend_tensor_set(bank, src, fills[i].slot * expert_size, n * expert_size);
++                }
++                i += n;
++            }
++        }
++        if (!uploads.empty() && reader) {
++            reader->upload(dev_backend, uploads);
++            uploads.clear();
++        }
++        GGML_UNUSED(dev_backend);
++    }
++
++    // Put the highest-scoring seeded experts into empty slots before the first token.
++    void preload_seed(const char * path) {
++        const std::vector<seed_row> rows = read_seed_file(path);
++        if (rows.empty()) {
++            return;
++        }
++        apply_crf(rows);
++        std::map<int32_t, std::vector<seed_row>> by_layer;
++        for (const seed_row & row : rows) {
++            by_layer[row.il].push_back(row);
++        }
++        size_t n_loaded = 0;
++        for (auto & [il, layer_rows] : by_layer) {
++            if (il < 0 || il >= (int32_t) layers.size() || layers[il].ig < 0) {
++                continue;
++            }
++            group & g = groups[layers[il].ig];
++            if (g.n_slots == 0 || g.lru.slot_map[il] == nullptr) {
++                continue;
++            }
++            std::sort(layer_rows.begin(), layer_rows.end(), [](const seed_row & a, const seed_row & b) {
++                return a.score != b.score ? a.score > b.score : a.expert < b.expert;
++            });
++            std::vector<int32_t> picked;
++            for (const seed_row & row : layer_rows) {
++                if ((int32_t) picked.size() >= g.n_slots) {
++                    break;
++                }
++                if (row.expert < 0 || row.expert >= g.lru.n_expert) {
++                    continue;
++                }
++                if (std::find(picked.begin(), picked.end(), row.expert) == picked.end()) {
++                    picked.push_back(row.expert);
++                }
++            }
++            if (picked.empty()) {
++                continue;
++            }
++            auto n_cpu = [](size_t) { return (size_t) 0; };
++            size_t n_hit = 0;
++            std::vector<moe_cache_lru::fill> cpu_local;
++            if (!g.lru.plan(il, picked.data(), picked.size(), 1, (int32_t) picked.size(), 0, n_cpu, fills, cpu_local, n_hit)) {
++                LLAMA_LOG_WARN("llama_moe_cache: seed preload does not fit in layer %d\n", il);
++                continue;
++            }
++            upload_current_fills(il);
++            n_loaded += fills.size();
++        }
++        LLAMA_LOG_INFO("llama_moe_cache: preloaded %zu seeded experts\n", n_loaded);
++    }
++
++    void apply_pending_reseed() {
++        if (!tierwise_reseed.exchange(0)) {
++            return;
++        }
++        std::string path;
++        {
++            std::lock_guard<std::mutex> lock(tierwise_seed_mu);
++            path = tierwise_seed_path.empty() ? seed_path : tierwise_seed_path;
++        }
++        if (path.empty()) {
++            return;
++        }
++        const std::vector<seed_row> rows = read_seed_file(path.c_str());
++        apply_crf(rows);
++        LLAMA_LOG_INFO("llama_moe_cache: re-seeded %zu experts. -ot tensors stay where they were loaded.\n", rows.size());
++    }
++
++    std::string seed_path;
++
+     ~impl() {
++        tierwise_cache_alive.store(0);
+         log_stats();
+         if (trace != nullptr) {
+             fclose(trace);
+@@ -1528,6 +1713,8 @@ struct llama_moe_cache::impl {
+ 
+         GGML_ASSERT(backend == devices[g.id].backend);
+ 
++        apply_pending_reseed();
++
+         // the get_rows that looks up the slots of the selected experts
+         const int n_nodes = ggml_graph_n_nodes(graph);
+         const ggml_tensor * lookup = nullptr;
+@@ -1787,3 +1974,15 @@ std::map<ggml_backend_buffer_type_t, size_t> llama_moe_cache::memory_breakdown()
+     }
+     return res;
+ }
++
++bool llama_moe_cache_request_reseed(const char * path) {
++    if (path == nullptr || path[0] == '\0') {
++        return false;
++    }
++    {
++        std::lock_guard<std::mutex> lock(tierwise_seed_mu);
++        tierwise_seed_path = path;
++    }
++    tierwise_reseed.store(1);
++    return tierwise_cache_alive.load() != 0;
++}
+diff --git a/src/llama-moe-cache.h b/src/llama-moe-cache.h
+index e600a8110..69dfa9b7d 100644
+--- a/src/llama-moe-cache.h
++++ b/src/llama-moe-cache.h
+@@ -85,3 +85,8 @@ private:
+ };
+ 
+ using llama_moe_cache_ptr = std::unique_ptr<llama_moe_cache>;
++
++// TierWiseAI: ask the live cache to re-read a "layer expert score" file on the
++// next batch. Returns false when no cache has been constructed yet.
++// This does not move tensors placed with -ot.
++bool llama_moe_cache_request_reseed(const char * path);
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 65a1077ad..8e38bef59 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -17,6 +17,7 @@
+ #include "common.h"
+ #include "fit.h"
+ #include "llama.h"
++#include "../../src/llama-moe-cache.h"
+ #include "../../src/llama-ext.h" // staging API: llama_get_embeddings_pool_span
+ #include "log.h"
+ #include "sampling.h"
+@@ -5759,6 +5760,33 @@ void server_routes::init_routes() {
+         return res;
+     };
+ 
++    // TierWiseAI: re-seed the MoE cache without reloading -ot tensors.
++    // Body: {"path":"/path/to/seed.txt"} where the file is "layer expert score" lines.
++    this->post_moe_cache_seed = [this](const server_http_req & req) {
++        auto res = create_response(true);
++        std::string path;
++        const std::string key = "\"path\"";
++        const auto pos = req.body.find(key);
++        if (pos != std::string::npos) {
++            const auto q1 = req.body.find('"', pos + key.size());
++            const auto q2 = q1 == std::string::npos ? std::string::npos : req.body.find('"', q1 + 1);
++            if (q1 != std::string::npos && q2 != std::string::npos && q2 > q1) {
++                path = req.body.substr(q1 + 1, q2 - q1 - 1);
++            }
++        }
++        if (path.empty()) {
++            res->ok({{"ok", false}, {"error", "expected {\"path\":\"seed.txt\"}"}});
++            return res;
++        }
++        const bool live = llama_moe_cache_request_reseed(path.c_str());
++        res->ok({
++            {"ok", true},
++            {"live_cache", live},
++            {"note", "Applied on the next batch. -ot tensor placement is unchanged until the server reloads the model."},
++        });
++        return res;
++    };
++
+     this->get_metrics = [this](const server_http_req & req) {
+         auto res = create_response(true);
+         if (!params.endpoint_metrics) {
+diff --git a/tools/server/server-context.h b/tools/server/server-context.h
+index 25b8e23df..041c0b35d 100644
+--- a/tools/server/server-context.h
++++ b/tools/server/server-context.h
+@@ -114,6 +114,7 @@ struct server_routes {
+     // handlers using lambda function, so that they can capture `this` without `std::bind`
+     // they won't be called until ctx_http.is_ready is set to true
+     server_http_context::handler_t get_health;
++    server_http_context::handler_t post_moe_cache_seed;
+     server_http_context::handler_t get_metrics;
+     server_http_context::handler_t get_slots;
+     server_http_context::handler_t post_slots;
+diff --git a/tools/server/server.cpp b/tools/server/server.cpp
+index 4adb45bd5..65f69a3d3 100644
+--- a/tools/server/server.cpp
++++ b/tools/server/server.cpp
+@@ -184,6 +184,7 @@ static bool server_prepare_params(common_params & params, server_role_type role_
+ // the API of every server; a router points the handlers in routes at its proxies before calling this
+ static void server_register_routes(server_http_context & ctx_http, server_routes & routes) {
+     ctx_http.get ("/health",                   ex_wrapper(routes.get_health)); // public endpoint (no API key check)
++    ctx_http.post("/moe-cache/seed",           ex_wrapper(routes.post_moe_cache_seed));
+     ctx_http.get ("/v1/health",                ex_wrapper(routes.get_health)); // public endpoint (no API key check)
+     ctx_http.get ("/metrics",                  ex_wrapper(routes.get_metrics));
+     ctx_http.get ("/props",                    ex_wrapper(routes.get_props));

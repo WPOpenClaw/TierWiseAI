@@ -4,6 +4,13 @@ Checked against llama.cpp commit `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`
 (master as of 9 Dec 2026). TierWiseAI follows the source where the report and
 the source disagree.
 
+`0.2.0a1` patches that commit. The series is `patches/llama.cpp/`, applied by
+`scripts/apply_llama_patches.sh`. It prints PCI ids, splits Qwen3-MoE expert
+tensors into a hot prefix and a cold tail, seeds the MoE cache, and refuses a
+GPU allocation that did not reduce free VRAM. Moving an `-ot` tensor to
+another device still requires a reload: ggml chooses buffer types at load.
+Re-seeding the cache is the part that can happen on a live process.
+
 ## Confirmed
 
 - `--device`, `-ot` / `--override-tensor`, `--fit on|off`, `--moe-cache-mib`,

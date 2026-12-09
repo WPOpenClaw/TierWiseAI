@@ -20,7 +20,7 @@ from tierwiseai.units import GIB
 SCHEMA = "tierwiseai.hardware.v1"
 
 _LIST_DEV = re.compile(
-    r"^\s*(\S+):\s*(.*?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)\s*$"
+    r"^\s*(\S+):\s*(.*?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)(?:\s+pci=(\S+))?\s*$"
 )
 _SPEED = re.compile(r"([\d.]+)\s*GT/s", re.IGNORECASE)
 _CHANNEL = re.compile(r"CHANNEL\s+([A-Z0-9]+)", re.IGNORECASE)
@@ -87,12 +87,14 @@ def parse_list_devices(text: str) -> list[dict]:
         match = _LIST_DEV.match(line)
         if not match:
             continue
+        pci = match.group(5)
         found.append(
             {
                 "name": match.group(1),
                 "description": match.group(2).strip(),
                 "vram_total_mib": int(match.group(3)),
                 "vram_free_mib": int(match.group(4)),
+                "pci_id": None if pci in (None, "-", "") else normalize_pci(pci),
             }
         )
     return found
@@ -439,9 +441,9 @@ def assemble(snapshot: dict, *, mock: bool) -> dict:
         "nvme": nvme,
         "llama_devices": llama,
         "notes": [
-            "llama-server --list-devices prints name, description, and MiB totals. "
-            "It does not print the PCI id. PCI ids come from nvidia-smi, amd-smi, or sysfs. "
-            "Device names are paired with those GPUs in vendor enumeration order."
+            "Patched llama-server --list-devices appends pci=<bus id>. "
+            "That id is joined to nvidia-smi, amd-smi, or sysfs. "
+            "Lines without pci= still fall back to vendor enumeration order."
         ],
     }
     hardware["fingerprint"] = fingerprint(hardware)
@@ -560,6 +562,21 @@ def probe_live(run: Callable[..., subprocess.CompletedProcess] | None = None) ->
 
 
 def _attach_llama(gpus: list[dict], llama: list[dict], warnings: list[str]) -> None:
+    by_pci = {g.get("pci_id"): g for g in gpus if g.get("pci_id")}
+    paired = 0
+    for dev in llama:
+        pci = dev.get("pci_id")
+        gpu = by_pci.get(pci) if pci else None
+        if gpu is None or gpu.get("llama_device"):
+            continue
+        gpu["llama_device"] = dev["name"]
+        gpu["llama_device_source"] = "list-devices-pci"
+        gpu["llama_description"] = dev["description"]
+        paired += 1
+    if paired:
+        warnings.append(
+            f"Paired {paired} llama.cpp device name(s) by PCI id from --list-devices."
+        )
     if not llama:
         ni = ai = 0
         for gpu in gpus:
@@ -578,10 +595,11 @@ def _attach_llama(gpus: list[dict], llama: list[dict], warnings: list[str]) -> N
                 "CUDA*/ROCm* names are synthesized in vendor order and must be checked on the machine."
             )
         return
-    nvidia = [g for g in gpus if g.get("vendor") == "nvidia"]
-    amd = [g for g in gpus if g.get("vendor") == "amd"]
-    cuda = [d for d in llama if d["name"].startswith("CUDA")]
-    rocm = [d for d in llama if d["name"].startswith("ROCm") or d["name"].startswith("HIP")]
+    claimed = {g.get("llama_device") for g in gpus if g.get("llama_device")}
+    nvidia = [g for g in gpus if g.get("vendor") == "nvidia" and not g.get("llama_device")]
+    amd = [g for g in gpus if g.get("vendor") == "amd" and not g.get("llama_device")]
+    cuda = [d for d in llama if d["name"].startswith("CUDA") and d["name"] not in claimed]
+    rocm = [d for d in llama if (d["name"].startswith("ROCm") or d["name"].startswith("HIP")) and d["name"] not in claimed]
     for gpu, dev in zip(nvidia, cuda):
         gpu["llama_device"] = dev["name"]
         gpu["llama_device_source"] = "list-devices-order"

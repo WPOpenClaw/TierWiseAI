@@ -1,0 +1,169 @@
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index a18beb3cc..4574819a1 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2594,8 +2594,39 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     // compute the expert input before the slot lookup, so that the scheduler prefetches it for the CPU part (the router can read a different tensor)
+     ggml_build_forward_expand(gf, cur);
+ 
++    // TierWiseAI hot/cold split. The repack tool permutes experts hot-first
++    // (same idea as EPLB's router-aligned permutation, Apache-2.0, not copied)
++    // and writes the tail as blk.N.ffn_*_exps.weight.cold. Each half is its own
++    // tensor, so -ot can put them on different devices. Grouped routing
++    // (n_expert_groups > 1) is refused: a flat permutation breaks groups.
++    // The MoE cache is not used for a split layer; the cold half is read from
++    // whatever device holds that tensor.
++    ggml_tensor * tierwise_up_cold   = nullptr;
++    ggml_tensor * tierwise_gate_cold = nullptr;
++    ggml_tensor * tierwise_down_cold = nullptr;
++    bool tierwise_split = false;
++    if (!weight_before_ffn && !gate_up_exps && !gate_up_exps_b && !up_exps_b && !gate_exps_b && !down_exps_b && !post_exp_norm &&
++            il >= 0 && (size_t) il < model.layers.size() && up_exps && gate_exps && down_exps) {
++        const llama_layer & lyr = model.layers[il];
++        if (lyr.ffn_up_exps == up_exps && lyr.ffn_up_exps_cold && lyr.ffn_gate_exps_cold && lyr.ffn_down_exps_cold) {
++            if (hparams.n_expert_groups > 1) {
++                GGML_ABORT("tierwise hot/cold expert split does not support n_expert_groups > 1 (layer %d)", il);
++            }
++            tierwise_up_cold   = lyr.ffn_up_exps_cold;
++            tierwise_gate_cold = lyr.ffn_gate_exps_cold;
++            tierwise_down_cold = lyr.ffn_down_exps_cold;
++            tierwise_split = up_exps->ne[2] + tierwise_up_cold->ne[2] == n_expert &&
++                gate_exps->ne[2] == up_exps->ne[2] && down_exps->ne[2] == up_exps->ne[2] &&
++                tierwise_gate_cold->ne[2] == tierwise_up_cold->ne[2] &&
++                tierwise_down_cold->ne[2] == tierwise_up_cold->ne[2];
++            if (!tierwise_split) {
++                GGML_ABORT("tierwise hot/cold expert tensors for layer %d do not add up to n_expert", il);
++            }
++        }
++    }
++
+     // the experts of host-resident layers may be read from the MoE cache (see llama_moe_cache::build_lookup)
+-    const llama_moe_cache_lookup cache = moe_cache == nullptr ? llama_moe_cache_lookup{} :
++    const llama_moe_cache_lookup cache = (tierwise_split || moe_cache == nullptr) ? llama_moe_cache_lookup{} :
+         moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn }, selected_experts);
+ 
+     cur = ggml_reshape_3d(ctx0, cur, n_embd, 1, n_tokens);
+@@ -2758,12 +2789,47 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         return experts;
+     };
+ 
+-    ggml_tensor * experts = cache.slots == nullptr ?
+-        build_experts(cur, selected_experts, nullptr, true) :
+-        moe_cache->build_experts(*this, cache, cur, selected_experts,
+-                [](ggml_tensor * cur, ggml_tensor * ids, ggml_tensor * mm_ids, bool cached, void * user_data) {
+-                    return (*static_cast<decltype(build_experts) *>(user_data))(cur, ids, mm_ids, cached);
+-                }, &build_experts);
++    ggml_tensor * experts = nullptr;
++    if (tierwise_split) {
++        const int64_t n_hot = up_exps->ne[2];
++        ggml_tensor * ids_f = ggml_cast(ctx0, ggml_cont(ctx0, selected_experts), GGML_TYPE_F32);
++        // step(n_hot - id) is 1 iff id < n_hot (ggml step is x > 0).
++        ggml_tensor * hot_mask = ggml_step(ctx0, ggml_scale_bias(ctx0, ids_f, -1.0f, (float) n_hot));
++        ggml_tensor * ones = ggml_scale_bias(ctx0, hot_mask, 0.0f, 1.0f);
++        ggml_tensor * cold_mask = ggml_sub(ctx0, ones, hot_mask);
++        ggml_tensor * hot_ids = ggml_cast(ctx0, ggml_mul(ctx0, ids_f, hot_mask), GGML_TYPE_I32);
++        ggml_tensor * cold_ids = ggml_cast(ctx0,
++                ggml_mul(ctx0, ggml_scale_bias(ctx0, ids_f, 1.0f, (float) -n_hot), cold_mask), GGML_TYPE_I32);
++        ggml_tensor * hot_w = ggml_mul(ctx0, weights, ggml_reshape_3d(ctx0, hot_mask, 1, n_expert_used, n_tokens));
++        ggml_tensor * cold_w = ggml_mul(ctx0, weights, ggml_reshape_3d(ctx0, cold_mask, 1, n_expert_used, n_tokens));
++        cb(hot_ids, "ffn_moe_hot_ids", il);
++        cb(cold_ids, "ffn_moe_cold_ids", il);
++
++        ggml_tensor * hot_out = build_experts(cur, hot_ids, nullptr, true);
++        hot_out = ggml_mul(ctx0, hot_out, hot_w);
++
++        ggml_tensor * saved_up = up_exps;
++        ggml_tensor * saved_gate = gate_exps;
++        ggml_tensor * saved_down = down_exps;
++        up_exps = tierwise_up_cold;
++        gate_exps = tierwise_gate_cold;
++        down_exps = tierwise_down_cold;
++        ggml_tensor * cold_out = build_experts(cur, cold_ids, nullptr, true);
++        cold_out = ggml_mul(ctx0, cold_out, cold_w);
++        up_exps = saved_up;
++        gate_exps = saved_gate;
++        down_exps = saved_down;
++
++        experts = ggml_add(ctx0, hot_out, cold_out);
++        cb(experts, "ffn_moe_hot_cold", il);
++    } else {
++        experts = cache.slots == nullptr ?
++            build_experts(cur, selected_experts, nullptr, true) :
++            moe_cache->build_experts(*this, cache, cur, selected_experts,
++                    [](ggml_tensor * cur, ggml_tensor * ids, ggml_tensor * mm_ids, bool cached, void * user_data) {
++                        return (*static_cast<decltype(build_experts) *>(user_data))(cur, ids, mm_ids, cached);
++                    }, &build_experts);
++    }
+ 
+     if (down_exps_b) {
+         experts = ggml_add_id(ctx0, experts, down_exps_b, selected_experts);
+@@ -2787,7 +2853,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         cb(experts, "ffn_moe_post_exp_norm", il);
+     }
+ 
+-    if (!weight_before_ffn) {
++    if (!weight_before_ffn && !tierwise_split) {
+         experts = ggml_mul(ctx0, experts, weights);
+         cb(experts, "ffn_moe_weighted", il);
+     }
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 56f432f27..07334c67b 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -367,6 +367,13 @@ struct llama_layer {
+     struct ggml_tensor * ffn_gate_exps     = nullptr;
+     struct ggml_tensor * ffn_down_exps     = nullptr;
+     struct ggml_tensor * ffn_up_exps       = nullptr;
++    // TierWiseAI: optional cold companions (blk.N.ffn_*_exps.weight.cold).
++    // Hot tensors keep the usual names and hold the hot-first prefix.
++    // Idea adapted from expert permutation (EPLB, Apache-2.0) and hot/cold
++    // residency (PowerInfer); this layout is original to this patch.
++    struct ggml_tensor * ffn_gate_exps_cold = nullptr;
++    struct ggml_tensor * ffn_down_exps_cold = nullptr;
++    struct ggml_tensor * ffn_up_exps_cold   = nullptr;
+     struct ggml_tensor * ffn_gate_up_exps  = nullptr;
+     struct ggml_tensor * ffn_gate_inp_b    = nullptr;
+     struct ggml_tensor * ffn_gate_exps_b   = nullptr;
+diff --git a/src/models/qwen3moe.cpp b/src/models/qwen3moe.cpp
+index 53e230477..bd3413124 100644
+--- a/src/models/qwen3moe.cpp
++++ b/src/models/qwen3moe.cpp
+@@ -49,9 +49,35 @@ void llama_model_qwen3moe::load_arch_tensors(llama_model_loader &) {
+         // MoE branch
+         const int64_t n_ff_exp = hparams.n_ff_exp() ? hparams.n_ff_exp() : n_ff / n_expert_used;
+ 
+-        layer.ffn_gate_exps = create_tensor(tn(LLM_TENSOR_FFN_GATE_EXPS, "weight", i), {  n_embd, n_ff_exp, n_expert}, 0);
+-        layer.ffn_down_exps = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", i), {n_ff_exp,   n_embd, n_expert}, 0);
+-        layer.ffn_up_exps   = create_tensor(tn(LLM_TENSOR_FFN_UP_EXPS,   "weight", i), {  n_embd, n_ff_exp, n_expert}, 0);
++        // TierWiseAI: a repacked GGUF stores the hot prefix in the usual tensors
++        // and the rest in "*.weight.cold". Other architectures keep one tensor.
++        const std::string gate_name = tn(LLM_TENSOR_FFN_GATE_EXPS, "weight", i).str();
++        int64_t n_hot = n_expert;
++        {
++            const int64_t tid = gguf_find_tensor(ml->metadata, gate_name.c_str());
++            if (tid >= 0) {
++                const int64_t * ne = gguf_get_tensor_ne(ml->metadata, tid);
++                if (ne[2] > 0) {
++                    n_hot = ne[2];
++                }
++            }
++        }
++        if (n_hot <= 0 || n_hot > n_expert) {
++            throw std::runtime_error("qwen3moe: expert tensor expert count is outside 1..n_expert");
++        }
++
++        layer.ffn_gate_exps = create_tensor(tn(LLM_TENSOR_FFN_GATE_EXPS, "weight", i), {  n_embd, n_ff_exp, n_hot}, 0);
++        layer.ffn_down_exps = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", i), {n_ff_exp,   n_embd, n_hot}, 0);
++        layer.ffn_up_exps   = create_tensor(tn(LLM_TENSOR_FFN_UP_EXPS,   "weight", i), {  n_embd, n_ff_exp, n_hot}, 0);
++        if (n_hot < n_expert) {
++            if (hparams.n_expert_groups > 1) {
++                throw std::runtime_error("qwen3moe: hot/cold expert split does not support n_expert_groups > 1");
++            }
++            const int64_t n_cold = n_expert - n_hot;
++            layer.ffn_gate_exps_cold = create_tensor(tn(LLM_TENSOR_FFN_GATE_EXPS, "weight.cold", i), {  n_embd, n_ff_exp, n_cold}, 0);
++            layer.ffn_down_exps_cold = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight.cold", i), {n_ff_exp,   n_embd, n_cold}, 0);
++            layer.ffn_up_exps_cold   = create_tensor(tn(LLM_TENSOR_FFN_UP_EXPS,   "weight.cold", i), {  n_embd, n_ff_exp, n_cold}, 0);
++        }
+     }
+ }
+ 

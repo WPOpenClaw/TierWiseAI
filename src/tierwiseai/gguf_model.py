@@ -42,6 +42,8 @@ class LayerShape:
     dense_bytes: int
     n_expert: int
     expert_tensors: list[str] = field(default_factory=list)
+    n_hot: int = 0
+    cold_expert_bytes: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -49,6 +51,8 @@ class LayerShape:
             "expert_bytes": self.expert_bytes,
             "dense_bytes": self.dense_bytes,
             "n_expert": self.n_expert,
+            "n_hot": self.n_hot,
+            "cold_expert_bytes": self.cold_expert_bytes,
             "expert_tensors": list(self.expert_tensors),
         }
 
@@ -203,6 +207,8 @@ def read_gguf(path: str | Path) -> ModelShape:
     expert_bytes: dict[int, int] = {}
     expert_names: dict[int, list[str]] = {}
     dense_bytes: dict[int, int] = {}
+    cold_bytes: dict[int, int] = {}
+    hot_count: dict[int, int] = {}
     global_dense = 0
     inferred_experts: list[int] = []
 
@@ -211,12 +217,19 @@ def read_gguf(path: str | Path) -> ModelShape:
         if _SKIP.search(name):
             continue
         nbytes = int(tensor.n_bytes)
-        match = _EXPERT.match(name)
+        base = name[: -len(".cold")] if name.endswith(".cold") else name
+        match = _EXPERT.match(base)
+        if match and name.endswith(".cold"):
+            index = int(match.group(1))
+            cold_bytes[index] = cold_bytes.get(index, 0) + nbytes
+            continue
         if match:
             index = int(match.group(1))
             expert_bytes[index] = expert_bytes.get(index, 0) + nbytes
             expert_names.setdefault(index, []).append(name)
             shape = [int(x) for x in tensor.shape]
+            if shape:
+                hot_count[index] = int(shape[-1])
             if n_expert and n_expert in shape:
                 inferred_experts.append(n_expert)
             elif shape:
@@ -250,12 +263,15 @@ def read_gguf(path: str | Path) -> ModelShape:
     n_layer = n_layer_meta or (max(indexes) + 1 if indexes else 0)
     layers = {}
     for index in sorted(expert_bytes):
+        n_hot = hot_count.get(index, 0) if cold_bytes.get(index) else 0
         layers[index] = LayerShape(
             index=index,
             expert_bytes=expert_bytes[index],
             dense_bytes=dense_bytes.get(index, 0),
             n_expert=n_expert,
             expert_tensors=expert_names.get(index, []),
+            n_hot=n_hot,
+            cold_expert_bytes=cold_bytes.get(index, 0),
         )
     return ModelShape(
         architecture=str(arch),
