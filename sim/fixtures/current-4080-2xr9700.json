@@ -1,0 +1,96 @@
+{
+  "schema": "tierwiseai.hardware.v1",
+  "probe": "simulated",
+  "mock": false,
+  "simulated": true,
+  "warnings": [],
+  "gpus": [
+    {
+      "vendor": "nvidia",
+      "name": "NVIDIA GeForce RTX 4080 SUPER",
+      "pci_id": "0000:01:00.0",
+      "vram_total_mib": 16376,
+      "vram_free_mib": 16000,
+      "llama_device": "CUDA0",
+      "pcie_gen_current": 4,
+      "pcie_width_current": 16,
+      "source": "simulated"
+    },
+    {
+      "vendor": "amd",
+      "name": "AMD Radeon AI PRO R9700",
+      "pci_id": "0000:41:00.0",
+      "vram_total_mib": 32768,
+      "vram_free_mib": 32768,
+      "llama_device": "ROCm0",
+      "pcie_gen_current": 4,
+      "pcie_width_current": 16,
+      "source": "simulated"
+    },
+    {
+      "vendor": "amd",
+      "name": "AMD Radeon AI PRO R9700",
+      "pci_id": "0000:c1:00.0",
+      "vram_total_mib": 32768,
+      "vram_free_mib": 32768,
+      "llama_device": "ROCm1",
+      "pcie_gen_current": 4,
+      "pcie_width_current": 16,
+      "source": "simulated"
+    }
+  ],
+  "ram": {
+    "total_bytes": 274877906944,
+    "type": "DDR4",
+    "speed_mts": 3200,
+    "configured_speed_mts": 3200,
+    "channels_populated": 8,
+    "populated_dimms": 8,
+    "sockets": 1,
+    "verified": false,
+    "source": "simulated",
+    "memory_policy": "local"
+  },
+  "cpu": {
+    "model": "AMD EPYC 7413 24-Core Processor",
+    "vendor_id": "AuthenticAMD",
+    "sockets": 1,
+    "numa_nodes": 1,
+    "cores_per_socket": 24,
+    "threads_per_core": 2,
+    "cpus": 48,
+    "avx2": true,
+    "avx512": false,
+    "amx": false
+  },
+  "nvme": [],
+  "llama_devices": [
+    {
+      "name": "CUDA0",
+      "description": "NVIDIA GeForce RTX 4080 SUPER",
+      "vram_total_mib": 16376,
+      "vram_free_mib": 16000,
+      "pci_id": "0000:01:00.0"
+    },
+    {
+      "name": "ROCm0",
+      "description": "AMD Radeon AI PRO R9700",
+      "vram_total_mib": 32768,
+      "vram_free_mib": 32768,
+      "pci_id": "0000:41:00.0"
+    },
+    {
+      "name": "ROCm1",
+      "description": "AMD Radeon AI PRO R9700",
+      "vram_total_mib": 32768,
+      "vram_free_mib": 32768,
+      "pci_id": "0000:c1:00.0"
+    }
+  ],
+  "notes": [
+    "Current rig: RTX 4080 Super + 2x Radeon AI PRO R9700.",
+    "ASRock Rack ROMED8-2T (manual, https://download.asrock.com/Manual/ROMED8-2T.pdf) has seven PCIe 4.0 x16 slots from the CPU. PCIE2 can drop to x8 or be disabled in favour of M.2 and OCuLink. EPYC exposes 128 lanes; ServeTheHome's review of this board counts 112 of them on those seven slots. The manual does not state dual-slot clearance, so a 7-card list is an electrical slot count, not a claim that seven double-width cards fit without risers.",
+    "Cost-model fixture. Not a live probe. ram.verified is false."
+  ],
+  "fixture": "current-4080-2xr9700"
+}

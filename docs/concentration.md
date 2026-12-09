@@ -13,7 +13,7 @@ layer's traffic spread out, or piled onto a few experts?"
 
 For a layer with non-negative hit counts `c_i` and `C = sum c_i`:
 
-- Top-20% share: hits in the hottest `ceil(0.2 * n)` experts, divided by `C`.
+- Top-share: hits in the hottest `ceil(top_fraction * n)` experts, divided by `C`. The default `top_fraction` is 0.20, and the plan still stores that value under `top20_share`.
 - Normalized entropy: Shannon entropy divided by `log(n)`. 1 is uniform, 0 is a single expert.
 - Gini: 0 is equal, `1 - 1/n` is one expert taking every hit.
 - Hits per byte: `C / expert_bytes`. This ranks spread layers against each other. It does not decide skew.
@@ -61,23 +61,18 @@ frontend if it fits there (zero hops). `--whole-layer` is off by default. It
 lets a remote GPU take the layer's dense tensors as well and drops the hop
 count to 0. Attention stays on the 4080 unless that flag is set.
 
-## Repack, not implemented
+## Repack, since 0.2.0a1
 
-A static per-expert split would write the hot experts and the cold experts as
-two tensors and teach `llm_graph_context::build_moe_ffn` to remap router ids.
-That is a llama.cpp change, not a flag. This alpha does not rewrite GGUFs.
+`tierwise repack` writes the hot prefix as `blk.N.ffn_*_exps.weight` and the
+tail as `blk.N.ffn_*_exps.weight.cold`, and permutes the router rows with
+them. The Qwen3-MoE patch runs those two tensors on the devices `-ot`
+assigned. Grouped routing (`expert_group_count > 1`) is refused.
 
-The shape of that change, for later:
+On a split layer the cold tail is not VRAM waste. `vram_waste_bytes` is only
+the experts that still sit inside the hot tensor but were not in the profile's
+hot set. `hypothetical_whole_vram_waste_bytes` is still the cold tail you
+would pay by pinning the merged tensor.
 
-1. Read each merged expert tensor and the profile's hot set for that layer.
-2. Write `blk.N.ffn_*_exps_hot` and `blk.N.ffn_*_exps_cold` with the expert
-   axis split. Record the id map next to the tensor.
-3. Change the MoE graph so the router index selects from the hot tensor when
-   the id is in the hot set and from the cold tensor otherwise.
-4. `-ot` can then pin the hot tensor to the 4080 and the cold tensor to an
-   R9700 or to CPU.
-
-Until that exists, the MoE cache is the per-expert mechanism, and only for
-layers whose merged tensor is on the CPU. There is no flag to pre-seed cache
-slots from a profile. `scripts/moe-cache-tune.py` sizes the cache from a trace.
-It does not pin named experts.
+The MoE cache remains the mechanism for an unsplit tensor that lives in host
+RAM. `tierwise cache-seed` and `--moe-cache-seed` preload that cache.
+`scripts/moe-cache-tune.py` still sizes it from a trace.

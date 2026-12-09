@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1a1
+
+- `top_fraction` drives the reported top-share. `hot_expert_count` tolerates a rounding miss. Negative hit counts are treated as zero. A profile whose length is not `n_expert` is unknown, not a silent hot set.
+- `demote_coldest` recomputes MoE-cache MiB, hot bytes, and leftover VRAM. An explicit `--moe-cache-mib` is left as set.
+- Split layers report VRAM waste as the cold remainder inside the hot tensor. The cold tail is on CPU. The docs no longer call repack future work.
+- Two sockets use per-NUMA bandwidth (EPYC 7413: 204.8 GB/s), not the 409.6 GB/s aggregate. With no NVIDIA GPU, the lowest `ROCmN` index is the frontend.
+- Simulation fixtures for one EPYC 7413: 4080 Super + 2x R9700, + 4x R9700, + 4x R9700 + 2x 3090, and 4x R9700 with no NVIDIA. Numbers in `sim/out/` are cost-model estimates.
+
 ## 0.2.0a1
 
 - GGUF repack (`tierwise repack`) permutes experts hot-first and splits each
