@@ -35,6 +35,17 @@ function Format-ProcessArgument([string]$Value) {
     return '"' + ($Value -replace '"', '\"') + '"'
 }
 
+function Write-Utf8NoBom([string]$Path, [string]$Text) {
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($Path, $Text, $utf8)
+}
+
+function Save-NativeExeOutput([string]$Exe, [string]$Arguments, [string]$OutFile) {
+    # cmd.exe redirection writes the process bytes. PowerShell 5.1 `*>` writes UTF-16LE.
+    $cmdLine = '"{0}" {1} > "{2}" 2>&1' -f $Exe, $Arguments, $OutFile
+    & cmd.exe /c $cmdLine | Out-Null
+}
+
 $smi = Find-NvidiaSmi
 if (-not $smi) {
     throw "nvidia-smi was not found. Install the NVIDIA driver and open a new PowerShell window."
@@ -52,12 +63,11 @@ if ($LASTEXITCODE -ne 0) { throw "tierwise probe failed with exit $LASTEXITCODE"
 
 $helpPath = Join-Path $results "llama-help.txt"
 $listPath = Join-Path $results "list-devices.txt"
-& $cli.FullName --help *> $helpPath
-& $cli.FullName --list-devices *> $listPath
-$helpText = Get-Content -Raw $helpPath
-$listText = Get-Content -Raw $listPath
+Save-NativeExeOutput $cli.FullName "--help" $helpPath
+Save-NativeExeOutput $cli.FullName "--list-devices" $listPath
 $patchPath = Join-Path $results "patches.json"
-& $py -c "import json,sys; from pathlib import Path; from tierwiseai.windows_bench import detect_patches; Path(sys.argv[1]).write_text(json.dumps(detect_patches(Path(sys.argv[2]).read_text(encoding='utf-8', errors='replace'), Path(sys.argv[3]).read_text(encoding='utf-8', errors='replace')), indent=2), encoding='utf-8')" $patchPath $helpPath $listPath
+& $py -m tierwiseai.windows_bench patches --help-file $helpPath --list-file $listPath --out $patchPath
+if ($LASTEXITCODE -ne 0) { throw "reading llama-cli --help failed with exit $LASTEXITCODE" }
 
 $promptDir = Join-Path $Root "repo\src\tierwiseai\prompts"
 $prompts = @(
@@ -105,8 +115,8 @@ function Invoke-Llama([string[]]$Argv, [string]$LogOut, [string]$LogErr) {
         Start-Sleep -Milliseconds 400
     }
     $p.WaitForExit()
-    $outTask.Result | Out-File -FilePath $LogOut -Encoding utf8
-    $errTask.Result | Out-File -FilePath $LogErr -Encoding utf8
+    Write-Utf8NoBom $LogOut ([string]$outTask.Result)
+    Write-Utf8NoBom $LogErr ([string]$errTask.Result)
     return @{ Exit = $p.ExitCode; Peak = $peak }
 }
 
@@ -136,7 +146,8 @@ foreach ($modelPath in $present) {
             $measured = Invoke-Llama $argv $logOut $logErr
             $parsedPath = Join-Path $results ("parsed-" + $mode + "-" + $modelName + "-" + $prompt.Name + ".json")
             $combined = Join-Path $results ("combined-" + $mode + "-" + $modelName + "-" + $prompt.Name + ".txt")
-            Get-Content $logOut, $logErr | Out-File $combined -Encoding utf8
+            $combinedText = [System.IO.File]::ReadAllText($logOut) + [System.IO.File]::ReadAllText($logErr)
+            Write-Utf8NoBom $combined $combinedText
             & $py -m tierwiseai.windows_bench parse-log --log $combined --out $parsedPath
             $parsed = Get-Content -Raw $parsedPath | ConvertFrom-Json
             $spill = $false
@@ -162,31 +173,18 @@ foreach ($modelPath in $present) {
 }
 
 $rowsPath = Join-Path $results "rows.json"
-$rows | ConvertTo-Json -Depth 6 | Out-File $rowsPath -Encoding utf8
+$rowsJson = $rows | ConvertTo-Json -Depth 6
 # ConvertTo-Json emits one object, not a list, when there is a single row.
-$rawRows = Get-Content -Raw $rowsPath
-if ($rawRows.Trim().StartsWith("{")) {
-    "[$rawRows]" | Out-File $rowsPath -Encoding utf8
-}
+if ($rowsJson.Trim().StartsWith("{")) { $rowsJson = "[$rowsJson]" }
+Write-Utf8NoBom $rowsPath $rowsJson
 $notes += "expert_us_estimate is a cost-model sum in microseconds per token. tok/s columns are llama-cli measurements. Do not treat one as a prediction of the other."
 $notes += "A stock release binary does not print GGML_GPU_HOST_FALLBACK. spill_inferred means the GGUF is larger than the sampled VRAM peak, so the weights were not all resident on the GPU."
 $notesPath = Join-Path $results "notes.json"
-$notes | ConvertTo-Json | Out-File $notesPath -Encoding utf8
-& $py -c @"
-import json
-from pathlib import Path
-from tierwiseai.windows_bench import render_summary
-rows = json.loads(Path(r'$rowsPath').read_text(encoding='utf-8-sig'))
-patches = json.loads(Path(r'$patchPath').read_text(encoding='utf-8-sig'))
-notes = json.loads(Path(r'$notesPath').read_text(encoding='utf-8-sig'))
-if isinstance(rows, dict):
-    rows = [rows]
-if isinstance(notes, str):
-    notes = [notes]
-text = render_summary(rows, patches=patches, notes=notes)
-Path(r'$results\RESULTS.md').write_text(text, encoding='utf-8')
-Path(r'$results\RESULTS.json').write_text(json.dumps({'rows': rows, 'patches': patches, 'notes': notes, 'markdown': text}, indent=2), encoding='utf-8')
-print(text)
-"@
+Write-Utf8NoBom $notesPath ($notes | ConvertTo-Json)
+$mdPath = Join-Path $results "RESULTS.md"
+$jsonPath = Join-Path $results "RESULTS.json"
+& $py -m tierwiseai.windows_bench summary --rows $rowsPath --patches $patchPath --notes $notesPath --out-md $mdPath --out-json $jsonPath
+if ($LASTEXITCODE -ne 0) { throw "summary failed with exit $LASTEXITCODE" }
+Get-Content -Raw -Encoding UTF8 $mdPath
 Write-Host ""
-Write-Host "Paste back $results\RESULTS.md and $results\RESULTS.json"
+Write-Host "Paste back $mdPath and $jsonPath"

@@ -35,6 +35,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\win
 
 Paste back `E:\TierWise\results\RESULTS.md` and `E:\TierWise\results\RESULTS.json`.
 
+## Update the repo without re-downloading models
+
+`scripts/windows/update.ps1` replaces `E:\TierWise\repo` from this branch and reinstalls the package into the existing venv. It does not download uv, Python, llama.cpp, or the GGUF files again.
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-update.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/update.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
+```
+
+Then run `bench.ps1` again as above.
+
 ## What setup installs
 
 All of it under the root (default `E:\TierWise`):
@@ -146,6 +156,10 @@ It cannot prove:
 **CUDA 13.5 fails to load.** The driver is older than 580. Delete `E:\TierWise\llama` and run setup again; a driver major below 580 selects the CUDA 12.4 zip.
 
 **The Q4 run is extremely slow or Windows warns about memory.** That is the spill. Close browsers and other large apps. Skip Q5. The smoke GGUF is the path that should still finish.
+
+**`UnicodeDecodeError` on `llama-help.txt`, or byte `0xff`.** Windows PowerShell 5.1 `*>` writes UTF-16LE. Update the repo with the command above and run `bench.ps1` from the new tree. Help and device lists are captured with `cmd.exe` redirection, and Python sniffs UTF-16 and UTF-8 BOMs before it reads flags or JSON.
+
+**`no NVMe device recorded` while `E:` is NVMe.** The probe asks `Get-Disk` / `Get-PhysicalDisk` for `BusType` (17 or the name `NVMe`) and `Get-Partition` for the drive letter, with a `Win32_LogicalDiskToPartition` fallback. No administrator rights. `MediaType SSD` by itself is a SATA SSD, not NVMe. Update the repo and run the probe again; the warning should go away when `E:` is joined to that bus.
 
 **Plan flags rejected.** `bench.ps1` is supposed to drop flags missing from `llama-cli --help`. If a run still fails, the log is `results\log-*.err.txt`. The patch-only flags are the ones listed above; their absence is expected on this zip.
 

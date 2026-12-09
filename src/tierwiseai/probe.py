@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from tierwiseai.io_util import package_text
+from tierwiseai.textio import decode_tool_output
 from tierwiseai.units import GIB
 
 SCHEMA = "tierwiseai.hardware.v1"
@@ -357,6 +358,153 @@ def parse_nvme(entries: list[dict]) -> list[dict]:
     return out
 
 
+def _as_list(value: Any) -> list:
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return value
+    return []
+
+
+def _drive_letter(value: Any) -> str:
+    text = str(value or "").strip().upper()
+    if len(text) == 1 and text.isalpha():
+        return text + ":"
+    if len(text) >= 2 and text[1] == ":":
+        return text[:2]
+    return text
+
+
+def classify_disk_kind(disk: dict) -> str:
+    """NVMe from StorageBusType 17 or the name NVMe. SSD alone is not NVMe.
+
+    ``[int]$_.BusType`` throws in Windows PowerShell when the value's string
+    form is ``NVMe`` rather than a number, and that used to abort disk
+    collection. A string bus name is enough.
+    """
+    raw = disk.get("bus_type")
+    number = None
+    named = str(disk.get("bus_name") or disk.get("interface") or "").strip()
+    if isinstance(raw, str) and not raw.strip().lstrip("-").isdigit():
+        named = named or raw.strip()
+    else:
+        number = _int_or_none(raw)
+    label = named.lower()
+    text = " ".join(
+        str(disk.get(key) or "")
+        for key in ("friendly_name", "model", "media_type", "interface")
+    ).lower()
+    if number == 17 or label == "nvme" or "nvme" in label or "nvme" in text:
+        return "nvme"
+    if number == 11 or label == "sata" or "sata" in label or "ssd" in text or "solid" in text:
+        return "sata-ssd"
+    return "other"
+
+
+def windows_disks_from_cim(payload: dict) -> list[dict]:
+    """Join Get-PhysicalDisk bus type to Get-Partition drive letters.
+
+    Physical-disk bus type wins over a partition row. Free space comes from
+    Win32_LogicalDisk. A physical NVMe with no letter is still recorded, so
+    a missing partition map does not erase the disk.
+    """
+    physical = _as_list(payload.get("physical") or payload.get("disks"))
+    partitions = _as_list(payload.get("partitions") if "partitions" in payload else payload.get("volumes"))
+    logical = _as_list(payload.get("logical"))
+    by_number: dict[int, dict] = {}
+    for disk in physical:
+        number = _int_or_none(disk.get("disk_number"))
+        if number is None:
+            number = _int_or_none(disk.get("device_id")) if ":" not in str(disk.get("device_id") or "") else None
+        if number is not None:
+            by_number[number] = disk
+    free_by_letter = {}
+    for item in logical:
+        letter = _drive_letter(item.get("device_id") or item.get("drive_letter"))
+        if letter:
+            free_by_letter[letter] = item
+    disks: list[dict] = []
+    seen_letters: set[str] = set()
+    seen_numbers: set[int] = set()
+
+    def _row(src: dict, *, letter: str, number: int | None) -> dict:
+        kind = classify_disk_kind(src)
+        extra = free_by_letter.get(letter) or {}
+        size = _int_or_none(src.get("size_bytes"))
+        if not size:
+            size = _int_or_none(extra.get("size_bytes"))
+        return {
+            "name": letter or src.get("friendly_name") or src.get("model") or (None if number is None else f"disk{number}"),
+            "model": src.get("friendly_name") or src.get("model") or letter or None,
+            "kind": kind,
+            "size_bytes": size,
+            "free_bytes": _int_or_none(extra.get("free_bytes")),
+            "disk_number": number,
+            "bus_type": src.get("bus_type"),
+            "bus_name": src.get("bus_name"),
+            "source": "windows-cim",
+        }
+
+    for part in partitions:
+        number = _int_or_none(part.get("disk_number"))
+        phys = by_number.get(number) if number is not None else None
+        src = dict(phys or {})
+        for key, value in part.items():
+            if value is not None and src.get(key) in (None, ""):
+                src[key] = value
+        if phys and classify_disk_kind(phys) == "nvme":
+            src["bus_type"] = phys.get("bus_type")
+            src["bus_name"] = phys.get("bus_name") or src.get("bus_name")
+            if phys.get("friendly_name"):
+                src["friendly_name"] = phys.get("friendly_name")
+            if phys.get("media_type"):
+                src["media_type"] = phys.get("media_type")
+        letter = _drive_letter(part.get("device_id") or part.get("drive_letter"))
+        disks.append(_row(src, letter=letter, number=number))
+        if letter:
+            seen_letters.add(letter)
+        if number is not None:
+            seen_numbers.add(number)
+    for number, phys in by_number.items():
+        if number in seen_numbers:
+            continue
+        letter = _drive_letter(phys.get("device_id") or phys.get("drive_letter"))
+        if letter in seen_letters:
+            continue
+        disks.append(_row(phys, letter=letter, number=number))
+        if letter:
+            seen_letters.add(letter)
+    for disk in physical:
+        number = _int_or_none(disk.get("disk_number"))
+        if number is not None:
+            continue
+        letter = _drive_letter(disk.get("device_id") or disk.get("drive_letter"))
+        if letter and letter in seen_letters:
+            continue
+        disks.append(_row(disk, letter=letter, number=None))
+        if letter:
+            seen_letters.add(letter)
+    for letter, item in free_by_letter.items():
+        if letter in seen_letters:
+            continue
+        disks.append(
+            {
+                "name": letter,
+                "model": letter,
+                "kind": "other",
+                "size_bytes": _int_or_none(item.get("size_bytes")),
+                "free_bytes": _int_or_none(item.get("free_bytes")),
+                "disk_number": None,
+                "bus_type": None,
+                "bus_name": None,
+                "source": "windows-cim",
+            }
+        )
+    return disks
+
+
 def parse_windows_inventory(payload: dict) -> dict:
     """Turn a CIM/PowerShell snapshot into CPU, RAM, and disk records.
 
@@ -405,21 +553,7 @@ def parse_windows_inventory(payload: dict) -> dict:
     if isinstance(raw_disks, dict):
         raw_disks = [raw_disks]
     for disk in raw_disks:
-        bus = _int_or_none(disk.get("bus_type"))
-        text = " ".join(
-            str(disk.get(key) or "")
-            for key in ("friendly_name", "model", "media_type", "interface")
-        ).lower()
-        if bus == 17:
-            kind = "nvme"
-        elif bus == 11:
-            kind = "sata-ssd"
-        elif "nvme" in text:
-            kind = "nvme"
-        elif "ssd" in text or "solid" in text:
-            kind = "sata-ssd"
-        else:
-            kind = "other"
+        kind = classify_disk_kind(disk)
         disks.append(
             {
                 "name": disk.get("device_id") or disk.get("friendly_name") or disk.get("model"),
@@ -599,6 +733,8 @@ def assemble(snapshot: dict, *, mock: bool) -> dict:
         nvme = [disk for disk in disks if disk.get("kind") == "nvme"]
         if not cpu.get("model"):
             warnings.append("Windows CIM did not report a CPU model")
+        for err in snapshot.get("windows_cim_errors") or []:
+            warnings.append(f"Windows disk query: {err}")
         if not nvme:
             warnings.append("no NVMe device recorded")
     else:
@@ -744,49 +880,146 @@ def _windows_live_snapshot(runner: Callable[..., tuple[int, str, str]]) -> dict:
         else:
             snap["nvidia_smi_error"] = err or "nvidia-smi failed"
     script = r"""
-$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-$mem = @(Get-CimInstance Win32_PhysicalMemory | ForEach-Object {
-  [pscustomobject]@{ capacity_bytes = [int64]$_.Capacity; speed_mts = $_.Speed; smbios_type = $_.SMBIOSMemoryType }
-})
-$cs = Get-CimInstance Win32_ComputerSystem
-$phys = @(Get-PhysicalDisk | ForEach-Object {
-  [pscustomobject]@{ friendly_name = $_.FriendlyName; media_type = [string]$_.MediaType; bus_type = [int]$_.BusType; size_bytes = [int64]$_.Size }
-})
-$logical = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
-  [pscustomobject]@{ device_id = $_.DeviceID; free_bytes = [int64]$_.FreeSpace; size_bytes = [int64]$_.Size }
-})
-$volumes = @(Get-Partition | Where-Object { $_.DriveLetter } | ForEach-Object {
-  $disk = Get-Disk -Number $_.DiskNumber
-  [pscustomobject]@{
-    device_id = "$($_.DriveLetter):"
-    friendly_name = $disk.FriendlyName
-    media_type = [string]$disk.MediaType
-    bus_type = [int]$disk.BusType
-    size_bytes = [int64]$_.Size
+$ErrorActionPreference = 'Continue'
+try {
+  $utf8 = New-Object System.Text.UTF8Encoding $false
+  [Console]::OutputEncoding = $utf8
+  $OutputEncoding = $utf8
+} catch {}
+function Convert-Bus($value) {
+  $name = ''
+  if ($null -ne $value) { $name = [string]$value }
+  $num = $null
+  if ($name -match '^\d+$') { $num = [int]$name }
+  else { try { $num = [int]$value } catch { $num = $null } }
+  [pscustomobject]@{ bus_type = $num; bus_name = $name }
+}
+$errors = @()
+$cpu = $null
+$mem = @()
+$cs = $null
+try { $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1 } catch { $errors += ('Win32_Processor: ' + $_.Exception.Message) }
+try {
+  $mem = @(Get-CimInstance Win32_PhysicalMemory | ForEach-Object {
+    [pscustomobject]@{ capacity_bytes = [int64]$_.Capacity; speed_mts = $_.Speed; smbios_type = $_.SMBIOSMemoryType }
+  })
+} catch { $errors += ('Win32_PhysicalMemory: ' + $_.Exception.Message) }
+try { $cs = Get-CimInstance Win32_ComputerSystem } catch { $errors += ('Win32_ComputerSystem: ' + $_.Exception.Message) }
+$physical = @()
+try {
+  $disks = @(Get-Disk -ErrorAction Stop)
+  foreach ($disk in $disks) {
+    $pd = $null
+    try { $pd = $disk | Get-PhysicalDisk -ErrorAction Stop | Select-Object -First 1 } catch {}
+    $busValue = $disk.BusType
+    $media = [string]$disk.MediaType
+    $friendly = [string]$disk.FriendlyName
+    if ($pd) {
+      if ($null -ne $pd.BusType) { $busValue = $pd.BusType }
+      if ($pd.FriendlyName) { $friendly = [string]$pd.FriendlyName }
+      if ($pd.MediaType) { $media = [string]$pd.MediaType }
+    }
+    $bus = Convert-Bus $busValue
+    $physical += [pscustomobject]@{
+      disk_number = [int]$disk.Number
+      friendly_name = $friendly
+      media_type = $media
+      bus_type = $bus.bus_type
+      bus_name = $bus.bus_name
+      size_bytes = [int64]$disk.Size
+    }
   }
-})
+} catch { $errors += ('Get-Disk: ' + $_.Exception.Message) }
+if (-not $physical) {
+  try {
+    foreach ($pd in @(Get-PhysicalDisk -ErrorAction Stop)) {
+      $bus = Convert-Bus $pd.BusType
+      $num = $null
+      try { $num = [int]$pd.DeviceId } catch { $num = $null }
+      $physical += [pscustomobject]@{
+        disk_number = $num
+        friendly_name = [string]$pd.FriendlyName
+        media_type = [string]$pd.MediaType
+        bus_type = $bus.bus_type
+        bus_name = $bus.bus_name
+        size_bytes = [int64]$pd.Size
+      }
+    }
+  } catch { $errors += ('Get-PhysicalDisk: ' + $_.Exception.Message) }
+}
+$partitions = @()
+try {
+  foreach ($part in @(Get-Partition -ErrorAction Stop)) {
+    $letter = $part.DriveLetter
+    if (-not $letter -or $letter -eq 0) { continue }
+    $partitions += [pscustomobject]@{
+      disk_number = [int]$part.DiskNumber
+      device_id = ('{0}:' -f $letter)
+      size_bytes = [int64]$part.Size
+    }
+  }
+} catch { $errors += ('Get-Partition: ' + $_.Exception.Message) }
+if (-not $partitions) {
+  try {
+    foreach ($link in @(Get-CimInstance Win32_LogicalDiskToPartition -ErrorAction Stop)) {
+      $ant = [string]$link.Antecedent
+      $dep = [string]$link.Dependent
+      $diskNum = $null
+      $letter = $null
+      if ($ant -match 'Disk #(\d+)') { $diskNum = [int]$Matches[1] }
+      if ($dep -match 'DeviceID=.([A-Z]):') { $letter = $Matches[1] + ':' }
+      if ($null -ne $diskNum -and $letter) {
+        $partitions += [pscustomobject]@{ disk_number = $diskNum; device_id = $letter; size_bytes = $null }
+      }
+    }
+  } catch { $errors += ('Win32_LogicalDiskToPartition: ' + $_.Exception.Message) }
+}
+$logical = @()
+try {
+  $logical = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
+    [pscustomobject]@{ device_id = $_.DeviceID; free_bytes = [int64]$_.FreeSpace; size_bytes = [int64]$_.Size }
+  })
+} catch { $errors += ('Win32_LogicalDisk: ' + $_.Exception.Message) }
+$cpuName = $null; $cpuVendor = $null; $cpuCores = $null; $cpuLogical = $null
+if ($cpu) {
+  $cpuName = $cpu.Name; $cpuVendor = $cpu.Manufacturer; $cpuCores = $cpu.NumberOfCores; $cpuLogical = $cpu.NumberOfLogicalProcessors
+}
+$sockets = $null; $ramBytes = $null
+if ($cs) { $sockets = $cs.NumberOfProcessors; $ramBytes = [int64]$cs.TotalPhysicalMemory }
 [pscustomobject]@{
-  cpu = [pscustomobject]@{ name = $cpu.Name; manufacturer = $cpu.Manufacturer; cores = $cpu.NumberOfCores; logical = $cpu.NumberOfLogicalProcessors; sockets = $cs.NumberOfProcessors }
+  cpu = [pscustomobject]@{ name = $cpuName; manufacturer = $cpuVendor; cores = $cpuCores; logical = $cpuLogical; sockets = $sockets }
   memory = $mem
-  computer = [pscustomobject]@{ total_physical_bytes = [int64]$cs.TotalPhysicalMemory }
-  disks = $phys
-  volumes = $volumes
+  computer = [pscustomobject]@{ total_physical_bytes = $ramBytes }
+  physical = $physical
+  partitions = $partitions
   logical = $logical
+  errors = $errors
 } | ConvertTo-Json -Depth 6 -Compress
 """
     code, out, err = runner(["powershell", "-NoProfile", "-Command", script])
     start = out.find("{")
     end = out.rfind("}")
     if code == 0 and start >= 0 and end > start:
-        payload = json.loads(out[start : end + 1])
-        parsed = parse_windows_inventory(payload)
-        snap["windows_cpu"] = parsed["cpu"]
-        snap["windows_ram"] = parsed["ram"]
-        # Letters come from partitions joined to the physical bus. Free space
-        # comes from the logical disk. A letter with no partition match stays other.
-        snap["windows_disks"] = merge_windows_volumes(payload.get("volumes") or payload.get("disks"), payload.get("logical"))
-        if parsed["ram"].get("total_bytes"):
-            snap["ram_total_bytes"] = parsed["ram"]["total_bytes"]
+        try:
+            payload = json.loads(out[start : end + 1])
+        except json.JSONDecodeError:
+            payload = None
+        if payload is None:
+            snap["windows_cpu"] = {"model": None, "source": "windows-cim"}
+            snap["windows_ram"] = {"source": "windows-cim", "verified": False}
+            snap["windows_disks"] = []
+            snap["windows_cim_errors"] = ["PowerShell inventory was not JSON"]
+        else:
+            parsed = parse_windows_inventory(payload)
+            snap["windows_cpu"] = parsed["cpu"]
+            snap["windows_ram"] = parsed["ram"]
+            snap["windows_disks"] = windows_disks_from_cim(payload)
+            errors = payload.get("errors") or []
+            if isinstance(errors, str):
+                errors = [errors]
+            snap["windows_cim_errors"] = [str(item) for item in errors if item]
+            if parsed["ram"].get("total_bytes"):
+                snap["ram_total_bytes"] = parsed["ram"]["total_bytes"]
     else:
         snap["windows_cpu"] = {"model": None, "source": "windows-cim"}
         snap["windows_ram"] = {"source": "windows-cim", "verified": False}
@@ -960,10 +1193,10 @@ def _run(argv: list[str]) -> tuple[int, str, str]:
     if shutil.which(argv[0]) is None and not Path(argv[0]).exists():
         return 127, "", f"{argv[0]} not found"
     try:
-        proc = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=30)
+        proc = subprocess.run(argv, check=False, capture_output=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 1, "", str(exc)
-    return proc.returncode, proc.stdout, proc.stderr
+    return proc.returncode, decode_tool_output(proc.stdout), decode_tool_output(proc.stderr)
 
 
 def _ram_bytes() -> int | None:

@@ -4,18 +4,22 @@ from tierwiseai.gguf_model import synthetic_moe
 from tierwiseai.planner import build_plan
 from tierwiseai.probe import (
     assemble,
+    classify_disk_kind,
     laptop_3060_snapshot,
     merge_windows_volumes,
     nvme_install_target,
     parse_windows_inventory,
     probe_laptop_3060,
+    windows_disks_from_cim,
 )
+from tierwiseai.textio import decode_tool_output, read_json, read_text
 from tierwiseai.profile import empty_profile
 from tierwiseai.specs import load_specs, match_gpu
 from tierwiseai.windows_bench import (
     bench_commands,
     detect_patches,
     filter_argv_for_binary,
+    main as bench_main,
     parse_llama_timings,
     render_summary,
     stock_argv,
@@ -202,3 +206,152 @@ def test_timings_parser_and_summary_keep_units_apart():
     assert "different units" in text
     assert "100.00" in text
     json.dumps({"ok": True})
+
+
+def test_bus_name_nvme_is_not_labeled_sata_and_joins_e():
+    # The laptop reports MediaType SSD for the NVMe disk. The bus name is the signal.
+    assert classify_disk_kind({"bus_type": "NVMe", "media_type": "SSD", "friendly_name": "Samsung SSD 980"}) == "nvme"
+    assert classify_disk_kind({"bus_type": None, "bus_name": "NVMe", "media_type": "SSD"}) == "nvme"
+    assert classify_disk_kind({"bus_type": 11, "bus_name": "SATA", "media_type": "SSD", "friendly_name": "SATA SSD"}) == "sata-ssd"
+    disks = windows_disks_from_cim(
+        {
+            "physical": [
+                {
+                    "disk_number": 0,
+                    "friendly_name": "SATA SSD",
+                    "bus_type": 11,
+                    "bus_name": "SATA",
+                    "media_type": "SSD",
+                    "size_bytes": 500,
+                },
+                {
+                    "disk_number": 1,
+                    "friendly_name": "Samsung SSD 980",
+                    "bus_type": None,
+                    "bus_name": "NVMe",
+                    "media_type": "SSD",
+                    "size_bytes": 1000 * 1024**3,
+                },
+            ],
+            "partitions": [
+                {"disk_number": 0, "device_id": "C:"},
+                {"disk_number": 1, "device_id": "E:"},
+            ],
+            "logical": [
+                {"device_id": "C:", "free_bytes": 80, "size_bytes": 500},
+                {"device_id": "E:", "free_bytes": 571 * 1024**3, "size_bytes": 900},
+            ],
+        }
+    )
+    by_name = {disk["name"]: disk for disk in disks}
+    assert by_name["E:"]["kind"] == "nvme"
+    assert by_name["E:"]["free_bytes"] == 571 * 1024**3
+    assert by_name["C:"]["kind"] == "sata-ssd"
+    # PowerShell ConvertTo-Json unwraps a one-disk array into one object.
+    one = windows_disks_from_cim(
+        {
+            "physical": {"disk_number": 1, "bus_name": "NVMe", "media_type": "SSD", "friendly_name": "Samsung SSD 980"},
+            "partitions": {"disk_number": 1, "device_id": "E:"},
+            "logical": {"device_id": "E:", "free_bytes": 10},
+        }
+    )
+    assert one[0]["kind"] == "nvme"
+    assert one[0]["name"] == "E:"
+    hardware = assemble(
+        {
+            "platform": "windows",
+            "windows_cpu": {"model": "Laptop"},
+            "windows_ram": {"total_bytes": 32 * 1024**3},
+            "windows_disks": disks,
+            "ram_total_bytes": 32 * 1024**3,
+        },
+        mock=True,
+    )
+    assert not any("no NVMe" in warning for warning in hardware["warnings"])
+
+
+def test_utf16_and_bom_tool_output_keeps_flag_names(tmp_path):
+    raw = "--load-mode\n--moe-cache-mib\n".encode("utf-16")
+    assert raw[:2] == b"\xff\xfe"
+    # The old bench path decoded this as UTF-8 with errors='replace' and lost the flags.
+    assert "--load-mode" not in raw.decode("utf-8", errors="replace")
+    assert "--load-mode" in decode_tool_output(raw)
+    assert "--moe-cache-mib" in decode_tool_output(raw)
+    help_path = tmp_path / "help.txt"
+    help_path.write_bytes(b"\xff\xfe" + "usage --fit -ot --load-mode\n".encode("utf-16-le"))
+    list_path = tmp_path / "list.txt"
+    list_path.write_bytes("CUDA0: NVIDIA (6144 MiB, 5800 MiB free)\n".encode("utf-16"))
+    assert detect_patches(read_text(help_path), read_text(list_path))["load_mode"] is True
+    bom_json = tmp_path / "plan.json"
+    plan = {
+        "argv": [
+            "llama-server",
+            "-m",
+            "m.gguf",
+            "--fit",
+            "off",
+            "--load-mode",
+            "none",
+            "--moe-cache-seed",
+            "seed.txt",
+        ],
+        "layers": [{"time_us": 3.0}],
+    }
+    bom_json.write_bytes(b"\xef\xbb\xbf" + json.dumps(plan).encode("utf-8"))
+    assert read_json(bom_json)["layers"][0]["time_us"] == 3.0
+    out = tmp_path / "cmd.json"
+    assert (
+        bench_main(
+            [
+                "commands",
+                "--plan",
+                str(bom_json),
+                "--llama-cli",
+                "llama-cli",
+                "--help-file",
+                str(help_path),
+                "--prompt-file",
+                "physics.txt",
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    built = read_json(out)
+    assert "--load-mode" in built["tuned"]
+    assert "--moe-cache-seed" in built["dropped"]
+    log_path = tmp_path / "log.txt"
+    log = (
+        "prompt eval time =     100.00 ms /    10 tokens ( 10.00 ms per token,  100.00 tokens per second)\n"
+        "eval time =     200.00 ms /    20 tokens ( 10.00 ms per token,   50.00 tokens per second)\n"
+    )
+    log_path.write_bytes(log.encode("utf-16"))
+    parsed_path = tmp_path / "parsed.json"
+    assert bench_main(["parse-log", "--log", str(log_path), "--out", str(parsed_path)]) == 0
+    parsed = read_json(parsed_path)
+    assert parsed["prompt_tokens_per_second"] == 100.0
+    assert parsed["gen_tokens_per_second"] == 50.0
+    rows_path = tmp_path / "rows.json"
+    rows_path.write_bytes(json.dumps([{"model": "m", "mode": "stock", "prompt_name": "physics"}]).encode("utf-16"))
+    patches_path = tmp_path / "patches.json"
+    patches_path.write_bytes(b"\xef\xbb\xbf" + json.dumps(detect_patches("")).encode("utf-8"))
+    md_path = tmp_path / "RESULTS.md"
+    json_path = tmp_path / "RESULTS.json"
+    assert (
+        bench_main(
+            [
+                "summary",
+                "--rows",
+                str(rows_path),
+                "--patches",
+                str(patches_path),
+                "--out-md",
+                str(md_path),
+                "--out-json",
+                str(json_path),
+            ]
+        )
+        == 0
+    )
+    assert "stock" in md_path.read_text(encoding="utf-8")
