@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0a1
+
+Configurable defaults from unverified Qwen 4 owner reports. None of the tok/s
+figures in those reports are copied into the planner.
+
+- Lookup tables (`per_layer_token_embd`, `blk.N.ple_*`, `blk.N.engram_*`) are
+  pinned to CPU. If the table is larger than half of detected RAM, the plan
+  uses `--lazy-mode on` (NVMe read, requires mmap) instead of `--load-mode none`.
+- A `qwen4exp` model, or any model with those tensors, gets a cache default in
+  the 12–14 GiB band when leftover VRAM allows, and `--load-mode none` when the
+  table fits in RAM. `--moe-cache-mib` still overrides.
+- `--rdna-backend rocm|vulkan|auto` rewrites the command. `auto` keeps ROCm
+  unless calibration says otherwise, and the bench harness emits the other
+  command. That pair is not a measured bake-off.
+- `--spec-draft-n-max` is capped at 2. Values of 2 or more warn about the
+  reported crash. The default is off.
+- Each parallel slot reserves `--slot-state-mib` (default 63) on the frontend.
+  The slot count drops if that reserve does not fit.
+- `--kv-type auto` (the new default) uses f16 on an NVIDIA frontend when it
+  fits, otherwise q8_0.
+- The llama.cpp pin stays `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12` (9 Dec
+  2026). That commit is current `master` and already has `qwen4exp`, the PLE
+  n-gram table, and `--spec-draft-n-max`. No patch rebase was required.
+
 ## 0.2.1a1
 
 - `top_fraction` drives the reported top-share. `hot_expert_count` tolerates a rounding miss. Negative hit counts are treated as zero. A profile whose length is not `n_expert` is unknown, not a silent hot set.

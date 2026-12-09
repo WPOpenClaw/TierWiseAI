@@ -24,6 +24,17 @@ _EXPERT = re.compile(
 )
 _LAYER = re.compile(r"^blk\.(\d+)\.")
 _SKIP = re.compile(r"\.(counts|in_sum2|in_sum)$")
+# Qwen 4's n-gram table is per_layer_token_embd (PLE). Other graphs use blk.N.engram_*.
+_LOOKUP = re.compile(
+    r"^(?:per_layer_token_embd|token_embd_per_layer)(?:\.weight)?$"
+    r"|^blk\.\d+\.(?:ple|engram)_"
+)
+
+
+def is_lookup_tensor(name: str) -> bool:
+    """Engram / PLE n-gram tables and their per-layer projections. Never a VRAM target."""
+    base = name[:-len(".weight")] if name.endswith(".weight") else name
+    return _LOOKUP.match(base) is not None or _LOOKUP.match(name) is not None
 
 
 def is_expert_tensor(name: str) -> bool:
@@ -72,6 +83,8 @@ class ModelShape:
     context_length: int | None = None
     path: str | None = None
     source: str = "gguf"
+    lookup_bytes: int = 0
+    lookup_tensors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -84,7 +97,7 @@ class ModelShape:
 
     @property
     def total_bytes(self) -> int:
-        return self.expert_bytes + self.dense_bytes
+        return self.expert_bytes + self.dense_bytes + self.lookup_bytes
 
     def to_dict(self) -> dict:
         return {
@@ -101,6 +114,8 @@ class ModelShape:
             "head_dim": self.head_dim,
             "context_length": self.context_length,
             "global_dense_bytes": self.global_dense_bytes,
+            "lookup_bytes": self.lookup_bytes,
+            "lookup_tensors": list(self.lookup_tensors),
             "expert_bytes": self.expert_bytes,
             "dense_bytes": self.dense_bytes,
             "total_bytes": self.total_bytes,
@@ -142,6 +157,9 @@ def synthetic_moe(
     n_head_kv: int = 8,
     head_dim: int = 128,
     context_length: int = 4096,
+    architecture: str = "synthetic",
+    lookup_bytes: int = 0,
+    lookup_tensors: list[str] | None = None,
 ) -> ModelShape:
     layers = {
         i: LayerShape(
@@ -158,7 +176,7 @@ def synthetic_moe(
         for i in range(n_layer)
     }
     return ModelShape(
-        architecture="synthetic",
+        architecture=architecture,
         n_layer=n_layer,
         n_expert=n_expert,
         n_expert_used=n_expert_used,
@@ -170,6 +188,8 @@ def synthetic_moe(
         head_dim=head_dim,
         context_length=context_length,
         source="synthetic",
+        lookup_bytes=lookup_bytes,
+        lookup_tensors=list(lookup_tensors or []),
         warnings=["Synthetic MoE shape for mock planning. Not a real GGUF."],
     )
 
@@ -210,6 +230,8 @@ def read_gguf(path: str | Path) -> ModelShape:
     cold_bytes: dict[int, int] = {}
     hot_count: dict[int, int] = {}
     global_dense = 0
+    lookup_bytes = 0
+    lookup_names: list[str] = []
     inferred_experts: list[int] = []
 
     for tensor in reader.tensors:
@@ -217,6 +239,10 @@ def read_gguf(path: str | Path) -> ModelShape:
         if _SKIP.search(name):
             continue
         nbytes = int(tensor.n_bytes)
+        if is_lookup_tensor(name):
+            lookup_bytes += nbytes
+            lookup_names.append(name)
+            continue
         base = name[: -len(".cold")] if name.endswith(".cold") else name
         match = _EXPERT.match(base)
         if match and name.endswith(".cold"):
@@ -287,6 +313,8 @@ def read_gguf(path: str | Path) -> ModelShape:
         context_length=ctx,
         path=str(src),
         source="gguf",
+        lookup_bytes=lookup_bytes,
+        lookup_tensors=lookup_names,
         warnings=warnings,
     )
 

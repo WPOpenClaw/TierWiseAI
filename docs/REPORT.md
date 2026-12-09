@@ -533,6 +533,15 @@ MoE-Infinity (Apache-2.0), PowerInfer (MIT), Fiddler (Apache-2.0),
 KTransformers (Apache-2.0), ik_llama.cpp (MIT). The patched lines are
 llama.cpp (MIT). See `THIRD_PARTY_NOTICES.md`.
 
+### 5.4 0.3.0a1
+
+Implements the roadmap in section 8 as configurable defaults. The owner-report
+numbers are not hard-coded as facts: the cache band, the 63 MiB slot reserve,
+f16 KV, Vulkan versus ROCm, and the draft cap can all be overridden. The
+llama.cpp pin was already 9 Dec 2026 (`279ba5e`), which is current `master`
+and already contains `qwen4exp`, `per_layer_token_embd`, and
+`--spec-draft-n-max`. The patches were not rebased.
+
 ### 5.3 0.2.1a1
 
 Commit `16fafed` on `cursor/tierwiseai-0.2.1a1`. Not merged at the time of

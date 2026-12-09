@@ -56,6 +56,23 @@ def scenarios(hardware: dict, model: ModelShape, profile: Profile, **kwargs) -> 
                 "argv": plan["argv"],
             }
         )
+    if name == "tuned-concentration" and plan.get("rdna_alternate_command"):
+        other = "vulkan" if plan.get("rdna_backend") != "vulkan" else "rocm"
+        rows.append(
+            {
+                "name": f"tuned-{other}",
+                "note": (
+                    "Same tuned plan with RDNA device names rewritten to "
+                    f"{other}. Not a measured Vulkan-versus-ROCm result."
+                ),
+                "estimate": True,
+                "estimated_expert_us_per_token": expert_time_us(plan),
+                "measured_avg_ts": None,
+                "measured": False,
+                "command": plan["rdna_alternate_command"],
+                "argv": plan["rdna_alternate_argv"],
+            }
+        )
     return rows
 
 

@@ -76,11 +76,12 @@ def test_imatrix_counts_are_averaged_across_projections(tmp_path):
 
 def test_bench_labels_estimates_and_can_attach_real_bench_json(tmp_path):
     rows = scenarios(probe_mock(), mock_model(), mock_profile(), calibration=None)
-    assert [row["name"] for row in rows] == [
+    assert [row["name"] for row in rows][:3] == [
         "baseline-frontend-experts-in-ram",
         "contiguous-three-device",
         "tuned-concentration",
     ]
+    assert "tuned-vulkan" in [row["name"] for row in rows]
     assert all(row["measured_avg_ts"] is None for row in rows)
     assert all(row["estimate"] is True for row in rows)
     bench = tmp_path / "bench.json"
