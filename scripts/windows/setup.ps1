@@ -12,7 +12,7 @@
 # Another drive with -File: add -Root D:\TierWise. Optional -IncludeQ5 downloads the Q5_K_M GGUF.
 $Root = "E:\TierWise"
 $GitRef = "cursor/tierwiseai-windows-kit"
-$LlamaTag = "b13101"
+$LlamaTag = "b13104"
 $IncludeQ5 = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
@@ -108,35 +108,14 @@ Get-ChildItem "$Root\llama\cudart" -Filter *.dll -Recurse | ForEach-Object {
     Copy-Item $_.FullName $llamaBin -Force
 }
 
-$models = @(
-    @{
-        Name = "smoke"
-        Repo = "allenai/OLMoE-1B-7B-0924-GGUF"
-        File = "olmoe-1b-7b-0924-q4_k_m.gguf"
-        Note = "About 3.9 GiB. Smoke MoE."
-    },
-    @{
-        Name = "stress"
-        Repo = "Qwen/Qwen3-30B-A3B-GGUF"
-        File = "Qwen3-30B-A3B-Q4_K_M.gguf"
-        Note = "About 17.3 GiB. Does not fit in 6 GiB VRAM."
-    }
-)
+$fetch = Join-Path $Root "repo\scripts\windows\fetch-models.ps1"
+if (-not (Test-Path $fetch)) { throw "Missing $fetch" }
 if ($IncludeQ5) {
-    $models += @{
-        Name = "stress-q5"
-        Repo = "Qwen/Qwen3-30B-A3B-GGUF"
-        File = "Qwen3-30B-A3B-Q5_K_M.gguf"
-        Note = "About 20.2 GiB. Optional extra. Tight on 32 GiB RAM."
-    }
+    & $fetch -Root $Root -IncludeQ5
+} else {
+    & $fetch -Root $Root
 }
-foreach ($model in $models) {
-    $dest = Join-Path "$Root\models" $model.File
-    if (Test-Path $dest) { Write-Host "Already present $($model.File)"; continue }
-    $url = "https://huggingface.co/$($model.Repo)/resolve/main/$($model.File)"
-    Write-Host "Downloading $($model.File)"
-    curl.exe -L --fail -o $dest $url
-}
+if ($LASTEXITCODE -ne 0) { throw "A model file does not match the expected length. Re-run fetch-models.ps1." }
 
 @"
 # Session-only environment. Dot-source this. It does not edit the system PATH.
@@ -150,10 +129,10 @@ foreach ($model in $models) {
 
 @"
 llama.cpp release tag: $LlamaTag
-llama.cpp tag commit: 882eca0e008e73a3f475e86416c10d59c6c0ca90
+llama.cpp release target commit: 60caf033b86575d49e4f8455c4f793d60fab9217
 TierWiseAI patch pin: 279ba5e94eafd82b0ef120dcfae8ba09af4ddc12
-The release tag is 43 commits behind that pin (GitHub compare 279ba5e...b13101
-reported behind_by 43). These official binaries do not contain the TierWiseAI patches.
+The Windows zip is the official b13104 build, not a build of the patch pin.
+These binaries do not contain the TierWiseAI patches.
 CUDA package selected: $cuda
 Driver line: $driverLine
 "@ | Out-File "$Root\llama-pin.txt" -Encoding utf8

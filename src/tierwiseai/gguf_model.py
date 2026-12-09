@@ -13,6 +13,7 @@ whole tensor.
 from __future__ import annotations
 
 import re
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -85,6 +86,10 @@ class ModelShape:
     source: str = "gguf"
     lookup_bytes: int = 0
     lookup_tensors: list[str] = field(default_factory=list)
+    # Layers whose KV cache grows with context. None means every layer.
+    # Qwen 4 keeps a full cache on full_attention_interval layers only
+    # (10 of 40 when the interval is 4).
+    kv_layers: int | None = None
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -116,6 +121,7 @@ class ModelShape:
             "global_dense_bytes": self.global_dense_bytes,
             "lookup_bytes": self.lookup_bytes,
             "lookup_tensors": list(self.lookup_tensors),
+            "kv_layers": self.kv_layers,
             "expert_bytes": self.expert_bytes,
             "dense_bytes": self.dense_bytes,
             "total_bytes": self.total_bytes,
@@ -124,9 +130,37 @@ class ModelShape:
         }
 
 
+def growing_kv_layers(
+    n_layer: int,
+    *,
+    full_attention_interval: int | None = None,
+    recurrent: list | None = None,
+) -> int | None:
+    """How many layers grow a KV cache with context.
+
+    Qwen 4 (llama.cpp ``qwen4exp``) uses linear attention except every
+    ``full_attention_interval``-th layer. Interval 4 and 40 layers is 10.
+    A ``attention.recurrent_layers`` array, when present, wins: a true entry
+    is linear attention and does not grow KV.
+    """
+    if n_layer <= 0:
+        return None
+    if recurrent is not None:
+        flags = list(recurrent)[:n_layer]
+        return sum(1 for flag in flags if not flag)
+    if full_attention_interval and full_attention_interval > 0:
+        return sum(1 for i in range(n_layer) if (i + 1) % int(full_attention_interval) == 0)
+    return None
+
+
 def kv_bytes(model: ModelShape, n_ctx: int, kv_type: str) -> int | None:
-    """Estimated K+V bytes. ``q8_0`` uses the ggml block size of 34 bytes / 32 values."""
-    if not model.n_embd or not model.n_head or not model.n_head_kv or model.n_layer <= 0:
+    """Estimated K+V bytes. ``q8_0`` uses the ggml block size of 34 bytes / 32 values.
+
+    Only layers that grow a cache are counted. ``kv_layers is None`` means
+    every layer, which is the normal transformer.
+    """
+    layers = model.n_layer if model.kv_layers is None else model.kv_layers
+    if not model.n_embd or not model.n_head or not model.n_head_kv or layers <= 0:
         return None
     head_dim = model.head_dim or (model.n_embd // model.n_head)
     # num/den is the ggml block size in bytes per value, as an exact rational.
@@ -140,7 +174,7 @@ def kv_bytes(model: ModelShape, n_ctx: int, kv_type: str) -> int | None:
     if scale is None:
         return None
     num, den = scale
-    tokens = n_ctx * model.n_layer * model.n_head_kv * head_dim * 2
+    tokens = n_ctx * layers * model.n_head_kv * head_dim * 2
     return (tokens * num) // den
 
 
@@ -200,20 +234,16 @@ def mock_model() -> ModelShape:
 
 
 def read_gguf(path: str | Path) -> ModelShape:
-    try:
-        from gguf import GGUFReader
-    except ImportError as exc:
-        raise UserFacingError("The gguf package is required to read GGUF files.") from exc
-
     src = Path(path)
     if not src.is_file():
         raise UserFacingError(f"GGUF file not found: {src}")
-    reader = GGUFReader(str(src))
-    arch = _field(reader, "general.architecture") or "unknown"
+    header = _read_gguf_header(src)
+    fields = header["fields"]
+    arch = fields.get("general.architecture") or "unknown"
     warnings: list[str] = []
 
     def meta(suffix: str):
-        return _field(reader, f"{arch}.{suffix}")
+        return fields.get(f"{arch}.{suffix}")
 
     n_expert = _as_int(meta("expert_count"))
     n_used = _as_int(meta("expert_used_count"))
@@ -234,7 +264,7 @@ def read_gguf(path: str | Path) -> ModelShape:
     lookup_names: list[str] = []
     inferred_experts: list[int] = []
 
-    for tensor in reader.tensors:
+    for tensor in header["tensors"]:
         name = str(tensor.name)
         if _SKIP.search(name):
             continue
@@ -287,6 +317,14 @@ def read_gguf(path: str | Path) -> ModelShape:
 
     indexes = set(expert_bytes) | set(dense_bytes)
     n_layer = n_layer_meta or (max(indexes) + 1 if indexes else 0)
+    recurrent = meta("attention.recurrent_layers")
+    if recurrent is not None and not isinstance(recurrent, list):
+        recurrent = None
+    kv_layers = growing_kv_layers(
+        n_layer,
+        full_attention_interval=_as_int(meta("full_attention_interval")),
+        recurrent=recurrent,
+    )
     layers = {}
     for index in sorted(expert_bytes):
         n_hot = hot_count.get(index, 0) if cold_bytes.get(index) else 0
@@ -315,18 +353,122 @@ def read_gguf(path: str | Path) -> ModelShape:
         source="gguf",
         lookup_bytes=lookup_bytes,
         lookup_tensors=lookup_names,
+        kv_layers=kv_layers,
         warnings=warnings,
     )
 
 
-def _field(reader, key: str):
-    field = reader.fields.get(key)
-    if field is None:
-        return None
+class _TensorInfo:
+    def __init__(self, name: str, shape: list[int], n_bytes: int):
+        self.name = name
+        self.shape = shape
+        self.n_bytes = n_bytes
+
+
+def _read_gguf_header(path: Path) -> dict:
+    """Metadata and tensor sizes only. Tensor payloads are not mapped.
+
+    ``GGUFReader`` builds a numpy array for every tensor. A short download
+    then dies inside ``reshape`` instead of saying the file is truncated.
+    """
     try:
-        return field.contents()
-    except Exception:
-        return None
+        from gguf.constants import GGML_QUANT_SIZES, GGMLQuantizationType
+    except ImportError as exc:
+        raise UserFacingError("The gguf package is required to read GGUF files.") from exc
+
+    file_size = path.stat().st_size
+    with path.open("rb") as handle:
+        def take(n: int) -> bytes:
+            blob = handle.read(n)
+            if len(blob) < n:
+                raise UserFacingError(
+                    f"truncated GGUF: expected at least {handle.tell() + (n - len(blob))} bytes, "
+                    f"file has {file_size}"
+                )
+            return blob
+
+        def u32() -> int:
+            return struct.unpack("<I", take(4))[0]
+
+        def u64() -> int:
+            return struct.unpack("<Q", take(8))[0]
+
+        magic = u32()
+        if magic != 0x46554747:
+            raise UserFacingError(f"Not a GGUF file: {path}")
+        version = u32()
+        if version & 65535 == 0:
+            raise UserFacingError(f"Big-endian GGUF is not read by this probe: {path}")
+        if version not in (2, 3):
+            raise UserFacingError(f"GGUF version {version} is not supported: {path}")
+        tensor_count = u64()
+        kv_count = u64()
+
+        def read_string() -> str:
+            length = u64()
+            return take(length).decode("utf-8", "replace")
+
+        def read_value(vtype: int):
+            if vtype == 8:
+                return read_string()
+            if vtype == 9:
+                item_type = u32()
+                length = u64()
+                return [read_value(item_type) for _ in range(length)]
+            widths = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+            width = widths.get(vtype)
+            if width is None:
+                raise UserFacingError(f"Unsupported GGUF value type {vtype} in {path}")
+            raw = take(width)
+            if vtype == 7:
+                return bool(raw[0])
+            if vtype in (0, 2, 4, 10):
+                return int.from_bytes(raw, "little", signed=False)
+            if vtype in (1, 3, 5, 11):
+                return int.from_bytes(raw, "little", signed=True)
+            return struct.unpack("<f" if width == 4 else "<d", raw)[0]
+
+        fields: dict = {}
+        for _ in range(kv_count):
+            key = read_string()
+            vtype = u32()
+            fields[key] = read_value(vtype)
+
+        tensors: list[_TensorInfo] = []
+        spans: list[tuple[int, int]] = []
+        for _ in range(tensor_count):
+            name = read_string()
+            n_dims = u32()
+            dims = [u64() for _ in range(n_dims)]
+            raw_type = u32()
+            offset = u64()
+            try:
+                ggml_type = GGMLQuantizationType(raw_type)
+                block, type_size = GGML_QUANT_SIZES[ggml_type]
+            except (ValueError, KeyError) as exc:
+                raise UserFacingError(f"Unknown GGML tensor type {raw_type} for {name}") from exc
+            n_elems = 1
+            for dim in dims:
+                n_elems *= int(dim)
+            n_bytes = n_elems * type_size // block
+            tensors.append(_TensorInfo(name, [int(d) for d in dims], n_bytes))
+            spans.append((int(offset), n_bytes))
+
+        alignment = int(fields.get("general.alignment") or 32)
+        if alignment <= 0 or alignment & (alignment - 1):
+            raise UserFacingError(f"Invalid GGUF alignment {alignment} in {path}")
+        header_end = handle.tell()
+        padding = header_end % alignment
+        data_offset = header_end if padding == 0 else header_end + (alignment - padding)
+
+    required = data_offset
+    for offset, n_bytes in spans:
+        required = max(required, data_offset + offset + n_bytes)
+    if file_size < required:
+        raise UserFacingError(
+            f"truncated GGUF: expected {required} bytes, file has {file_size}"
+        )
+    return {"fields": fields, "tensors": tensors}
 
 
 def _as_int(value) -> int | None:
