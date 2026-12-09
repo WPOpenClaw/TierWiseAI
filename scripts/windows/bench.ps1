@@ -6,10 +6,14 @@
 param()
 $Root = "E:\TierWise"
 $NPredict = 32
+$RunTimeoutSec = 600
+$Force = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" { $Root = [string]$args[++$i] }
         "-NPredict" { $NPredict = [int]$args[++$i] }
+        "-RunTimeoutSec" { $RunTimeoutSec = [int]$args[++$i] }
+        "-Force" { $Force = $true }
     }
 }
 $ErrorActionPreference = "Stop"
@@ -52,8 +56,8 @@ if (-not $smi) {
 }
 $py = Join-Path $Root "venv\Scripts\python.exe"
 if (-not (Test-Path $py)) { throw "Missing $py. Run setup.ps1." }
-$cli = Get-ChildItem (Join-Path $Root "llama") -Filter llama-cli.exe -Recurse | Select-Object -First 1
-if (-not $cli) { throw "llama-cli.exe was not found under $Root\llama. Run setup.ps1." }
+$binaries = @(Get-ChildItem (Join-Path $Root "llama") -Filter "llama-*.exe" -Recurse | Select-Object -ExpandProperty FullName)
+if (-not $binaries) { throw "No llama-*.exe under $Root\llama. Run setup.ps1." }
 
 $results = Join-Path $Root "results"
 New-Item -ItemType Directory -Force -Path $results | Out-Null
@@ -61,10 +65,16 @@ $hardware = Join-Path $results "hardware.json"
 & $py -m tierwiseai probe -o $hardware
 if ($LASTEXITCODE -ne 0) { throw "tierwise probe failed with exit $LASTEXITCODE" }
 
+$binList = Join-Path $results "binaries.txt"
+Write-Utf8NoBom $binList (($binaries -join "`n") + "`n")
+$runner = (& $py -m tierwiseai.windows_bench select-runner --list $binList).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $runner) { throw "Could not choose a llama.cpp binary." }
+Write-Host "Runner: $runner"
+Write-Host "Each run closes stdin and stops after $RunTimeoutSec s."
 $helpPath = Join-Path $results "llama-help.txt"
 $listPath = Join-Path $results "list-devices.txt"
-Save-NativeExeOutput $cli.FullName "--help" $helpPath
-Save-NativeExeOutput $cli.FullName "--list-devices" $listPath
+Save-NativeExeOutput $runner "--help" $helpPath
+Save-NativeExeOutput $runner "--list-devices" $listPath
 $patchPath = Join-Path $results "patches.json"
 & $py -m tierwiseai.windows_bench patches --help-file $helpPath --list-file $listPath --out $patchPath
 if ($LASTEXITCODE -ne 0) { throw "reading llama-cli --help failed with exit $LASTEXITCODE" }
@@ -90,7 +100,31 @@ foreach ($name in $wanted) {
 }
 if (-not $present) { throw "No GGUF files in $Root\models. Run setup.ps1." }
 
-function Invoke-Llama([string[]]$Argv, [string]$LogOut, [string]$LogErr) {
+function Format-Elapsed([TimeSpan]$Span) {
+    $total = [int][Math]::Floor($Span.TotalSeconds)
+    if ($total -lt 0) { $total = 0 }
+    return ("{0:00}:{1:00}" -f [int][Math]::Floor($total / 60), ($total % 60))
+}
+
+function Get-TokenHint([string]$Text) {
+    $found = [regex]::Matches($Text, '/\s*(\d+)\s+tokens')
+    if ($found.Count -gt 0) {
+        return ("tokens {0}" -f $found[$found.Count - 1].Groups[1].Value)
+    }
+    if ($Text.Length -gt 0) { return ("log {0}B" -f $Text.Length) }
+    return "waiting"
+}
+
+function Invoke-Llama(
+    [string[]]$Argv,
+    [string]$LogOut,
+    [string]$LogErr,
+    [int]$Index,
+    [int]$Total,
+    [string]$Label,
+    [datetime]$OverallStart,
+    $FinishedWalls
+) {
     $exe = $Argv[0]
     $tail = @()
     if ($Argv.Length -gt 1) { $tail = $Argv[1..($Argv.Length - 1)] }
@@ -101,84 +135,181 @@ function Invoke-Llama([string[]]$Argv, [string]$LogOut, [string]$LogErr) {
     $p.StartInfo.UseShellExecute = $false
     $p.StartInfo.RedirectStandardOutput = $true
     $p.StartInfo.RedirectStandardError = $true
+    $p.StartInfo.RedirectStandardInput = $true
     $p.StartInfo.WorkingDirectory = Split-Path $exe
     [void]$p.Start()
+    # EOF on stdin. Conversation mode must not block on the next turn.
+    $p.StandardInput.Close()
+    # Drain both pipes so a chatty log cannot fill the buffer and stall.
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $errTask = $p.StandardError.ReadToEndAsync()
     $peak = 0
+    $timedOut = $false
+    $runStart = Get-Date
     while (-not $p.HasExited) {
         try {
             $raw = (& $smi --query-gpu=memory.used --format=csv,noheader,nounits | Select-Object -First 1)
             $n = [int]("$raw".Trim())
             if ($n -gt $peak) { $peak = $n }
         } catch {}
-        Start-Sleep -Milliseconds 400
+        $elapsed = (Get-Date) - $runStart
+        $overall = (Get-Date) - $OverallStart
+        $eta = "--"
+        if ($FinishedWalls.Count -gt 0) {
+            $avg = ($FinishedWalls | Measure-Object -Average).Average
+            $left = [Math]::Max(0, $Total - $Index + 1)
+            $eta = Format-Elapsed ([TimeSpan]::FromSeconds([Math]::Max(0, ($avg * $left) - $elapsed.TotalSeconds)))
+        }
+        $hint = "waiting"
+        if ($outTask.IsCompleted -or $errTask.IsCompleted) {
+            $partial = ""
+            if ($outTask.IsCompleted) { $partial += [string]$outTask.Result }
+            if ($errTask.IsCompleted) { $partial += [string]$errTask.Result }
+            $hint = Get-TokenHint $partial
+        }
+        $line = "[{0}/{1}] {2}  {3}  {4}  overall {5}  ETA {6}" -f $Index, $Total, $Label, (Format-Elapsed $elapsed), $hint, (Format-Elapsed $overall), $eta
+        Write-Host ("`r" + $line.PadRight(120)) -NoNewline
+        if ($elapsed.TotalSeconds -ge $RunTimeoutSec) {
+            $timedOut = $true
+            & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+            try { $p.Kill() } catch {}
+            break
+        }
+        Start-Sleep -Milliseconds 500
     }
-    $p.WaitForExit()
-    Write-Utf8NoBom $LogOut ([string]$outTask.Result)
-    Write-Utf8NoBom $LogErr ([string]$errTask.Result)
-    return @{ Exit = $p.ExitCode; Peak = $peak }
+    if (-not $timedOut) { try { $p.WaitForExit() } catch {} }
+    $outText = ""
+    $errText = ""
+    try { $outText = [string]$outTask.Result } catch {}
+    try { $errText = [string]$errTask.Result } catch {}
+    Write-Host ""
+    $finalHint = Get-TokenHint ($outText + $errText)
+    Write-Host ("[{0}/{1}] {2}  done {3}  {4}" -f $Index, $Total, $Label, (Format-Elapsed ((Get-Date) - $runStart)), $finalHint)
+    Write-Utf8NoBom $LogOut $outText
+    Write-Utf8NoBom $LogErr $errText
+    $wall = [Math]::Round(((Get-Date) - $runStart).TotalSeconds, 1)
+    $exit = $null
+    try { $exit = $p.ExitCode } catch {}
+    return @{ Exit = $exit; Peak = $peak; TimedOut = $timedOut; Wall = $wall }
+}
+
+function Test-CompletedRow($row) {
+    if ($row.status -eq "timeout") { return $false }
+    if ($row.status -eq "ok") { return $true }
+    if ($row.status -eq "error") { return $false }
+    $measured = ($null -ne $row.prompt_tokens_per_second) -or ($null -ne $row.gen_tokens_per_second)
+    return (($row.exit_code -eq 0) -and $measured)
+}
+
+function Save-Rows([object[]]$Items, [string]$Path) {
+    $json = @($Items) | ConvertTo-Json -Depth 6
+    if ($json.Trim().StartsWith("{")) { $json = "[$json]" }
+    Write-Utf8NoBom $Path $json
+}
+
+$rowsPath = Join-Path $results "rows.json"
+$previous = @{}
+if ((Test-Path $rowsPath) -and -not $Force) {
+    $loaded = Get-Content -Raw -Encoding UTF8 $rowsPath | ConvertFrom-Json
+    foreach ($old in @($loaded)) {
+        if (Test-CompletedRow $old) {
+            $previous["$($old.model)|$($old.prompt_name)|$($old.mode)"] = $old
+        }
+    }
 }
 
 $rows = @()
 $notes = @()
+$notes += "Runner $runner. Stdin is closed so conversation mode cannot wait. Non-interactive flags are added only when this binary's --help lists them."
+$finishedWalls = New-Object System.Collections.Generic.List[double]
+$overallStart = Get-Date
+$planned = @()
 foreach ($modelPath in $present) {
     $modelName = Split-Path $modelPath -Leaf
     $planPath = Join-Path $results ("plan-" + $modelName + ".json")
     Write-Host "Planning $modelName"
     & $py -m tierwiseai.windows_bench plan --hardware $hardware --model $modelPath --out $planPath
     if ($LASTEXITCODE -ne 0) { throw "plan failed for $modelName" }
-    $plan = Get-Content -Raw $planPath | ConvertFrom-Json
     $fileBytes = (Get-Item $modelPath).Length
     foreach ($prompt in $prompts) {
         $cmdPath = Join-Path $results ("cmd-" + $modelName + "-" + $prompt.Name + ".json")
-        & $py -m tierwiseai.windows_bench commands --plan $planPath --llama-cli $cli.FullName --prompt-file $prompt.File --help-file $helpPath --n-predict $NPredict --out $cmdPath
+        & $py -m tierwiseai.windows_bench commands --plan $planPath --llama-cli $runner --prompt-file $prompt.File --help-file $helpPath --n-predict $NPredict --out $cmdPath
         if ($LASTEXITCODE -ne 0) { throw "command build failed for $modelName $($prompt.Name)" }
-        $cmds = Get-Content -Raw $cmdPath | ConvertFrom-Json
+        $cmds = Get-Content -Raw -Encoding UTF8 $cmdPath | ConvertFrom-Json
         if ($cmds.dropped) {
-            $notes += ("{0} {1}: dropped flags the stock binary does not advertise: {2}" -f $modelName, $prompt.Name, ($cmds.dropped -join ", "))
+            $notes += ("{0} {1}: dropped flags the binary does not advertise: {2}" -f $modelName, $prompt.Name, ($cmds.dropped -join ", "))
+        }
+        if ($cmds.noninteractive) {
+            $notes += ("{0} {1}: non-interactive flags: {2}" -f $modelName, $prompt.Name, ($cmds.noninteractive -join ", "))
         }
         foreach ($mode in @("stock", "tuned")) {
-            $logOut = Join-Path $results ("log-" + $mode + "-" + $modelName + "-" + $prompt.Name + ".out.txt")
-            $logErr = Join-Path $results ("log-" + $mode + "-" + $modelName + "-" + $prompt.Name + ".err.txt")
-            Write-Host "Running $mode $modelName $($prompt.Name)"
-            $argv = @($cmds.$mode)
-            $measured = Invoke-Llama $argv $logOut $logErr
-            $parsedPath = Join-Path $results ("parsed-" + $mode + "-" + $modelName + "-" + $prompt.Name + ".json")
-            $combined = Join-Path $results ("combined-" + $mode + "-" + $modelName + "-" + $prompt.Name + ".txt")
-            $combinedText = [System.IO.File]::ReadAllText($logOut) + [System.IO.File]::ReadAllText($logErr)
-            Write-Utf8NoBom $combined $combinedText
-            & $py -m tierwiseai.windows_bench parse-log --log $combined --out $parsedPath
-            $parsed = Get-Content -Raw $parsedPath | ConvertFrom-Json
-            $spill = $false
-            if ($measured.Peak -gt 0 -and $fileBytes -gt ($measured.Peak * 1MB * 1.2)) { $spill = $true }
-            $rows += [pscustomobject]@{
-                model = $modelName
-                prompt_name = $prompt.Name
-                mode = $mode
-                prompt_tokens_per_second = $parsed.prompt_tokens_per_second
-                gen_tokens_per_second = $parsed.gen_tokens_per_second
-                vram_peak_mib = $measured.Peak
-                host_fallback_seen = [bool]$parsed.host_fallback_seen
-                spill_inferred = $spill
-                expert_us_estimate = $cmds.expert_us_estimate
-                exit_code = $measured.Exit
-                model_bytes = $fileBytes
-            }
-            if ($measured.Exit -ne 0) {
-                $notes += "$mode $modelName $($prompt.Name) exited $($measured.Exit). See $logErr"
+            $planned += [pscustomobject]@{
+                Model = $modelName
+                Prompt = $prompt.Name
+                Mode = $mode
+                Argv = @($cmds.$mode)
+                FileBytes = $fileBytes
+                Estimate = $cmds.expert_us_estimate
             }
         }
     }
 }
+$total = $planned.Count
+$index = 0
+foreach ($job in $planned) {
+    $index += 1
+    $key = "$($job.Model)|$($job.Prompt)|$($job.Mode)"
+    $logOut = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".out.txt")
+    $logErr = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".err.txt")
+    if ($previous.ContainsKey($key)) {
+        Write-Host ("[{0}/{1}] skip {2} {3} {4} (already completed; pass -Force to redo)" -f $index, $total, $job.Mode, $job.Model, $job.Prompt)
+        $rows += $previous[$key]
+        Save-Rows $rows $rowsPath
+        continue
+    }
+    $label = "{0} {1} {2}" -f $job.Mode, $job.Model, $job.Prompt
+    $measured = Invoke-Llama $job.Argv $logOut $logErr $index $total $label $overallStart $finishedWalls
+    $parsedPath = Join-Path $results ("parsed-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".json")
+    $combined = Join-Path $results ("combined-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".txt")
+    $combinedText = ""
+    if (Test-Path $logOut) { $combinedText += [System.IO.File]::ReadAllText($logOut) }
+    if (Test-Path $logErr) { $combinedText += [System.IO.File]::ReadAllText($logErr) }
+    Write-Utf8NoBom $combined $combinedText
+    & $py -m tierwiseai.windows_bench parse-log --log $combined --out $parsedPath
+    $parsed = Get-Content -Raw -Encoding UTF8 $parsedPath | ConvertFrom-Json
+    $spill = $false
+    if ($measured.Peak -gt 0 -and $job.FileBytes -gt ($measured.Peak * 1MB * 1.2)) { $spill = $true }
+    $status = "ok"
+    if ($measured.TimedOut) { $status = "timeout" }
+    elseif ($measured.Exit -ne 0) { $status = "error" }
+    $rows += [pscustomobject]@{
+        model = $job.Model
+        prompt_name = $job.Prompt
+        mode = $job.Mode
+        status = $status
+        wall_s = $measured.Wall
+        prompt_tokens_per_second = $parsed.prompt_tokens_per_second
+        gen_tokens_per_second = $parsed.gen_tokens_per_second
+        vram_peak_mib = $measured.Peak
+        host_fallback_seen = [bool]$parsed.host_fallback_seen
+        spill_inferred = $spill
+        expert_us_estimate = $job.Estimate
+        exit_code = $measured.Exit
+        model_bytes = $job.FileBytes
+        runner = $runner
+    }
+    if ($status -eq "ok") { [void]$finishedWalls.Add([double]$measured.Wall) }
+    if ($status -eq "timeout") {
+        $notes += "$($job.Mode) $($job.Model) $($job.Prompt) timeout after $RunTimeoutSec s. The process tree was killed."
+    } elseif ($status -eq "error") {
+        $notes += "$($job.Mode) $($job.Model) $($job.Prompt) exited $($measured.Exit). See $logErr"
+    }
+    Save-Rows $rows $rowsPath
+}
 
-$rowsPath = Join-Path $results "rows.json"
-$rowsJson = $rows | ConvertTo-Json -Depth 6
-# ConvertTo-Json emits one object, not a list, when there is a single row.
-if ($rowsJson.Trim().StartsWith("{")) { $rowsJson = "[$rowsJson]" }
-Write-Utf8NoBom $rowsPath $rowsJson
-$notes += "expert_us_estimate is a cost-model sum in microseconds per token. tok/s columns are llama-cli measurements. Do not treat one as a prediction of the other."
+$notes += "expert_us_estimate is a cost-model sum in microseconds per token. tok/s columns are llama measurements. Do not treat one as a prediction of the other. wall_s is the measured process time."
 $notes += "A stock release binary does not print GGML_GPU_HOST_FALLBACK. spill_inferred means the GGUF is larger than the sampled VRAM peak, so the weights were not all resident on the GPU."
+$notes += "Completed runs are skipped on the next bench unless -Force. A timeout is not completed and will be tried again."
 $notesPath = Join-Path $results "notes.json"
 Write-Utf8NoBom $notesPath ($notes | ConvertTo-Json)
 $mdPath = Join-Path $results "RESULTS.md"

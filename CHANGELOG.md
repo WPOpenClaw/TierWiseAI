@@ -9,6 +9,8 @@ Windows laptop kit. No version bump. The Ubuntu target is unchanged.
 - Windows probe reads `nvidia-smi` and CIM. It does not touch sysfs. The RTX 3060 Laptop fixture is in `probe.laptop_3060_snapshot`. Spec-table bandwidth for that GPU is 336 GB/s (192-bit × 14 Gbps), with the 12 Gbps SKU called out as 288 GB/s.
 - PowerShell 5.1 `*>` writes UTF-16LE. Bench capture uses `cmd.exe` redirection, and tool output is decoded by sniffing UTF-16 and UTF-8 BOMs. `Out-File -Encoding utf8` (UTF-8 BOM) is not what Python reads.
 - NVMe is `BusType` 17 or the name `NVMe` from `Get-PhysicalDisk`, joined to a drive letter with `Get-Partition`. `MediaType SSD` alone stays a SATA SSD. `scripts/windows/update.ps1` refreshes only the repo.
+- The laptop bench runs `llama-completion.exe` when the b13101 zip has it, closes stdin, and adds `--no-conversation` / `--single-turn` only if that binary's `--help` lists them. Each run has a wall-clock timeout (default 600s) and a live elapsed line. Finished runs are skipped unless `-Force`.
+- `UV_LINK_MODE=copy` is set for uv. A single GPU of one vendor no longer warns that device names were paired without PCI ids; more than one stays an info line. `update.ps1` passes `uv --quiet` unless `-Verbose`.
 
 ## 0.3.0a1
 

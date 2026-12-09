@@ -43,7 +43,13 @@ Paste back `E:\TierWise\results\RESULTS.md` and `E:\TierWise\results\RESULTS.jso
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-update.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/update.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
 ```
 
-Then run `bench.ps1` again as above.
+Then run `bench.ps1` again as above. If a previous `llama-cli.exe` is still sitting on the GPU from a hung run, close it in Task Manager first so the 3060 is free.
+
+`bench.ps1` runs `llama-completion.exe` from the b13101 zip when that file is present. That zip's `llama-cli.exe` turns conversation mode on for a GGUF that has a chat template and then waits on stdin. Completion gets `--no-conversation` and `--single-turn` only if its own `--help` lists them, and stdin is closed. Each run prints elapsed time, run N of M, and a rough ETA, and is killed at 600 seconds (`-RunTimeoutSec`) with `status: timeout` in the results. A finished run is skipped on the next launch unless you pass `-Force`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\bench.ps1 -Root E:\TierWise -RunTimeoutSec 600
+```
 
 ## What setup installs
 
@@ -156,6 +162,8 @@ It cannot prove:
 **CUDA 13.5 fails to load.** The driver is older than 580. Delete `E:\TierWise\llama` and run setup again; a driver major below 580 selects the CUDA 12.4 zip.
 
 **The Q4 run is extremely slow or Windows warns about memory.** That is the spill. Close browsers and other large apps. Skip Q5. The smoke GGUF is the path that should still finish.
+
+**`bench.ps1` sits on `Running stock ...` and `llama-cli.exe` stays resident.** That build is in conversation mode, waiting for stdin. Update and rerun. The new bench uses `llama-completion.exe`, closes stdin, and will not wait forever: the default cap is 600 seconds.
 
 **`UnicodeDecodeError` on `llama-help.txt`, or byte `0xff`.** Windows PowerShell 5.1 `*>` writes UTF-16LE. Update the repo with the command above and run `bench.ps1` from the new tree. Help and device lists are captured with `cmd.exe` redirection, and Python sniffs UTF-16 and UTF-8 BOMs before it reads flags or JSON.
 

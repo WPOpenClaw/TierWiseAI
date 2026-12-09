@@ -19,9 +19,12 @@ from tierwiseai.windows_bench import (
     bench_commands,
     detect_patches,
     filter_argv_for_binary,
+    is_completed_run,
     main as bench_main,
+    noninteractive_flags,
     parse_llama_timings,
     render_summary,
+    select_runner,
     stock_argv,
     tuned_argv,
 )
@@ -355,3 +358,59 @@ def test_utf16_and_bom_tool_output_keeps_flag_names(tmp_path):
         == 0
     )
     assert "stock" in md_path.read_text(encoding="utf-8")
+    assert "wall s" in md_path.read_text(encoding="utf-8")
+
+
+def test_completion_binary_and_help_flags_and_resume():
+    chosen = select_runner(
+        [
+            r"E:\TierWise\llama\bin\llama-cli.exe",
+            r"E:\TierWise\llama\bin\llama-bench.exe",
+            r"E:\TierWise\llama\bin\llama-completion.exe",
+            r"E:\TierWise\llama\bin\llama-server.exe",
+        ]
+    )
+    assert chosen.endswith("llama-completion.exe")
+    assert select_runner([r"C:\llama\llama-cli.exe", r"C:\llama\llama-bench.exe"]).endswith("llama-cli.exe")
+    help_text = (
+        "usage: llama-completion --fit -ot -f -n\n"
+        "-no-cnv, --no-conversation whether to run in conversation mode\n"
+        "-st, --single-turn run conversation for a single turn only\n"
+    )
+    assert noninteractive_flags(help_text) == ["--no-conversation", "--single-turn"]
+    assert noninteractive_flags("usage: --fit -ot") == []
+    assert noninteractive_flags("usage: -no-cnv\n") == ["-no-cnv"]
+    built = bench_commands(
+        {"argv": ["llama-server", "-m", "m.gguf", "--host", "127.0.0.1", "--port", "8080", "--fit", "off"], "layers": []},
+        r"E:\TierWise\llama\bin\llama-completion.exe",
+        prompt_file="physics.txt",
+        help_text=help_text,
+    )
+    assert built["stock"][0].endswith("llama-completion.exe")
+    assert built["stock"][-2:] == ["--no-conversation", "--single-turn"]
+    assert built["tuned"][-2:] == ["--no-conversation", "--single-turn"]
+    assert is_completed_run({"status": "ok", "exit_code": 0})
+    assert not is_completed_run({"status": "timeout", "exit_code": 1, "wall_s": 600})
+    assert is_completed_run({"exit_code": 0, "gen_tokens_per_second": 12.0})
+    assert not is_completed_run({"exit_code": 0})
+    assert not is_completed_run({"status": "error", "exit_code": 1})
+
+
+def test_one_gpu_pairing_is_not_a_warning():
+    hardware = assemble(laptop_3060_snapshot(), mock=True)
+    assert not any("enumeration order" in warning for warning in hardware["warnings"])
+    assert not any("enumeration order" in note for note in hardware["info"])
+    snap = laptop_3060_snapshot()
+    snap["nvidia_smi"] = (
+        "name, pci.bus_id, memory.total [MiB], memory.free [MiB], pcie.link.gen.current, pcie.link.width.current\n"
+        "NVIDIA GeForce RTX 3060 Laptop GPU, 00000000:01:00.0, 6144 MiB, 5800 MiB, 4, 16\n"
+        "NVIDIA GeForce RTX 3060 Laptop GPU, 00000000:02:00.0, 6144 MiB, 5800 MiB, 4, 16\n"
+    )
+    snap["list_devices"] = (
+        "Available devices:\n"
+        "  CUDA0: NVIDIA GeForce RTX 3060 Laptop GPU (6144 MiB, 5800 MiB free)\n"
+        "  CUDA1: NVIDIA GeForce RTX 3060 Laptop GPU (6144 MiB, 5800 MiB free)\n"
+    )
+    two = assemble(snap, mock=True)
+    assert any("enumeration order" in note for note in two["info"])
+    assert not any("enumeration order" in warning for warning in two["warnings"])
