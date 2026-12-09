@@ -74,6 +74,26 @@ gpus:
       - "https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html"
       - "https://www.techpowerup.com/gpu-specs/"
 
+  - id: rtx-3060-laptop
+    match: ["3060 laptop"]
+    vendor: nvidia
+    memory_gb: 6
+    memory_type: GDDR6
+    memory_bus_bits: 192
+    bandwidth_gbps: 336
+    pcie_gen: 4
+    pcie_lanes: 16
+    notes: >
+      Windows laptop test card. NVIDIA's RTX 30-series laptop compare page
+      lists 6 GB GDDR6 and a 192-bit bus for the GeForce RTX 3060 Laptop GPU.
+      336 GB/s is 192/8 * 14 Gbps, the rate Notebookcheck lists for that GPU.
+      Some lower-TGP SKUs ship 12 Gbps memory (288 GB/s). nvidia-smi memory.total
+      is the size the planner uses; this 6 GB figure is only the spec-table match.
+      A laptop PCIe link is often narrower than x16. The probe's current width wins.
+    sources:
+      - "https://www.nvidia.com/en-us/geforce/laptops/compare/30-series/"
+      - "https://www.notebookcheck.net/NVIDIA-GeForce-RTX-3060-Mobile-GPU-Benchmarks-and-Specs.497453.0.html"
+
   - id: rtx-3090
     match: ["3090"]
     match_exclude: ["3090 ti"]
