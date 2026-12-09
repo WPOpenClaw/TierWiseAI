@@ -43,6 +43,12 @@ def is_qwen4(model) -> bool:
 
 # q4_0 KV on CUDA is refused from this context upward. Not a measured cliff.
 LONG_CTX_NVIDIA_Q4 = 4096
+# A 267 MiB cache on 38 CPU layers (~7 MiB/layer) cut Qwen3-30B decode from
+# 22.22 to 12.88 tok/s on a 6 GB RTX 3060. Do not turn the cache on for a
+# slice that small unless the user sets --moe-cache-mib.
+MOE_CACHE_MIN_TOTAL_MIB = 1024
+MOE_CACHE_MIN_PER_LAYER_MIB = 64
+MOE_CACHE_LAYER_FRACTION = 0.15
 
 
 def clamp_spec_drafts(n: int | None, warnings: list[str]) -> int | None:
@@ -62,6 +68,41 @@ def clamp_spec_drafts(n: int | None, warnings: list[str]) -> int | None:
             "The default remains off."
         )
     return clamped
+
+
+def collapse_ot(argv: list[str]) -> list[str]:
+    """One ``-ot`` argument. b13101 keeps only the last repeated ``-ot``."""
+    rules: list[str] = []
+    out: list[str] = []
+    index = 0
+    while index < len(argv):
+        if argv[index] == "-ot" and index + 1 < len(argv):
+            rules.append(argv[index + 1])
+            index += 2
+            continue
+        out.append(argv[index])
+        index += 1
+    if not rules:
+        return out
+    joined = ",".join(rules)
+    if "--fit" in out:
+        at = out.index("--fit") + 2
+        return out[:at] + ["-ot", joined] + out[at:]
+    return out + ["-ot", joined]
+
+
+def moe_cache_floor_mib(expert_bytes: int) -> float:
+    """MiB a CPU layer needs before a cache is better than reading the tensor."""
+    fraction = MOE_CACHE_LAYER_FRACTION * expert_bytes / MIB
+    return max(float(MOE_CACHE_MIN_PER_LAYER_MIB), fraction)
+
+
+def moe_cache_should_emit(mib: int, expert_bytes_per_cpu_layer: list[int]) -> bool:
+    if mib < MOE_CACHE_MIN_TOTAL_MIB or not expert_bytes_per_cpu_layer:
+        return False
+    per_layer = mib / len(expert_bytes_per_cpu_layer)
+    need = max(moe_cache_floor_mib(size) for size in expert_bytes_per_cpu_layer)
+    return per_layer >= need
 
 
 def choose_auto_kv(*, f16_bytes: int, q8_bytes: int, leftover_bytes: int, cache_bytes: int) -> str:
@@ -298,6 +339,7 @@ def build_plan(
             "The n-gram lookup table is larger than half of detected RAM. It stays off every GPU. "
             "--lazy-mode on can read per_layer_token_embd from NVMe, and that mode requires mmap."
         )
+    cpu_tensors = any(rec["device"] == "CPU" for rec in assignments.values()) or pin_lookup
     resolved_load = load_mode
     resolved_lazy = None
     if is_qwen4(model) and load_mode is None:
@@ -311,6 +353,12 @@ def build_plan(
             resolved_load = "none"
     elif load_mode == "none" and lookup_tier == "nvme":
         warnings.append("--load-mode none disables the lazy NVMe read of the lookup table.")
+    if resolved_load is None and resolved_lazy != "on" and cpu_tensors:
+        resolved_load = "none"
+        warnings.append(
+            "CPU tensor overrides leave mmap on unless --load-mode none is set. "
+            "llama.cpp logs that combination as slower. Emitted --load-mode none."
+        )
     if kv_auto and front is not None and vendor in {"nvidia", "amd"}:
         f16_bytes = kv_bytes(model, n_ctx, "f16") or 0
         q8_bytes = kv_bytes(model, n_ctx, "q8_0") or 0
@@ -358,6 +406,7 @@ def build_plan(
     )
     if pin_lookup:
         argv += ["-ot", "per_layer_token_embd=CPU", "-ot", r"\.ple_=CPU", "-ot", r"\.engram_=CPU"]
+    argv = collapse_ot(argv)
     if resolved_load:
         argv += ["--load-mode", resolved_load]
     if resolved_lazy:
@@ -642,7 +691,7 @@ def _argv_from_groups(
         "--port",
         str(port),
     ]
-    return argv
+    return collapse_ot(argv)
 
 
 def _expert_pattern(layers: list[int], *, cold: bool = False) -> str:
@@ -930,8 +979,25 @@ def _cache(model, assignments, reports, devices, cpu, matched, calibration, cach
     if not cpu_layers:
         mib = 0 if cache_mib is None else mib
         notes.append("No expert layer stayed on the CPU, so the MoE cache is unused.")
+    suggested = int(mib)
+    emit = cache_mib is not None or moe_cache_should_emit(
+        suggested,
+        [model.layers[index].expert_bytes for index in cpu_layers],
+    )
+    if suggested and not emit:
+        notes.append(
+            f"Not emitting --moe-cache-mib {suggested}. "
+            f"Automatic caches need at least {MOE_CACHE_MIN_TOTAL_MIB} MiB and "
+            f"at least {MOE_CACHE_MIN_PER_LAYER_MIB} MiB per CPU expert layer, "
+            f"or {MOE_CACHE_LAYER_FRACTION:.0%} of that layer's experts, whichever is larger. "
+            "On a 6 GB RTX 3060, 267 MiB across 38 Qwen3-30B layers (about 7 MiB each) "
+            "cut decode from 22.22 to 12.88 tok/s. Pass --moe-cache-mib to force a size."
+        )
+        mib = 0
     return {
         "moe_cache_mib": mib,
+        "suggested_mib": suggested,
+        "emitted": bool(mib),
         "cpu_share": share,
         "estimate": source != "user" or bool(calibration and calibration.get("mock")),
         "source": source,
