@@ -5,6 +5,7 @@ for Mixture-of-Experts inference on [llama.cpp](https://github.com/ggml-org/llam
 It is a planner and a wrapper. It is not a fork of llama.cpp. `0.2.0a1` adds a
 patch series, pinned to llama.cpp `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`,
 that the planner can use. The full write-up is [docs/REPORT.md](docs/REPORT.md).
+Where things stand is [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md)
 and [CHANGELOG.md](CHANGELOG.md).
 
