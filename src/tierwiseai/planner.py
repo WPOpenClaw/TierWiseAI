@@ -131,6 +131,12 @@ def build_plan(
             top_share_skew=top_share_skew,
             entropy_max=entropy_max,
         )
+        if reports[index].get("counts_length_mismatch"):
+            warnings.append(
+                f"Layer {index} profile has {len(counts) if counts is not None else 0} experts, "
+                f"the model has {layer.n_expert}. That layer is treated as unknown."
+            )
+            continue
         if policy == "concentration":
             reports[index]["class"] = classify_layer(
                 counts,
@@ -164,6 +170,20 @@ def build_plan(
         else:
             assignments[index] = placed
 
+    split_layers = {
+        index for index, layer in model.layers.items() if 0 < layer.n_hot < layer.n_expert
+    }
+    for index, rec in assignments.items():
+        if index not in split_layers:
+            continue
+        rec["split"] = True
+        if rec["device"] == "CPU":
+            rec["vram_waste_bytes"] = 0
+        else:
+            # The cold tail is the .weight.cold tensor on CPU. VRAM waste is
+            # only the experts inside the hot tensor that the profile did not
+            # count as hot.
+            rec["vram_waste_bytes"] = _hot_slice_remainder(model.layers[index], reports[index])
     cache = _cache(
         model,
         assignments,
@@ -185,9 +205,6 @@ def build_plan(
             "unpinned mmap experts in that regime. LLAMA_MOE_CACHE_DIRECT_IO=1 is suggested, not measured."
         )
 
-    split_layers = {
-        index for index, layer in model.layers.items() if 0 < layer.n_hot < layer.n_expert
-    }
     argv = build_argv(
         llama_server=llama_server,
         model_path=model.path or "model.gguf",
@@ -284,13 +301,18 @@ def demote_coldest(plan: dict, device: str) -> dict:
     model_path = "model.gguf"
     if "-m" in plan["argv"]:
         model_path = plan["argv"][plan["argv"].index("-m") + 1]
-    devices = plan["devices"]
+    devices = [dict(dev) for dev in plan["devices"]]
+    freed = int(victim.get("placed_bytes") or 0)
+    for dev in devices:
+        if dev.get("llama_device") == device:
+            dev["budget_bytes_after_placement"] = int(dev.get("budget_bytes_after_placement") or 0) + freed
+    cache = _cache_after_demote(plan.get("cache") or {}, layers, devices)
     argv = _argv_from_groups(
         binary,
         model_path,
         devices,
         groups,
-        plan.get("cache") or {},
+        cache,
         plan.get("ctx") or 4096,
         plan.get("parallel") or 1,
         plan.get("kv_type") or "q8_0",
@@ -302,6 +324,8 @@ def demote_coldest(plan: dict, device: str) -> dict:
     )
     rebuilt["argv"] = argv
     rebuilt["command"] = shlex.join(argv)
+    rebuilt["cache"] = cache
+    rebuilt["devices"] = devices
     rebuilt["estimate"] = True
     rebuilt["warnings"] = list(plan.get("warnings") or []) + [
         f"Demoted layer {victim['layer']} off {device} after a spill signal. "
@@ -493,7 +517,9 @@ def _devices(hardware, matched, specs, calibration, floor, percent, frontend_nam
         if front is None:
             warnings.append(f"Requested frontend {frontend_name} was not found. Using the default.")
     if front is None:
-        front = next((d for d in chosen if d["vendor"] == "nvidia"), chosen[0])
+        nvidia = [d for d in chosen if d.get("vendor") == "nvidia"]
+        pool = nvidia or chosen
+        front = min(pool, key=lambda d: _llama_ordinal(d["llama_device"]))
     front["role"] = "frontend"
     front["hops"] = 0
     others = [d for d in chosen if d is not front]
@@ -510,7 +536,8 @@ def _cpu_tier(matched, specs, calibration, hop_s):
         estimate = bool(calibration.get("mock"))
     elif peak:
         bw = float(peak) * 1e9 * eff
-        source = f"published {peak} GB/s * {eff}"
+        scope = (matched.get("ram") or {}).get("bandwidth_scope") or "published"
+        source = f"{scope} {peak} GB/s * {eff}"
         estimate = True
     else:
         bw = 100e9
@@ -552,7 +579,9 @@ def _place_on_gpu(layer, report, devices, cpu, k, hop_s, *, whole_layer: bool):
         if t >= cpu_t:
             continue
         dev["budget_bytes"] -= need
-        return _record(layer, report, dev["llama_device"], t, cpu_t, hops, "placed", whole_layer, dev, k, hop_s)
+        return _record(
+            layer, report, dev["llama_device"], t, cpu_t, hops, "placed", whole_layer, dev, k, hop_s, need
+        )
     return None
 
 
@@ -561,7 +590,67 @@ def _assign_cpu(layer, report, cpu, k, hop_s, reason):
     return _record(layer, report, "CPU", t, t, 0, reason, False, None, k, hop_s)
 
 
-def _record(layer, report, device, time_s, cpu_s, hops, reason, whole_layer, dev, k, hop_s):
+def _llama_ordinal(name: str) -> tuple[int, int, str]:
+    for prefix in ("CUDA", "ROCm", "HIP"):
+        if name.startswith(prefix) and name[len(prefix):].isdigit():
+            family = 0 if prefix == "CUDA" else 1
+            return (family, int(name[len(prefix):]), name)
+    return (9, 0, name)
+
+
+def _hot_slice_remainder(layer, report) -> int:
+    """Cold bytes still inside the hot tensor, not the cold tail on CPU."""
+    tensor_n = int(layer.n_hot or 0)
+    profile_n = int(report.get("n_hot") or 0)
+    if tensor_n <= 0:
+        return 0
+    extra = max(0, tensor_n - profile_n)
+    if layer.cold_expert_bytes > 0:
+        per = layer.expert_bytes / tensor_n
+    else:
+        per = layer.expert_bytes / layer.n_expert if layer.n_expert else 0
+    return int(round(extra * per))
+
+
+def _layer_hot_bytes(layer: dict) -> int:
+    expert = int(layer.get("expert_bytes") or 0)
+    n_hot = int(layer.get("n_hot") or 0)
+    n_expert = int(layer.get("n_expert") or 0)
+    if n_hot <= 0 or n_expert <= 0:
+        return int(expert * 0.25)
+    return int(expert * n_hot / n_expert)
+
+
+def _cache_after_demote(cache: dict, layers: list[dict], devices: list[dict]) -> dict:
+    """Recompute the MoE cache after a layer moves to the CPU.
+
+    An explicit ``--moe-cache-mib`` (source ``user``) is left as set. The
+    hot-byte and leftover figures are still updated so the report is not stale.
+    """
+    updated = dict(cache)
+    cpu_layers = [layer for layer in layers if layer.get("device") == "CPU"]
+    hot = sum(_layer_hot_bytes(layer) for layer in cpu_layers)
+    leftover = sum(max(0, int(dev.get("budget_bytes_after_placement") or 0)) for dev in devices)
+    updated["hot_bytes"] = hot
+    updated["leftover_vram_bytes"] = leftover
+    notes = list(updated.get("notes") or [])
+    if updated.get("source") == "user":
+        notes.append("moe_cache_mib was set explicitly and was not recomputed after demote.")
+        updated["notes"] = notes
+        return updated
+    suggested = min(hot, leftover) // MIB if cpu_layers else 0
+    updated["moe_cache_mib"] = int(suggested)
+    updated["source"] = "hot-set estimate after demote"
+    updated["estimate"] = True
+    notes.append(
+        "Cache size was recomputed after demote from the CPU-resident hot bytes, "
+        "capped by VRAM left. Still a cost-model estimate."
+    )
+    updated["notes"] = notes
+    return updated
+
+
+def _record(layer, report, device, time_s, cpu_s, hops, reason, whole_layer, dev, k, hop_s, placed_bytes=0):
     cold = int(report["cold_bytes_if_whole_layer_in_vram"])
     on_gpu = device != "CPU"
     copy_us = None
@@ -580,6 +669,9 @@ def _record(layer, report, device, time_s, cpu_s, hops, reason, whole_layer, dev
         "gini": report["gini"],
         "entropy": report["entropy"],
         "top20_share": report["top20_share"],
+        "n_hot": report.get("n_hot"),
+        "n_expert": layer.n_expert,
+        "placed_bytes": int(placed_bytes) if on_gpu else 0,
         "time_us": time_s * 1e6,
         "time_cpu_us": cpu_s * 1e6,
         "estimate": True,
@@ -736,9 +828,21 @@ def render_plan(model, devices, cpu, layers, cache, hop_s, hop_source, k, warnin
     lines.append("llama-server")
     lines.append(command)
     lines.append("")
+    split_here = [layer["layer"] for layer in layers if layer.get("split")]
+    if split_here:
+        lines.append(
+            "Hot/cold split is active for layers "
+            + ", ".join(str(i) for i in split_here)
+            + ". VRAM waste on those layers is only the cold remainder inside the hot tensor. "
+            "The .weight.cold tensor stays on CPU. This has been in TierWiseAI since 0.2.0a1."
+        )
+    else:
+        lines.append(
+            "No layer in this plan is a hot/cold split. "
+            "`tierwise repack` (0.2.0a1) can split a layer; until then -ot moves the whole expert tensor."
+        )
     lines.append(
         "Copying experts over PCIe back to the frontend is reported per layer as pcie_copy_us "
-        "and is not the placement. A GGUF repack that splits hot and cold experts is described "
-        "in docs/concentration.md and is not performed."
+        "and is not the placement."
     )
     return "\n".join(lines) + "\n"

@@ -1,0 +1,8 @@
+fixture,model,demoted_off,cache_mib_before,cache_mib_after,hot_bytes_before,hot_bytes_after,leftover_before,leftover_after,estimate
+planned-4080-4xr9700,mixed-32,CUDA0,256,1904,268435456,1996488704,105736306688,107883790336,cost-model
+planned-4080-4xr9700,mixed-32,ROCm0,256,1904,268435456,1996488704,105736306688,107883790336,cost-model
+planned-4080-4xr9700,mixed-32,ROCm2,256,256,268435456,268435456,105736306688,105736306688,cost-model
+planned-4080-4xr9700,split-4,,,0,0,104857600,0,CUDA0,"cost-model split waste in hot_bytes_before, hypothetical cold tail in hot_bytes_after"
+planned-4080-4xr9700,split-4,,,0,0,104857600,1,CUDA0,"cost-model split waste in hot_bytes_before, hypothetical cold tail in hot_bytes_after"
+planned-4080-4xr9700,split-4,,,0,0,104857600,2,CUDA0,"cost-model split waste in hot_bytes_before, hypothetical cold tail in hot_bytes_after"
+planned-4080-4xr9700,split-4,,,0,0,104857600,3,CUDA0,"cost-model split waste in hot_bytes_before, hypothetical cold tail in hot_bytes_after"

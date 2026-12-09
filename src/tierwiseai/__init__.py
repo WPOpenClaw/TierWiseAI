@@ -4,6 +4,6 @@ This is an alpha release. Cost-model timings are estimates. Live GPU behavior
 on the target machine has not been measured by this package.
 """
 
-__version__ = "0.2.0a1"
+__version__ = "0.2.1a1"
 
 LLAMA_CPP_REV = "279ba5e94eafd82b0ef120dcfae8ba09af4ddc12"

@@ -1,0 +1,17 @@
+fixture,model,layers,expert_mib_each,layers_on_cpu,layers_on_gpu,placement,expert_us_per_token_estimate,moe_cache_mib_estimate,estimate
+current-4080-2xr9700,mixed-32,32,2048.0,16,16,CPU:16 CUDA0:6 ROCm0:10,20521.1,256,cost-model
+current-4080-2xr9700,mixed-64,64,2048.0,32,32,CPU:32 CUDA0:5 ROCm0:14 ROCm1:13,41561.5,512,cost-model
+current-4080-2xr9700,qwen3-30b-a3b,48,324.0,0,48,CUDA0:42 ROCm0:6,2003.5,0,cost-model
+current-4080-2xr9700,qwen3-235b-a22b,94,1296.0,41,53,CPU:41 CUDA0:7 ROCm0:23 ROCm1:23,36639.9,1844,cost-model
+planned-4080-4xr9700,mixed-32,32,2048.0,16,16,CPU:16 CUDA0:6 ROCm0:10,20521.1,256,cost-model
+planned-4080-4xr9700,mixed-64,64,2048.0,32,32,CPU:32 CUDA0:5 ROCm0:14 ROCm1:13,41561.5,512,cost-model
+planned-4080-4xr9700,qwen3-30b-a3b,48,324.0,0,48,CUDA0:42 ROCm0:6,2003.5,0,cost-model
+planned-4080-4xr9700,qwen3-235b-a22b,94,1296.0,0,94,CUDA0:7 ROCm0:23 ROCm1:23 ROCm2:23 ROCm3:18,18922.0,0,cost-model
+possible-4080-4xr9700-2x3090,mixed-32,32,2048.0,16,16,CPU:16 CUDA0:6 CUDA1:10,19692.1,256,cost-model
+possible-4080-4xr9700-2x3090,mixed-64,64,2048.0,32,32,CPU:32 CUDA0:5 CUDA1:10 CUDA2:10 ROCm0:7,39903.5,512,cost-model
+possible-4080-4xr9700-2x3090,qwen3-30b-a3b,48,324.0,0,48,CUDA0:42 CUDA1:6,1924.8,0,cost-model
+possible-4080-4xr9700-2x3090,qwen3-235b-a22b,94,1296.0,0,94,CUDA0:7 CUDA1:17 CUDA2:17 ROCm0:23 ROCm1:23 ROCm2:7,17138.4,0,cost-model
+amd-only-4xr9700,mixed-32,32,2048.0,16,16,CPU:16 ROCm0:13 ROCm1:3,20446.2,256,cost-model
+amd-only-4xr9700,mixed-64,64,2048.0,32,32,CPU:32 ROCm0:13 ROCm1:14 ROCm2:5,41412.5,512,cost-model
+amd-only-4xr9700,qwen3-30b-a3b,48,324.0,0,48,ROCm0:48,1990.7,0,cost-model
+amd-only-4xr9700,qwen3-235b-a22b,94,1296.0,6,88,CPU:6 ROCm0:19 ROCm1:23 ROCm2:23 ROCm3:23,21186.3,2088,cost-model
