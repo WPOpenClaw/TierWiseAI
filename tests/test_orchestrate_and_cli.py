@@ -65,8 +65,10 @@ def test_cli_mock_run_prints_command_and_dry_run(tmp_path):
     assert "llama-server" in proc.stdout
     assert "--fit" in proc.stdout and "off" in proc.stdout
     assert "--split-mode" in proc.stdout and "none" in proc.stdout
-    assert "-ot" in proc.stdout
-    assert "--moe-cache-mib" in proc.stdout
+    command = (tmp_path / "command.txt").read_text(encoding="utf-8")
+    assert command.count(" -ot ") == 1
+    assert "--moe-cache-mib" not in command
+    assert "--load-mode none" in command
     assert "--device" in proc.stdout
     assert "dry-run" in proc.stdout
     assert "estimate" in proc.stdout.lower() or "cost-model" in proc.stdout

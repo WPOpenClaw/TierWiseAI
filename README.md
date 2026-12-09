@@ -6,8 +6,10 @@ It is a planner and a wrapper. It is not a fork of llama.cpp. `0.2.0a1` adds a
 patch series, pinned to llama.cpp `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`,
 that the planner can use. The full write-up is [docs/REPORT.md](docs/REPORT.md).
 Where things stand is [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
-See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md)
-and [CHANGELOG.md](CHANGELOG.md).
+See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md),
+[CHANGELOG.md](CHANGELOG.md), and [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
+The verified RTX 3060 Laptop 3-way numbers are in
+[docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md).
 
 The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI
 PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of
@@ -15,8 +17,10 @@ PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of
 when the HIP backend runs the experts in its own VRAM. Copying those weights
 back to the 4080 over PCIe does not.
 
-Every time the planner prints is a **cost-model estimate**. This repository
-does not contain measured tokens/s.
+Every time the planner prints is a **cost-model estimate**. Measured tokens/s
+from the Windows laptop are in `docs/results/` and the method is
+[REPRODUCIBILITY.md](REPRODUCIBILITY.md). Those measurements are llama.cpp
+log lines. They are a different unit from the planner's expert-read microseconds.
 
 ## Patches in 0.2.0a1
 
@@ -33,12 +37,15 @@ What the patches change:
 - `--moe-cache-seed FILE` and `LLAMA_MOE_CACHE_SEED` preload hot experts into the MoE cache at startup. `POST /moe-cache/seed` and `SIGUSR1` re-read the file on the next batch. `-ot` tensors do not move until the process reloads the model.
 - A device allocation whose free VRAM barely changes is logged as `GGML_GPU_HOST_FALLBACK`. `LLAMA_GPU_NO_HOST_FALLBACK=1` makes that allocation fail instead of continuing from host or GTT memory.
 
-The CPU build of this patch series was compiled in the development environment (`llama-cli` and `llama-server`). CUDA and HIP were not compiled here. No tokens/s were measured.
+The CPU build of this patch series was compiled in the development environment (`llama-cli` and `llama-server`). CUDA and HIP were not compiled here. That CPU build produced no tokens/s. The laptop measurements use the official Windows CUDA zip, not this patched build.
 
 ## What is untested on real hardware
 
 The unit tests and `tierwise run --mock` were run without NVIDIA or AMD GPUs.
-The following have **not** been executed on the target machine, or on any GPU:
+A Windows laptop (RTX 3060 Laptop, 6 GB, llama.cpp `b13101`) has measured
+stock, `baseline-moe`, and tuned runs. How to repeat them is
+[REPRODUCIBILITY.md](REPRODUCIBILITY.md). The following have **not** been
+executed on the Ubuntu EPYC target:
 
 - The CUDA + HIP llama.cpp build below
 - `nvidia-smi`, `amd-smi`, ROCm sysfs, and `llama-server --list-devices` on that host

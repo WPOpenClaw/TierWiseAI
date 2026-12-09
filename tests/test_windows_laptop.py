@@ -400,6 +400,51 @@ def test_completion_binary_and_help_flags_and_resume():
     assert not is_completed_run({"status": "error", "exit_code": 1})
 
 
+def test_3060_qwen30b_omits_a_tiny_moe_cache_and_uses_one_ot():
+    from tierwiseai.profile import empty_profile
+
+    model = synthetic_moe(
+        n_layer=48,
+        n_expert=128,
+        n_expert_used=8,
+        expert_bytes=324 * 1024 * 1024,
+        layer_dense_bytes=4 * 1024 * 1024,
+        global_dense_bytes=64 * 1024 * 1024,
+        n_embd=2048,
+        n_head=32,
+        n_head_kv=4,
+        head_dim=128,
+        architecture="qwen3moe",
+    )
+    plan = build_plan(
+        probe_laptop_3060(),
+        model,
+        empty_profile(),
+        calibration=None,
+        n_ctx=2048,
+        n_parallel=1,
+    )
+    assert plan["argv"].count("-ot") == 1
+    assert "--moe-cache-mib" not in plan["argv"]
+    assert "--moe-cache-cpu-share" not in plan["argv"]
+    assert plan["cache"]["moe_cache_mib"] == 0
+    assert plan["cache"]["suggested_mib"] > 0
+    assert "--load-mode" in plan["argv"]
+    assert plan["argv"][plan["argv"].index("--load-mode") + 1] == "none"
+    forced = build_plan(
+        probe_laptop_3060(),
+        model,
+        empty_profile(),
+        calibration=None,
+        n_ctx=2048,
+        n_parallel=1,
+        cache_mib=267,
+    )
+    assert forced["argv"].count("-ot") == 1
+    assert forced["cache"]["moe_cache_mib"] == 267
+    assert "--moe-cache-mib" in forced["argv"]
+
+
 def test_baseline_moe_uses_n_cpu_moe_on_b13101_and_reports_the_command():
     layers = [{"layer": i, "expert_bytes": 1000} for i in range(4)]
     # Dense+KV is 200. One expert layer is 1000. Budget 1200 keeps only the last layer on GPU.
