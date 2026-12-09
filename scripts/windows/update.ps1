@@ -53,7 +53,7 @@ if (Test-Path $envFile) {
 $uvArgs = @("--quiet", "pip", "install", "--python", $py, "-e", (Join-Path $Root "repo"))
 if ($VerboseUv) { $uvArgs = @("pip", "install", "--python", $py, "-e", (Join-Path $Root "repo")) }
 & $uv @uvArgs
-if ($LASTEXITCODE -ne 0) { throw "uv pip install failed with exit $LASTEXITCODE" } }
+if ($LASTEXITCODE -ne 0) { throw "uv pip install failed with exit $LASTEXITCODE" }
 
 Write-Host ""
 Write-Host "Updated $Root\repo from $GitRef"

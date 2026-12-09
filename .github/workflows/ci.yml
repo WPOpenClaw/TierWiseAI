@@ -14,5 +14,14 @@ jobs:
           python-version: "3.12"
       - name: Install TierWiseAI and test dependencies
         run: pip install -e ".[dev]"
+      - name: Install PowerShell
+        run: |
+          curl -fsSL -o /tmp/packages-microsoft-prod.deb https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
+          sudo dpkg -i /tmp/packages-microsoft-prod.deb
+          sudo apt-get update
+          sudo apt-get install -y powershell
+          pwsh -NoProfile -Command "Set-PSRepository PSGallery -InstallationPolicy Trusted; Install-Module PSScriptAnalyzer -Scope CurrentUser -Force"
+      - name: Parse Windows PowerShell scripts
+        run: pwsh -NoProfile -File scripts/windows/check-syntax.ps1
       - name: Run unit tests
         run: pytest

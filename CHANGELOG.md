@@ -11,6 +11,7 @@ Windows laptop kit. No version bump. The Ubuntu target is unchanged.
 - NVMe is `BusType` 17 or the name `NVMe` from `Get-PhysicalDisk`, joined to a drive letter with `Get-Partition`. `MediaType SSD` alone stays a SATA SSD. `scripts/windows/update.ps1` refreshes only the repo.
 - The laptop bench runs `llama-completion.exe` when the b13101 zip has it, closes stdin, and adds `--no-conversation` / `--single-turn` only if that binary's `--help` lists them. Each run has a wall-clock timeout (default 600s) and a live elapsed line. Finished runs are skipped unless `-Force`.
 - `UV_LINK_MODE=copy` is set for uv. A single GPU of one vendor no longer warns that device names were paired without PCI ids; more than one stays an info line. `update.ps1` passes `uv --quiet` unless `-Verbose`.
+- `update.ps1` had an extra `}` after the uv install check. `scripts/windows/check-syntax.ps1` parses every Windows script and runs PSScriptAnalyzer. The scripts stay ASCII so Windows PowerShell 5.1 does not misread them as ANSI.
 
 ## 0.3.0a1
 

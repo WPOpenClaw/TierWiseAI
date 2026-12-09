@@ -77,10 +77,14 @@ Get-ChildItem $patchDir -Filter "*.patch" | Sort-Object Name | ForEach-Object {
     Write-Host "Applying $($_.Name)"
     git -C $src apply $_.FullName
 }
-cmake -S $src -B (Join-Path $src "build") `
-    -DGGML_CUDA=ON `
-    -DCMAKE_CUDA_ARCHITECTURES=$CudaArch `
-    -DBUILD_SHARED_LIBS=ON `
-    -DCMAKE_BUILD_TYPE=Release
+$cmakeArgs = @(
+    "-S", $src,
+    "-B", (Join-Path $src "build"),
+    "-DGGML_CUDA=ON",
+    "-DCMAKE_CUDA_ARCHITECTURES=$CudaArch",
+    "-DBUILD_SHARED_LIBS=ON",
+    "-DCMAKE_BUILD_TYPE=Release"
+)
+cmake @cmakeArgs
 cmake --build (Join-Path $src "build") --config Release --parallel
 Write-Host "Patched binaries are under $src\build. Point bench at them only if you want to test the patches. The stock zip remains the default."
