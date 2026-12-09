@@ -1,0 +1,8 @@
+Write a Python function that merges two sorted lists into one sorted list without using the standard library sort.
+A unit test fails only when two workers update the same counter. What kind of bug is that, and how would you protect the counter?
+Explain the difference between a process and a thread, and give one reason to pick processes for CPU-bound Python work.
+Read this symptom: an HTTP handler returns 200 and an empty body after a timeout. What would you log first?
+Implement a ring buffer with a fixed capacity and say what happens when the producer laps the consumer.
+Why can a hash map degrade toward linear lookup, and what load-factor policy avoids that?
+Show a small SQL query that returns users who placed no orders, using an outer join.
+A recursive tree walk overflows the stack on a skewed tree. Describe an iterative version that uses an explicit stack.

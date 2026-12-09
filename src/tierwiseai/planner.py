@@ -1,0 +1,704 @@
+"""Cost model and greedy placement.
+
+Per token, per layer:
+
+    t = k * (expert_bytes / n_expert) / bandwidth + hops * t_hop
+
+``k`` is ``expert_used_count``. The bytes term is one expert, because decode
+reads top-k experts. The VRAM cost is the whole merged tensor, because ``-ot``
+cannot place a single expert.
+
+Hops are 0 when the experts sit on the frontend (the same GPU as attention)
+and 2 when only the expert tensors sit on another device. A pure PCIe copy
+back to the frontend is computed for the report and is never chosen: the
+device that holds the experts has to run them.
+
+Spread layers are packed into VRAM by hits per byte. Skewed layers stay in
+RAM so the MoE cache can keep their hot experts resident. Every time in the
+plan is an estimate.
+"""
+
+from __future__ import annotations
+
+import shlex
+from tierwiseai.concentration import classify_layer, layer_report
+from tierwiseai.gguf_model import ModelShape, kv_bytes
+from tierwiseai.profile import Profile
+from tierwiseai.specs import load_specs, match_hardware
+from tierwiseai.units import MIB, margin_mib
+
+EXPERT_BODY = r"ffn_(up|down|gate|gate_up)_(ch|)exps"
+
+
+def layer_seconds(
+    expert_bytes: int,
+    n_expert: int,
+    k: int,
+    bandwidth_bps: float,
+    hops: int,
+    hop_s: float,
+) -> float:
+    if n_expert <= 0 or bandwidth_bps <= 0 or k < 0:
+        return float("inf")
+    return (k * (expert_bytes / n_expert) / bandwidth_bps) + hops * hop_s
+
+
+def build_plan(
+    hardware: dict,
+    model: ModelShape,
+    profile: Profile | None,
+    *,
+    calibration: dict | None = None,
+    specs: dict | None = None,
+    n_ctx: int = 4096,
+    n_parallel: int = 4,
+    kv_type: str = "q8_0",
+    margin_floor_mib: int = 1024,
+    margin_percent: int = 8,
+    hop_us: float | None = None,
+    cache_mib: int | None = None,
+    cpu_share: float | None = None,
+    whole_layer: bool = False,
+    policy: str = "concentration",
+    llama_server: str = "llama-server",
+    host: str = "127.0.0.1",
+    port: int = 8080,
+    frontend: str | None = None,
+    gini_skew: float = 0.55,
+    top_fraction: float = 0.20,
+    top_share_skew: float = 0.80,
+    entropy_max: float = 0.75,
+    hot_coverage: float = 0.80,
+) -> dict:
+    specs = specs or load_specs()
+    matched = match_hardware(hardware, specs)
+    warnings = list(matched["warnings"]) + list(model.warnings) + list(hardware.get("warnings") or [])
+    profile = profile or Profile(name="none", source="none", layers={}, notes=[], estimate=True)
+
+    hop_s = (hop_us if hop_us is not None else float(specs["hop_us"])) * 1e-6
+    if calibration and calibration.get("hop_us"):
+        hop_s = float(calibration["hop_us"]) * 1e-6
+        hop_source = "calibration"
+    elif hop_us is not None:
+        hop_source = "cli"
+    else:
+        hop_source = "spec-default"
+
+    devices = _devices(
+        hardware,
+        matched,
+        specs,
+        calibration,
+        margin_floor_mib,
+        margin_percent,
+        frontend,
+        warnings,
+    )
+    cpu = _cpu_tier(matched, specs, calibration, hop_s)
+    k = max(1, model.n_expert_used or 1)
+    kv = kv_bytes(model, n_ctx, kv_type)
+    if kv is None:
+        kv = 0
+        warnings.append(
+            "KV cache bytes were not reserved. Head or embedding metadata is missing, "
+            "so the frontend budget can be optimistic."
+        )
+
+    front = next((d for d in devices if d["role"] == "frontend"), None)
+    reserved = model.dense_bytes + kv
+    if front is not None:
+        front["budget_bytes"] = max(0, front["budget_bytes"] - reserved)
+        front["reserved_bytes"] = reserved
+        if front["budget_bytes"] == 0 and model.layers:
+            warnings.append(
+                "Frontend VRAM is full after attention, other dense tensors, KV, and the safety margin. "
+                "Expert tensors will not be placed on it."
+            )
+    elif model.dense_bytes:
+        warnings.append("No GPU was probed. Dense tensors and experts stay on the CPU.")
+
+    reports = {}
+    for index, layer in model.layers.items():
+        counts = profile.counts(index)
+        reports[index] = layer_report(
+            counts,
+            layer.expert_bytes,
+            layer.n_expert,
+            hot_coverage=hot_coverage,
+            gini_skew=gini_skew,
+            top_fraction=top_fraction,
+            top_share_skew=top_share_skew,
+            entropy_max=entropy_max,
+        )
+        if policy == "concentration":
+            reports[index]["class"] = classify_layer(
+                counts,
+                gini_skew=gini_skew,
+                top_fraction=top_fraction,
+                top_share_skew=top_share_skew,
+                entropy_max=entropy_max,
+            )
+        elif policy == "cpu":
+            reports[index]["class"] = "forced-cpu"
+        else:
+            reports[index]["class"] = "contiguous"
+
+    order = _candidate_order(model, reports, policy)
+    assignments: dict[int, dict] = {}
+    for index in order:
+        layer = model.layers[index]
+        kind = reports[index]["class"]
+        if policy == "cpu" or (policy == "concentration" and kind == "skewed"):
+            assignments[index] = _assign_cpu(layer, reports[index], cpu, k, hop_s, "skewed" if kind == "skewed" else "baseline-cpu")
+            continue
+        if policy == "concentration" and kind == "empty":
+            assignments[index] = _assign_cpu(layer, reports[index], cpu, k, hop_s, "no-hits")
+            continue
+        placed = _place_on_gpu(layer, reports[index], devices, cpu, k, hop_s, whole_layer=False)
+        if placed is None and whole_layer:
+            placed = _place_on_gpu(layer, reports[index], devices, cpu, k, hop_s, whole_layer=True)
+        if placed is None:
+            reason = "no-faster-gpu-fit"
+            assignments[index] = _assign_cpu(layer, reports[index], cpu, k, hop_s, reason)
+        else:
+            assignments[index] = placed
+
+    cache = _cache(
+        model,
+        assignments,
+        reports,
+        devices,
+        cpu,
+        matched,
+        calibration,
+        cache_mib,
+        cpu_share,
+        hot_coverage,
+    )
+    env = {}
+    ram_total = (hardware.get("ram") or {}).get("total_bytes") or 0
+    if ram_total and model.total_bytes > 1.2 * ram_total:
+        env["LLAMA_MOE_CACHE_DIRECT_IO"] = "1"
+        warnings.append(
+            "Model bytes exceed 1.2x detected RAM. llama.cpp enables direct I/O for "
+            "unpinned mmap experts in that regime. LLAMA_MOE_CACHE_DIRECT_IO=1 is suggested, not measured."
+        )
+
+    argv = build_argv(
+        llama_server=llama_server,
+        model_path=model.path or "model.gguf",
+        devices=devices,
+        assignments=assignments,
+        cache=cache,
+        n_ctx=n_ctx,
+        n_parallel=n_parallel,
+        kv_type=kv_type,
+        host=host,
+        port=port,
+        whole_layer_layers=[i for i, a in assignments.items() if a.get("whole_layer")],
+    )
+    layers_out = [assignments[i] for i in sorted(assignments)]
+    text = render_plan(
+        model,
+        devices,
+        cpu,
+        layers_out,
+        cache,
+        hop_s,
+        hop_source,
+        k,
+        warnings,
+        shlex.join(argv),
+    )
+    return {
+        "schema": "tierwiseai.plan.v1",
+        "estimate": True,
+        "estimate_note": (
+            "Every microsecond figure is a bandwidth cost-model estimate. "
+            "No token was generated and no GPU was timed."
+        ),
+        "policy": policy,
+        "whole_layer": whole_layer,
+        "argv": argv,
+        "command": shlex.join(argv),
+        "env": env,
+        "parallel": n_parallel,
+        "ctx": n_ctx,
+        "host": host,
+        "port": port,
+        "openai_base_url": f"http://{host}:{port}/v1",
+        "k": k,
+        "hop_us": hop_s * 1e6,
+        "hop_source": hop_source,
+        "kv_bytes": kv,
+        "kv_type": kv_type,
+        "devices": [_public_device(d) for d in devices],
+        "cpu": _public_cpu(cpu),
+        "layers": layers_out,
+        "cache": cache,
+        "warnings": warnings,
+        "profile": {"name": profile.name, "source": profile.source, "estimate": profile.estimate},
+        "model": {"source": model.source, "n_layer": model.n_layer, "n_expert": model.n_expert},
+        "human": text,
+    }
+
+
+def demote_coldest(plan: dict, device: str) -> dict:
+    """Move the lowest hits-per-byte layer off ``device`` and rebuild the command.
+
+    Used when a live supervisor sees VRAM pressure. The rebuilt command is still
+    an estimate of the new placement, not a measurement.
+    """
+    on_device = [layer for layer in plan["layers"] if layer["device"] == device]
+    if not on_device:
+        plan = dict(plan)
+        plan["warnings"] = list(plan.get("warnings") or []) + [f"No layer on {device} to demote."]
+        return plan
+    victim = min(on_device, key=lambda layer: (layer.get("hits_per_byte") or 0.0, -layer["layer"]))
+    layers = []
+    for layer in plan["layers"]:
+        if layer["layer"] != victim["layer"]:
+            layers.append(layer)
+            continue
+        moved = dict(layer)
+        moved["device"] = "CPU"
+        moved["whole_layer"] = False
+        moved["hops"] = 0
+        moved["reason"] = "demoted-after-spill"
+        moved["vram_waste_bytes"] = 0
+        moved["time_us"] = moved.get("time_cpu_us")
+        layers.append(moved)
+    rebuilt = dict(plan)
+    rebuilt["layers"] = layers
+    groups: dict[int, str] = {layer["layer"]: layer["device"] for layer in layers}
+    # Rebuild overrides from the stored argv's binary and model, then the new groups.
+    binary = plan["argv"][0]
+    model_path = "model.gguf"
+    if "-m" in plan["argv"]:
+        model_path = plan["argv"][plan["argv"].index("-m") + 1]
+    devices = plan["devices"]
+    argv = _argv_from_groups(
+        binary,
+        model_path,
+        devices,
+        groups,
+        plan.get("cache") or {},
+        plan.get("ctx") or 4096,
+        plan.get("parallel") or 1,
+        plan.get("kv_type") or "q8_0",
+        plan.get("host") or "127.0.0.1",
+        plan.get("port") or 8080,
+        [layer["layer"] for layer in layers if layer.get("whole_layer")],
+    )
+    rebuilt["argv"] = argv
+    rebuilt["command"] = shlex.join(argv)
+    rebuilt["estimate"] = True
+    rebuilt["warnings"] = list(plan.get("warnings") or []) + [
+        f"Demoted layer {victim['layer']} off {device} after a spill signal. "
+        "The new command has not been loaded."
+    ]
+    rebuilt["human"] = plan.get("human", "") + f"\n\nDemoted layer {victim['layer']} from {device} to CPU.\n"
+    return rebuilt
+
+
+def build_argv(
+    *,
+    llama_server: str,
+    model_path: str,
+    devices: list[dict],
+    assignments: dict[int, dict],
+    cache: dict,
+    n_ctx: int,
+    n_parallel: int,
+    kv_type: str,
+    host: str,
+    port: int,
+    whole_layer_layers: list[int],
+) -> list[str]:
+    groups = {i: a["device"] for i, a in assignments.items()}
+    return _argv_from_groups(
+        llama_server,
+        model_path,
+        devices,
+        groups,
+        cache,
+        n_ctx,
+        n_parallel,
+        kv_type,
+        host,
+        port,
+        whole_layer_layers,
+    )
+
+
+def _argv_from_groups(
+    llama_server,
+    model_path,
+    devices,
+    groups: dict[int, str],
+    cache: dict,
+    n_ctx: int,
+    n_parallel: int,
+    kv_type: str,
+    host: str,
+    port: int,
+    whole_layer_layers: list[int],
+) -> list[str]:
+    active = set(groups.values())
+    used = []
+    for dev in devices:
+        name = dev["llama_device"]
+        if name in used:
+            continue
+        if dev.get("role") == "frontend" or name in active:
+            used.append(name)
+    argv = [llama_server, "-m", model_path]
+    if used:
+        argv += ["--device", ",".join(used), "--split-mode", "none", "--main-gpu", "0", "-ngl", "all"]
+    else:
+        argv += ["--device", "none"]
+    argv += ["--fit", "off"]
+    by_device: dict[str, list[int]] = {}
+    whole = set(whole_layer_layers)
+    for layer, device in sorted(groups.items()):
+        if layer in whole and device != "CPU":
+            continue
+        by_device.setdefault(device, []).append(layer)
+    for device, layers in by_device.items():
+        if device == "CPU" and set(layers) == set(groups) and not whole:
+            argv += ["-ot", rf"\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"]
+            break
+        argv += ["-ot", _expert_pattern(layers) + "=" + device]
+    whole_by: dict[str, list[int]] = {}
+    for layer in sorted(whole):
+        device = groups.get(layer)
+        if device and device != "CPU":
+            whole_by.setdefault(device, []).append(layer)
+    for device, layers in whole_by.items():
+        alt = "|".join(str(i) for i in layers)
+        argv += ["-ot", rf"blk\.({alt})\.={device}"]
+    if cache.get("moe_cache_mib"):
+        argv += ["--moe-cache-mib", str(int(cache["moe_cache_mib"]))]
+        if cache.get("cpu_share") is not None:
+            argv += ["--moe-cache-cpu-share", f"{float(cache['cpu_share']):.2f}"]
+    argv += [
+        "--ctx-size",
+        str(n_ctx),
+        "--parallel",
+        str(n_parallel),
+        "--cache-type-k",
+        kv_type,
+        "--cache-type-v",
+        kv_type,
+        "--host",
+        host,
+        "--port",
+        str(port),
+    ]
+    return argv
+
+
+def _expert_pattern(layers: list[int]) -> str:
+    alt = "|".join(str(i) for i in sorted(layers))
+    return rf"blk\.({alt})\.{EXPERT_BODY}"
+
+
+def _devices(hardware, matched, specs, calibration, floor, percent, frontend_name, warnings):
+    by_pci = {g.get("pci_id"): g for g in matched["gpus"]}
+    eff_vram = float(specs["efficiency"]["vram"])
+    chosen = []
+    for gpu in hardware.get("gpus", []):
+        if not gpu.get("llama_device"):
+            warnings.append(f"Skipping {gpu.get('name')}: no llama.cpp device name.")
+            continue
+        info = by_pci.get(gpu.get("pci_id")) or {}
+        peak = info.get("bandwidth_gbps")
+        if not peak:
+            warnings.append(f"Skipping {gpu.get('name')}: no published VRAM bandwidth.")
+            continue
+        bw = float(peak) * 1e9 * eff_vram
+        source = f"published {peak} GB/s * {eff_vram}"
+        free = int(gpu.get("vram_free_mib") or 0)
+        total = int(gpu.get("vram_total_mib") or 0)
+        budget = max(0, free * MIB - margin_mib(total, floor, percent) * MIB)
+        h2d = None
+        if calibration:
+            h2d = (calibration.get("host_to_device_gbps") or {}).get(gpu.get("pci_id"))
+        link = info.get("link") or {}
+        copy_gbps = float(h2d) if h2d else link.get("effective_gbps")
+        chosen.append(
+            {
+                "llama_device": gpu["llama_device"],
+                "name": gpu.get("name"),
+                "pci_id": gpu.get("pci_id"),
+                "vendor": gpu.get("vendor"),
+                "role": "expert",
+                "bandwidth_bps": bw,
+                "bandwidth_source": source,
+                "estimate": True,
+                "budget_bytes": budget,
+                "free_mib": free,
+                "total_mib": total,
+                "margin_mib": margin_mib(total, floor, percent),
+                "copy_bps": None if not copy_gbps else float(copy_gbps) * 1e9,
+                "copy_source": "calibration" if h2d else link.get("source"),
+                "hops": 2,
+            }
+        )
+    if not chosen:
+        return []
+    front = None
+    if frontend_name:
+        front = next((d for d in chosen if d["llama_device"] == frontend_name), None)
+        if front is None:
+            warnings.append(f"Requested frontend {frontend_name} was not found. Using the default.")
+    if front is None:
+        front = next((d for d in chosen if d["vendor"] == "nvidia"), chosen[0])
+    front["role"] = "frontend"
+    front["hops"] = 0
+    others = [d for d in chosen if d is not front]
+    others.sort(key=lambda d: (-d["bandwidth_bps"], d["llama_device"]))
+    return [front, *others]
+
+
+def _cpu_tier(matched, specs, calibration, hop_s):
+    peak = matched.get("ram", {}).get("bandwidth_gbps")
+    eff = float(specs["efficiency"]["dram"])
+    if calibration and calibration.get("ram_triad_gbps"):
+        bw = float(calibration["ram_triad_gbps"]) * 1e9
+        source = "calibration ram triad (already effective)"
+        estimate = bool(calibration.get("mock"))
+    elif peak:
+        bw = float(peak) * 1e9 * eff
+        source = f"published {peak} GB/s * {eff}"
+        estimate = True
+    else:
+        bw = 100e9
+        source = "fallback 100 GB/s because DIMM channels are unverified"
+        estimate = True
+    return {
+        "llama_device": "CPU",
+        "bandwidth_bps": bw,
+        "bandwidth_source": source,
+        "estimate": estimate,
+        "hops": 0,
+        "hop_s": hop_s,
+    }
+
+
+def _candidate_order(model: ModelShape, reports: dict, policy: str) -> list[int]:
+    indexes = sorted(model.layers)
+    if policy != "concentration":
+        return indexes
+
+    def key(index: int):
+        kind = reports[index]["class"]
+        hpb = reports[index]["hits_per_byte"] if kind == "spread" else 0.0
+        # Skewed and empty are handled before ranking; they still need a stable order.
+        rank = {"spread": 2, "unknown": 1, "empty": 0, "skewed": 0}.get(kind, 0)
+        return (rank, hpb, -index)
+
+    return sorted(indexes, key=key, reverse=True)
+
+
+def _place_on_gpu(layer, report, devices, cpu, k, hop_s, *, whole_layer: bool):
+    need = layer.expert_bytes + (layer.dense_bytes if whole_layer else 0)
+    cpu_t = layer_seconds(layer.expert_bytes, layer.n_expert, k, cpu["bandwidth_bps"], 0, hop_s)
+    for dev in devices:
+        if dev["budget_bytes"] < need:
+            continue
+        hops = 0 if whole_layer or dev["role"] == "frontend" else dev["hops"]
+        t = layer_seconds(layer.expert_bytes, layer.n_expert, k, dev["bandwidth_bps"], hops, hop_s)
+        if t >= cpu_t:
+            continue
+        dev["budget_bytes"] -= need
+        return _record(layer, report, dev["llama_device"], t, cpu_t, hops, "placed", whole_layer, dev, k, hop_s)
+    return None
+
+
+def _assign_cpu(layer, report, cpu, k, hop_s, reason):
+    t = layer_seconds(layer.expert_bytes, layer.n_expert, k, cpu["bandwidth_bps"], 0, hop_s)
+    return _record(layer, report, "CPU", t, t, 0, reason, False, None, k, hop_s)
+
+
+def _record(layer, report, device, time_s, cpu_s, hops, reason, whole_layer, dev, k, hop_s):
+    cold = int(report["cold_bytes_if_whole_layer_in_vram"])
+    on_gpu = device != "CPU"
+    copy_us = None
+    if dev and dev.get("copy_bps"):
+        copy_s = layer_seconds(layer.expert_bytes, layer.n_expert, k, dev["copy_bps"], 0, hop_s)
+        copy_us = copy_s * 1e6
+    return {
+        "layer": layer.index,
+        "device": device,
+        "reason": reason,
+        "class": report["class"],
+        "whole_layer": whole_layer,
+        "hops": hops,
+        "expert_bytes": layer.expert_bytes,
+        "hits_per_byte": report["hits_per_byte"],
+        "gini": report["gini"],
+        "entropy": report["entropy"],
+        "top20_share": report["top20_share"],
+        "time_us": time_s * 1e6,
+        "time_cpu_us": cpu_s * 1e6,
+        "estimate": True,
+        "vram_waste_bytes": cold if on_gpu else 0,
+        "hypothetical_whole_vram_waste_bytes": cold,
+        "pcie_copy_us": copy_us,
+        "pcie_copy_note": (
+            "Cost of uploading the top-k experts to this GPU and running them there. "
+            "Shown for comparison. The planner executes experts on the device that stores them."
+            if copy_us is not None
+            else None
+        ),
+    }
+
+
+def _cache(model, assignments, reports, devices, cpu, matched, calibration, cache_mib, cpu_share, coverage):
+    cpu_layers = [i for i, a in assignments.items() if a["device"] == "CPU"]
+    hot = 0
+    assumed = False
+    for index in cpu_layers:
+        layer = model.layers[index]
+        counts = None
+        # reports already consumed counts; recover hot count from the report
+        n_hot = reports[index]["n_hot"]
+        if n_hot <= 0:
+            hot += int(layer.expert_bytes * 0.25)
+            assumed = True
+        else:
+            hot += int(layer.expert_bytes * n_hot / max(1, layer.n_expert))
+    leftover = sum(max(0, d["budget_bytes"]) for d in devices)
+    suggested = min(hot, leftover) // MIB if cpu_layers else 0
+    source = "user" if cache_mib is not None else "hot-set estimate"
+    mib = int(cache_mib) if cache_mib is not None else int(suggested)
+    share, share_note = _cpu_share(cpu, devices, calibration, matched, cpu_share)
+    notes = [
+        "Cache size is an estimate of the hot expert bytes on CPU-resident layers, "
+        "capped by VRAM left after static placement. Run llama.cpp scripts/moe-cache-tune.py "
+        "before trusting --moe-cache-mib. The cache is split across GPUs by llama.cpp."
+    ]
+    if assumed:
+        notes.append(
+            "Some CPU layers had no hit distribution. Their contribution to the cache "
+            "is 25% of the layer, which is a placeholder, not a measurement."
+        )
+    if not cpu_layers:
+        mib = 0 if cache_mib is None else mib
+        notes.append("No expert layer stayed on the CPU, so the MoE cache is unused.")
+    return {
+        "moe_cache_mib": mib,
+        "cpu_share": share,
+        "estimate": source != "user" or bool(calibration and calibration.get("mock")),
+        "source": source,
+        "hot_bytes": hot,
+        "leftover_vram_bytes": leftover,
+        "cpu_share_note": share_note,
+        "notes": notes,
+    }
+
+
+def _cpu_share(cpu, devices, calibration, matched, override):
+    if override is not None:
+        return float(override), "CPU share was set on the command line."
+    pcie = 0.0
+    for dev in devices:
+        if dev.get("copy_bps"):
+            pcie = max(pcie, dev["copy_bps"])
+    if pcie <= 0:
+        return 0.0, "No PCIe effective bandwidth was available. Leaving --moe-cache-cpu-share at 0."
+    if cpu["bandwidth_bps"] > pcie:
+        return (
+            0.5,
+            "Estimate: effective DRAM bandwidth is above the PCIe copy bandwidth, "
+            "so a 0.5 CPU share is a starting point. llama.cpp's moe-cache-tune.py "
+            "should pick the real share. 0.5 is not a measurement.",
+        )
+    return (
+        0.0,
+        "Effective DRAM bandwidth does not exceed PCIe, so the share stays at the llama.cpp default of 0.",
+    )
+
+
+def _public_device(dev: dict) -> dict:
+    return {
+        "llama_device": dev["llama_device"],
+        "name": dev["name"],
+        "role": dev["role"],
+        "bandwidth_gbps_effective": dev["bandwidth_bps"] / 1e9,
+        "bandwidth_source": dev["bandwidth_source"],
+        "estimate": True,
+        "budget_bytes_after_placement": dev["budget_bytes"],
+        "margin_mib": dev["margin_mib"],
+        "hops_for_experts_only": dev["hops"],
+    }
+
+
+def _public_cpu(cpu: dict) -> dict:
+    return {
+        "bandwidth_gbps_effective": cpu["bandwidth_bps"] / 1e9,
+        "bandwidth_source": cpu["bandwidth_source"],
+        "estimate": cpu["estimate"],
+    }
+
+
+def render_plan(model, devices, cpu, layers, cache, hop_s, hop_source, k, warnings, command) -> str:
+    lines = [
+        "TierWiseAI plan (alpha). Every time below is a cost-model estimate, not a measurement.",
+        "",
+        "Attention, the router, shared experts, and KV stay on the frontend.",
+        "Expert tensors are executed on the device that stores them.",
+        f"Top-k = {k}. Hop = {hop_s * 1e6:.1f} µs ({hop_source}) per crossing, two crossings when experts leave the frontend.",
+        "",
+        "Devices",
+    ]
+    if not devices:
+        lines.append("  (no GPU)")
+    for dev in devices:
+        lines.append(
+            f"  {dev['llama_device']:8} {dev['role']:9} {dev['name']}  "
+            f"eff {dev['bandwidth_bps'] / 1e9:.1f} GB/s ({dev['bandwidth_source']})"
+        )
+    lines.append(
+        f"  {'CPU':8} {'host':9} eff {cpu['bandwidth_bps'] / 1e9:.1f} GB/s ({cpu['bandwidth_source']})"
+    )
+    used = {layer["device"] for layer in layers}
+    unused = [
+        dev["llama_device"]
+        for dev in devices
+        if dev["llama_device"] not in used and dev.get("role") != "frontend"
+    ]
+    if unused:
+        lines.append("No expert layer was placed on: " + ", ".join(unused) + ". Those devices are omitted from --device.")
+    lines.append("")
+    lines.append("Layers")
+    lines.append("  idx  device  class     waste_in_vram_MiB  est_us")
+    for layer in layers:
+        waste = layer["vram_waste_bytes"] / MIB
+        lines.append(
+            f"  {layer['layer']:3}  {layer['device']:7} {layer['class']:9} {waste:8.1f}  {layer['time_us']:8.1f}  {layer['reason']}"
+        )
+    lines.append("")
+    lines.append(
+        f"MoE cache: --moe-cache-mib {cache['moe_cache_mib']}  "
+        f"--moe-cache-cpu-share {cache['cpu_share']:.2f}"
+    )
+    lines.append(cache["cpu_share_note"])
+    for note in cache["notes"]:
+        lines.append(note)
+    if warnings:
+        lines.append("")
+        lines.append("Warnings")
+        for warning in warnings:
+            lines.append(f"  - {warning}")
+    lines.append("")
+    lines.append("llama-server")
+    lines.append(command)
+    lines.append("")
+    lines.append(
+        "Copying experts over PCIe back to the frontend is reported per layer as pcie_copy_us "
+        "and is not the placement. A GGUF repack that splits hot and cold experts is described "
+        "in docs/concentration.md and is not performed."
+    )
+    return "\n".join(lines) + "\n"

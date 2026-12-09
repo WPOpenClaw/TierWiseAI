@@ -1,0 +1,91 @@
+# dmidecode 3.5
+Getting SMBIOS data from sysfs.
+SMBIOS 3.3.0 present.
+
+Handle 0x0011, DMI type 17, 92 bytes
+Memory Device
+	Size: 32 GB
+	Locator: DIMM_A1
+	Bank Locator: P0 CHANNEL A
+	Type: DDR4
+	Speed: 3200 MT/s
+	Configured Memory Speed: 3200 MT/s
+	Rank: 2
+
+Handle 0x0012, DMI type 17, 92 bytes
+Memory Device
+	Size: 32 GB
+	Locator: DIMM_B1
+	Bank Locator: P0 CHANNEL B
+	Type: DDR4
+	Speed: 3200 MT/s
+	Configured Memory Speed: 3200 MT/s
+	Rank: 2
+
+Handle 0x0013, DMI type 17, 92 bytes
+Memory Device
+	Size: 32 GB
+	Locator: DIMM_C1
+	Bank Locator: P0 CHANNEL C
+	Type: DDR4
+	Speed: 3200 MT/s
+	Configured Memory Speed: 3200 MT/s
+	Rank: 2
+
+Handle 0x0014, DMI type 17, 92 bytes
+Memory Device
+	Size: 32 GB
+	Locator: DIMM_D1
+	Bank Locator: P0 CHANNEL D
+	Type: DDR4
+	Speed: 3200 MT/s
+	Configured Memory Speed: 3200 MT/s
+	Rank: 2
+
+Handle 0x0015, DMI type 17, 92 bytes
+Memory Device
+	Size: 32 GB
+	Locator: DIMM_E1
+	Bank Locator: P0 CHANNEL E
+	Type: DDR4
+	Speed: 3200 MT/s
+	Configured Memory Speed: 3200 MT/s
+	Rank: 2
+
+Handle 0x0016, DMI type 17, 92 bytes
+Memory Device
+	Size: 32 GB
+	Locator: DIMM_F1
+	Bank Locator: P0 CHANNEL F
+	Type: DDR4
+	Speed: 3200 MT/s
+	Configured Memory Speed: 3200 MT/s
+	Rank: 2
+
+Handle 0x0017, DMI type 17, 92 bytes
+Memory Device
+	Size: 32 GB
+	Locator: DIMM_G1
+	Bank Locator: P0 CHANNEL G
+	Type: DDR4
+	Speed: 3200 MT/s
+	Configured Memory Speed: 3200 MT/s
+	Rank: 2
+
+Handle 0x0018, DMI type 17, 92 bytes
+Memory Device
+	Size: 32 GB
+	Locator: DIMM_H1
+	Bank Locator: P0 CHANNEL H
+	Type: DDR4
+	Speed: 3200 MT/s
+	Configured Memory Speed: 3200 MT/s
+	Rank: 2
+
+Handle 0x0019, DMI type 17, 92 bytes
+Memory Device
+	Size: No Module Installed
+	Locator: DIMM_A2
+	Bank Locator: P0 CHANNEL A
+	Type: Unknown
+	Speed: Unknown
