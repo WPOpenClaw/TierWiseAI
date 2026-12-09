@@ -223,18 +223,78 @@ $notes = @()
 $notes += "Runner $runner. Stdin is closed so conversation mode cannot wait. Non-interactive flags are added only when this binary's --help lists them."
 $finishedWalls = New-Object System.Collections.Generic.List[double]
 $overallStart = Get-Date
+$catalogPath = Join-Path $Root "repo\scripts\windows\models.json"
+$expectedBytes = @{}
+if (Test-Path $catalogPath) {
+    foreach ($entry in @(Get-Content -Raw -Encoding UTF8 $catalogPath | ConvertFrom-Json)) {
+        $expectedBytes[$entry.file] = [int64]$entry.bytes
+    }
+}
+$repair = "powershell -NoProfile -ExecutionPolicy Bypass -File $Root\repo\scripts\windows\fetch-models.ps1 -Root $Root"
 $planned = @()
 foreach ($modelPath in $present) {
     $modelName = Split-Path $modelPath -Leaf
+    $fileBytes = (Get-Item $modelPath).Length
+    $expect = $expectedBytes[$modelName]
+    if ($null -ne $expect -and [int64]$fileBytes -ne [int64]$expect) {
+        Write-Host ("{0} is {1} bytes, expected {2}. Incomplete download." -f $modelName, $fileBytes, $expect)
+        Write-Host ("Repair: {0}" -f $repair)
+        $notes += ("{0} skipped: incomplete download ({1} bytes, expected {2}). {3}" -f $modelName, $fileBytes, $expect, $repair)
+        foreach ($prompt in $prompts) {
+            foreach ($mode in @("stock", "tuned")) {
+                $planned += [pscustomobject]@{
+                    Model = $modelName
+                    Prompt = $prompt.Name
+                    Mode = $mode
+                    Argv = @()
+                    FileBytes = $fileBytes
+                    Estimate = $null
+                    Skip = "skipped: incomplete download"
+                }
+            }
+        }
+        continue
+    }
     $planPath = Join-Path $results ("plan-" + $modelName + ".json")
     Write-Host "Planning $modelName"
     & $py -m tierwiseai.windows_bench plan --hardware $hardware --model $modelPath --out $planPath
-    if ($LASTEXITCODE -ne 0) { throw "plan failed for $modelName" }
-    $fileBytes = (Get-Item $modelPath).Length
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ("Plan failed for {0}. Skipping that model and continuing." -f $modelName)
+        $notes += ("{0} skipped: plan failed." -f $modelName)
+        foreach ($prompt in $prompts) {
+            foreach ($mode in @("stock", "tuned")) {
+                $planned += [pscustomobject]@{
+                    Model = $modelName
+                    Prompt = $prompt.Name
+                    Mode = $mode
+                    Argv = @()
+                    FileBytes = $fileBytes
+                    Estimate = $null
+                    Skip = "skipped: plan failed"
+                }
+            }
+        }
+        continue
+    }
     foreach ($prompt in $prompts) {
         $cmdPath = Join-Path $results ("cmd-" + $modelName + "-" + $prompt.Name + ".json")
         & $py -m tierwiseai.windows_bench commands --plan $planPath --llama-cli $runner --prompt-file $prompt.File --help-file $helpPath --n-predict $NPredict --out $cmdPath
-        if ($LASTEXITCODE -ne 0) { throw "command build failed for $modelName $($prompt.Name)" }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host ("Command build failed for {0} {1}. Skipping that prompt." -f $modelName, $prompt.Name)
+            $notes += ("{0} {1} skipped: command build failed." -f $modelName, $prompt.Name)
+            foreach ($mode in @("stock", "tuned")) {
+                $planned += [pscustomobject]@{
+                    Model = $modelName
+                    Prompt = $prompt.Name
+                    Mode = $mode
+                    Argv = @()
+                    FileBytes = $fileBytes
+                    Estimate = $null
+                    Skip = "skipped: plan failed"
+                }
+            }
+            continue
+        }
         $cmds = Get-Content -Raw -Encoding UTF8 $cmdPath | ConvertFrom-Json
         if ($cmds.dropped) {
             $notes += ("{0} {1}: dropped flags the binary does not advertise: {2}" -f $modelName, $prompt.Name, ($cmds.dropped -join ", "))
@@ -250,6 +310,7 @@ foreach ($modelPath in $present) {
                 Argv = @($cmds.$mode)
                 FileBytes = $fileBytes
                 Estimate = $cmds.expert_us_estimate
+                Skip = ""
             }
         }
     }
@@ -261,6 +322,27 @@ foreach ($job in $planned) {
     $key = "$($job.Model)|$($job.Prompt)|$($job.Mode)"
     $logOut = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".out.txt")
     $logErr = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".err.txt")
+    if ($job.Skip) {
+        Write-Host ("[{0}/{1}] {2} {3} {4} {5}" -f $index, $total, $job.Skip, $job.Mode, $job.Model, $job.Prompt)
+        $rows += [pscustomobject]@{
+            model = $job.Model
+            prompt_name = $job.Prompt
+            mode = $job.Mode
+            status = $job.Skip
+            wall_s = 0
+            prompt_tokens_per_second = $null
+            gen_tokens_per_second = $null
+            vram_peak_mib = $null
+            host_fallback_seen = $false
+            spill_inferred = $false
+            expert_us_estimate = $null
+            exit_code = $null
+            model_bytes = $job.FileBytes
+            runner = $runner
+        }
+        Write-ResultFile $rows $rowsPath
+        continue
+    }
     if ($previous.ContainsKey($key)) {
         Write-Host ("[{0}/{1}] skip {2} {3} {4} (already completed; pass -Force to redo)" -f $index, $total, $job.Mode, $job.Model, $job.Prompt)
         $rows += $previous[$key]

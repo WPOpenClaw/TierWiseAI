@@ -4,6 +4,7 @@ import numpy as np
 from gguf import GGUFWriter
 
 from tierwiseai.bench import report, scenarios, write_report
+from tierwiseai.errors import UserFacingError
 from tierwiseai.gguf_model import read_gguf
 from tierwiseai.imatrix import profile_from_imatrix
 from tierwiseai.probe import probe_mock
@@ -63,6 +64,22 @@ def test_gguf_reader_splits_expert_and_dense_bytes(tmp_path):
     assert model.layers[0].dense_bytes > 0
     assert model.global_dense_bytes == 8 * 8 * 4
     assert model.head_dim == 4
+
+
+def test_truncated_gguf_reports_expected_and_actual_bytes(tmp_path):
+    path = tmp_path / "tiny.gguf"
+    _write_model(path)
+    full = path.read_bytes()
+    path.write_bytes(full[: len(full) // 2])
+    try:
+        read_gguf(path)
+    except UserFacingError as exc:
+        text = str(exc)
+    else:
+        raise AssertionError("truncated file was accepted")
+    assert "truncated GGUF" in text
+    assert f"file has {len(full) // 2}" in text
+    assert "expected" in text
 
 
 def test_imatrix_counts_are_averaged_across_projections(tmp_path):

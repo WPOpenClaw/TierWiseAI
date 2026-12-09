@@ -1,0 +1,23 @@
+[
+  {
+    "file": "olmoe-1b-7b-0924-q4_k_m.gguf",
+    "repo": "allenai/OLMoE-1B-7B-0924-GGUF",
+    "bytes": 4213511776,
+    "sha256": "f3ae25f6c7e83efb0e3632ef068b321f4d4a644bcfb6c0e01dd8c00e94e53f14",
+    "optional": false
+  },
+  {
+    "file": "Qwen3-30B-A3B-Q4_K_M.gguf",
+    "repo": "Qwen/Qwen3-30B-A3B-GGUF",
+    "bytes": 18556685824,
+    "sha256": "0d003f6662faee786ed5da3e31b29c978de5ae5d275c8794c606a7f3c01aa8f5",
+    "optional": false
+  },
+  {
+    "file": "Qwen3-30B-A3B-Q5_K_M.gguf",
+    "repo": "Qwen/Qwen3-30B-A3B-GGUF",
+    "bytes": 21725580800,
+    "sha256": "e6db7da56bdb19ba30541c73628f15e8f1f45be1b1f96df4383e03fec375e43a",
+    "optional": true
+  }
+]

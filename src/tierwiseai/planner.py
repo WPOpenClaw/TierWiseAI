@@ -41,23 +41,40 @@ def is_qwen4(model) -> bool:
     return model.architecture in {"qwen4exp", "qwen4", "qwen4moe"} or model.lookup_bytes > 0
 
 
+# q4_0 KV on CUDA is refused from this context upward. Not a measured cliff.
+LONG_CTX_NVIDIA_Q4 = 4096
+
+
 def clamp_spec_drafts(n: int | None, warnings: list[str]) -> int | None:
-    """Keep MTP drafts in 0..2. Two or more is allowed only with a warning."""
+    """Keep MTP drafts in 0..2. Any opt-in draft warns. Default stays off."""
     if n is None:
         return None
     original = int(n)
     clamped = max(0, min(MTP_DRAFT_CAP, original))
     if original > MTP_DRAFT_CAP:
         warnings.append(
-            f"--spec-draft-n-max {original} is above {MTP_DRAFT_CAP} and was reduced to {clamped}. "
-            "Unverified owner report: two or more MTP drafts crash some NVIDIA and AMD llama.cpp builds."
+            f"--spec-draft-n-max {original} is above {MTP_DRAFT_CAP} and was reduced to {clamped}."
         )
-    elif clamped >= 2:
+    if clamped >= 1:
         warnings.append(
-            "Unverified owner report: --spec-draft-n-max >= 2 crashes some NVIDIA and AMD llama.cpp builds. "
-            "The value is left at 2 so it can be measured. It is not a confirmed crash on this machine."
+            f"--spec-draft-n-max {clamped} is opt-in. llama.cpp issue 33673 is open: "
+            "MTP drafts have crashed at 1 draft and on HIP, not only at 2 or more. "
+            "The default remains off."
         )
     return clamped
+
+
+def choose_auto_kv(*, f16_bytes: int, q8_bytes: int, leftover_bytes: int, cache_bytes: int) -> str:
+    """f16 only when the extra bytes fit beside placed experts and the MoE cache.
+
+    On CUDA, llama.cpp PR 33682 (merged 7 Dec 2026, in the patch pin and in
+    b13101) makes q8_0 about as fast as f16, so f16 is not chosen for speed.
+    """
+    extra = max(0, int(f16_bytes) - int(q8_bytes))
+    room = int(leftover_bytes) - int(cache_bytes)
+    if int(f16_bytes) > 0 and extra <= room:
+        return "f16"
+    return "q8_0"
 
 
 def retarget_rdna_argv(argv: list[str], backend: str) -> list[str]:
@@ -148,17 +165,16 @@ def build_plan(
     slot_each = max(0, int(slot_state_mib)) * MIB
     vendor = front.get("vendor") if front else None
     resolved_kv = kv_type
-    if kv_type == "auto":
+    kv_auto = kv_type == "auto"
+    if kv_type == "q4_0" and vendor == "nvidia" and n_ctx >= LONG_CTX_NVIDIA_Q4:
         resolved_kv = "q8_0"
-        if vendor == "nvidia" and front is not None:
-            f16_bytes = kv_bytes(model, n_ctx, "f16") or 0
-            if front["budget_bytes"] >= model.dense_bytes + f16_bytes + slots * slot_each:
-                resolved_kv = "f16"
-            else:
-                warnings.append(
-                    "f16 KV does not fit on the NVIDIA frontend together with the slot reserve. "
-                    "Using q8_0. Unverified owner report: quantized KV is slower on NVIDIA until a llama.cpp kernel fix merges."
-                )
+        warnings.append(
+            f"q4_0 KV is not used for long CUDA context (n_ctx {n_ctx} >= {LONG_CTX_NVIDIA_Q4}). "
+            "Using q8_0. This threshold is a policy, not a measured cliff."
+        )
+    elif kv_auto:
+        # Place experts against the smaller cache. f16 is reconsidered after placement.
+        resolved_kv = "q8_0"
     kv = kv_bytes(model, n_ctx, resolved_kv)
     if kv is None:
         kv = 0
@@ -295,6 +311,28 @@ def build_plan(
             resolved_load = "none"
     elif load_mode == "none" and lookup_tier == "nvme":
         warnings.append("--load-mode none disables the lazy NVMe read of the lookup table.")
+    if kv_auto and front is not None and vendor in {"nvidia", "amd"}:
+        f16_bytes = kv_bytes(model, n_ctx, "f16") or 0
+        q8_bytes = kv_bytes(model, n_ctx, "q8_0") or 0
+        cache_bytes = int(cache.get("moe_cache_mib") or 0) * MIB
+        picked = choose_auto_kv(
+            f16_bytes=f16_bytes,
+            q8_bytes=q8_bytes,
+            leftover_bytes=int(front.get("budget_bytes") or 0),
+            cache_bytes=cache_bytes,
+        )
+        if picked != resolved_kv:
+            resolved_kv = picked
+            kv = kv_bytes(model, n_ctx, resolved_kv) or kv
+        elif f16_bytes > 0 and vendor == "nvidia":
+            warnings.append(
+                "Using q8_0 KV. llama.cpp PR 33682 (merged 7 Dec 2026, in the patch pin and in b13101) "
+                "makes q8_0 about as fast as f16 on CUDA. f16 would take bytes from placed experts or the MoE cache."
+            )
+        elif f16_bytes > 0:
+            warnings.append(
+                "f16 KV does not fit on this frontend without shrinking placed experts or the MoE cache. Using q8_0."
+            )
     drafts = clamp_spec_drafts(spec_draft_n_max, warnings)
     backend = rdna_backend
     if backend == "auto":

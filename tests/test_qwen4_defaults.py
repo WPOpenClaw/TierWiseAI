@@ -1,6 +1,6 @@
 from tierwiseai.bench import scenarios
-from tierwiseai.gguf_model import is_lookup_tensor, synthetic_moe
-from tierwiseai.planner import build_plan
+from tierwiseai.gguf_model import growing_kv_layers, is_lookup_tensor, kv_bytes, synthetic_moe
+from tierwiseai.planner import build_plan, choose_auto_kv
 from tierwiseai.probe import parse_list_devices, probe_mock
 from tierwiseai.profile import mock_profile
 from sim.hardware import load
@@ -17,6 +17,20 @@ def _qwen4():
         lookup_bytes=2_000_000,
         lookup_tensors=["per_layer_token_embd.weight", "blk.0.ple_value.weight"],
     )
+
+
+def test_qwen4_counts_only_full_attention_kv_layers():
+    assert growing_kv_layers(40, full_attention_interval=4) == 10
+    assert growing_kv_layers(40, recurrent=[False] * 10 + [True] * 30) == 10
+    wide = synthetic_moe(n_layer=40)
+    narrow = synthetic_moe(n_layer=40)
+    narrow.kv_layers = 10
+    assert kv_bytes(narrow, 1024, "f16") * 4 == kv_bytes(wide, 1024, "f16")
+
+
+def test_f16_kv_is_kept_only_when_it_does_not_evict_experts_or_cache():
+    assert choose_auto_kv(f16_bytes=200, q8_bytes=100, leftover_bytes=1000, cache_bytes=100) == "f16"
+    assert choose_auto_kv(f16_bytes=200, q8_bytes=100, leftover_bytes=150, cache_bytes=100) == "q8_0"
 
 
 def test_lookup_names_are_not_expert_tensors():
@@ -85,8 +99,11 @@ def test_mtp_drafts_are_capped_at_two_with_a_crash_warning():
     assert any("crash" in warning.lower() for warning in high["warnings"])
     one = build_plan(probe_mock(), base, mock_profile(), calibration=None, spec_draft_n_max=1)
     assert one["spec_draft_n_max"] == 1
-    assert not any("crash" in warning.lower() for warning in one["warnings"])
+    assert any("33673" in warning for warning in one["warnings"])
     assert "--spec-type draft-mtp" in one["command"]
+    off = build_plan(probe_mock(), base, mock_profile(), calibration=None)
+    assert off["spec_draft_n_max"] is None
+    assert "--spec-draft-n-max" not in off["command"]
 
 
 def test_slot_reserve_reduces_parallel_and_nvidia_defaults_to_f16():
@@ -109,7 +126,17 @@ def test_slot_reserve_reduces_parallel_and_nvidia_defaults_to_f16():
         mock_profile(),
         calibration=None,
     )
-    assert amd["kv_type"] == "q8_0"
+    assert amd["kv_type"] == "f16"
+    crowded = build_plan(
+        probe_mock(),
+        synthetic_moe(),
+        mock_profile(),
+        calibration=None,
+        kv_type="q4_0",
+        n_ctx=8192,
+    )
+    assert crowded["kv_type"] == "q8_0"
+    assert any("q4_0" in warning for warning in crowded["warnings"])
 
 
 def test_vulkan_list_devices_pair_when_rocm_is_absent():

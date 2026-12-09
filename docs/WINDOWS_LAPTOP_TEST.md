@@ -35,6 +35,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\win
 
 Paste back `E:\TierWise\results\RESULTS.md` and `E:\TierWise\results\RESULTS.json`.
 
+If a GGUF is short, repair it and then run the bench again. This resumes with `curl.exe -L -C - --retry 5` and checks OLMoE, Qwen3-30B-A3B Q4_K_M, and Q5_K_M when that file is already present or you pass `-IncludeQ5`. Expected lengths: OLMoE 4,213,511,776 bytes, Q4_K_M 18,556,685,824 bytes, Q5_K_M 21,725,580,800 bytes. A confirmed short Q4 file was 11,154,197,400 bytes.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\fetch-models.ps1 -Root E:\TierWise
+```
+
 ## Update the repo without re-downloading models
 
 `scripts/windows/update.ps1` replaces `E:\TierWise\repo` from this branch and reinstalls the package into the existing venv. It does not download uv, Python, llama.cpp, or the GGUF files again.
@@ -67,14 +73,14 @@ All of it under the root (default `E:\TierWise`):
 
 ### llama.cpp pin
 
-Release tag **`b13101`**. Tag commit `882eca0e008e73a3f475e86416c10d59c6c0ca90`.
+Release tag **`b13104`** (published 2026-12-09). GitHub lists target commit `60caf033b86575d49e4f8455c4f793d60fab9217`.
 
-TierWiseAI's patch series is pinned to `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. GitHub's compare of `279ba5e94...b13101` reports that tag **behind by 43 commits**. No llama.cpp release at or after the patch pin existed when this kit was written (9 Dec 2026). The newest release that day was `b13101`.
+TierWiseAI's patch series stays pinned to `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. The Windows zip is the official b13104 build, not a build of that pin, so it still does not contain the TierWise patches. A laptop that already unpacked `b13101` can keep those binaries for this model repair. A fresh `setup.ps1` downloads `b13104`.
 
 Setup reads `nvidia-smi --query-gpu=driver_version`. Driver major **580 or newer** downloads the CUDA 13.5 zip. Anything older downloads CUDA 12.4. CUDA 13.x needs a 580+ driver. Asset names:
 
-- `llama-b13101-bin-win-cuda-12.4-x64.zip` (377,022,752 bytes) and `cudart-llama-bin-win-cuda-12.4-x64.zip` (391,443,627 bytes)
-- `llama-b13101-bin-win-cuda-13.5-x64.zip` (235,438,592 bytes) and `cudart-llama-bin-win-cuda-13.5-x64.zip` (426,314,199 bytes)
+- `llama-b13104-bin-win-cuda-12.4-x64.zip` (377,347,326 bytes) and `cudart-llama-bin-win-cuda-12.4-x64.zip` (391,443,627 bytes)
+- `llama-b13104-bin-win-cuda-13.5-x64.zip` (235,694,032 bytes) and `cudart-llama-bin-win-cuda-13.5-x64.zip` (426,314,199 bytes)
 
 Those byte counts are `Content-Length` from a HEAD request on 9 Dec 2026. The unpacked tree was not measured here. Plan on about 2 GB of disk for the unpacked binaries and CUDA runtime DLLs. The DLLs are copied next to `llama-cli.exe`.
 

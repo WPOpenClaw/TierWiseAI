@@ -55,7 +55,14 @@ if ($VerboseUv) { $uvArgs = @("pip", "install", "--python", $py, "-e", (Join-Pat
 & $uv @uvArgs
 if ($LASTEXITCODE -ne 0) { throw "uv pip install failed with exit $LASTEXITCODE" }
 
+$fetch = Join-Path $Root "repo\scripts\windows\fetch-models.ps1"
+if (Test-Path $fetch) {
+    Write-Host "Checking model lengths and resuming any short file."
+    & $fetch -Root $Root
+    if ($LASTEXITCODE -ne 0) { throw "A model file does not match the expected length." }
+}
+
 Write-Host ""
 Write-Host "Updated $Root\repo from $GitRef"
-Write-Host "Models in $Root\models and llama.cpp in $Root\llama were not downloaded again."
+Write-Host "llama.cpp was not downloaded again."
 Write-Host "Next: powershell -NoProfile -ExecutionPolicy Bypass -File $Root\repo\scripts\windows\bench.ps1 -Root $Root"
