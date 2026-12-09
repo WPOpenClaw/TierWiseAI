@@ -1,0 +1,8 @@
+Write a Bash command that lists regular files under /models larger than 1GiB and prints each path with its size in bytes. Do not delete anything.
+Write a PowerShell command that runs nvidia-smi and prints name, pci.bus_id, and memory.total for each GPU. Assume nvidia-smi is already on PATH.
+This YAML is invalid because the child keys are not indented: "services:\\nllama:\\nimage: llama-server\\ncommand: llama-server -m model.gguf". Show a corrected document and say which lines moved.
+Write a SQL query that returns job_id values from jobs that have no matching row in job_runs, using a LEFT JOIN and a NULL check. Do not change the tables.
+llama-cli reports no CUDA device while nvidia-smi lists the GPU. Name the first three checks you would make (driver, PATH, and whether the binary was built with CUDA). Do not reinstall packages yet.
+A GPU that should train at PCIe x16 is at x4. Name the places you would look (physical slot, riser, and BIOS link setting) before blaming the model file.
+amd-smi is not installed, but /sys/class/drm shows the AMD card. Say what that does and does not prove about the ROCm userspace.
+A CUDA run is slow and the log mentions host memory. Explain, at a high level, how that differs from a process that stays inside VRAM. Do not propose a kernel patch.

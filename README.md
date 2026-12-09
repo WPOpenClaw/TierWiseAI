@@ -7,8 +7,14 @@ patch series, pinned to llama.cpp release `b13104`
 (`60caf033b86575d49e4f8455c4f793d60fab9217`),
 that the planner can use. The full write-up is [docs/REPORT.md](docs/REPORT.md).
 Where things stand is [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
-See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md)
-and [CHANGELOG.md](CHANGELOG.md).
+See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md),
+[CHANGELOG.md](CHANGELOG.md), [REPRODUCIBILITY.md](REPRODUCIBILITY.md),
+and the file map [INDEX.md](INDEX.md).
+The verified RTX 3060 Laptop 3-way numbers are in
+[docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md).
+The technical whitepaper is [docs/WHITEPAPER.md](docs/WHITEPAPER.md).
+It keeps measured laptop tokens/s, cost-model microseconds, and the
+unbenchmarked EPYC + R9700 target in separate labels.
 
 The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI
 PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of
@@ -16,8 +22,10 @@ PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of
 when the HIP backend runs the experts in its own VRAM. Copying those weights
 back to the 4080 over PCIe does not.
 
-Every time the planner prints is a **cost-model estimate**. This repository
-does not contain measured tokens/s.
+Every time the planner prints is a **cost-model estimate**. Measured tokens/s
+from the Windows laptop are in `docs/results/` and the method is
+[REPRODUCIBILITY.md](REPRODUCIBILITY.md). Those measurements are llama.cpp
+log lines. They are a different unit from the planner's expert-read microseconds.
 
 ## Patches in 0.2.0a1
 
@@ -34,7 +42,7 @@ What the patches change:
 - `--moe-cache-seed FILE` and `LLAMA_MOE_CACHE_SEED` preload hot experts into the MoE cache at startup. `POST /moe-cache/seed` and `SIGUSR1` re-read the file on the next batch. `-ot` tensors do not move until the process reloads the model.
 - A device allocation whose free VRAM barely changes is logged as `GGML_GPU_HOST_FALLBACK`. `LLAMA_GPU_NO_HOST_FALLBACK=1` makes that allocation fail instead of continuing from host or GTT memory.
 
-The CPU build of this patch series was compiled against `b13104` in the development environment (`llama-cli`, `llama-server`, and `llama-completion`). `--help` lists `--moe-cache-seed`. CUDA and HIP were not compiled here, so `GGML_GPU_HOST_FALLBACK` was apply-checked and is compiled by the Windows CUDA workflow. No tokens/s were measured.
+The CPU build of this patch series was compiled against `b13104` in the development environment (`llama-cli`, `llama-server`, and `llama-completion`). `--help` lists `--moe-cache-seed`. CUDA and HIP were not compiled here, so `GGML_GPU_HOST_FALLBACK` was apply-checked and is compiled by the Windows CUDA workflow. That CPU build produced no tokens/s. The published laptop measurements use the official Windows CUDA zip, not this patched build.
 
 ## Prebuilt patched binaries
 
@@ -61,7 +69,10 @@ keeps the official zip. `update.ps1` takes the same switch. Details are in
 ## What is untested on real hardware
 
 The unit tests and `tierwise run --mock` were run without NVIDIA or AMD GPUs.
-The following have **not** been executed on the target machine, or on any GPU:
+A Windows laptop (RTX 3060 Laptop, 6 GB, llama.cpp `b13101`) has measured
+stock, `baseline-moe`, and tuned runs. How to repeat them is
+[REPRODUCIBILITY.md](REPRODUCIBILITY.md). The following have **not** been
+executed on the Ubuntu EPYC target:
 
 - The CUDA + HIP llama.cpp build below
 - `nvidia-smi`, `amd-smi`, ROCm sysfs, and `llama-server --list-devices` on that host
@@ -163,6 +174,13 @@ driver branch R620 with CUDA 13.5 (a 580+ driver can run CUDA 13.x), ROCm
 ```bash
 tierwise probe -o hardware.json          # degrades if a tool is missing
 tierwise calibrate --hardware hardware.json --seconds 5 --nvme-file /models/x.gguf
+# Optional measured flag sweep. --ctx on plan must match --ctx-size here.
+tierwise calibrate --hardware hardware.json --model model.gguf \
+  --runner ./build/bin/llama-completion --ctx-size 2048 --n-predict 128 \
+  --out ~/.tierwiseai/profiles.json
+tierwise plan --hardware hardware.json --model model.gguf --ctx 2048 \
+  --use-calibrated ~/.tierwiseai/profiles.json
+# --no-calibrated ignores that store and prints the cost-model command.
 tierwise inspect model.gguf
 tierwise profile task --prompts physics --model model.gguf --llama-imatrix ./build/bin/llama-imatrix
 # run the printed llama-imatrix command, then:
@@ -187,8 +205,10 @@ LLAMA_MOE_CACHE_TRACE=serve.trace ./build/bin/llama-server ...
 tierwise profile learn --trace serve.trace --plan plan.json --idle -o proposal.json
 ```
 
-Prompt packs for physics and code are in `src/tierwiseai/prompts/`. They are
-short original prompts, not a benchmark corpus.
+Prompt packs live in `src/tierwiseai/prompts/`: `physics`, `code`,
+`agentic_tools`, `sysadmin_devops`, `long_context_rag`, and `writing_general`.
+They are original prompts, not a benchmark corpus. `long_context_rag` is the
+long prefill pack. The file map is [INDEX.md](INDEX.md).
 
 ## Command shape
 
@@ -202,13 +222,22 @@ module map is in [docs/architecture.md](docs/architecture.md).
 Cache size and CPU share are estimates. Size them for real with llama.cpp's
 `scripts/moe-cache-tune.py` before leaving the server unattended.
 
+## Expert heatmaps
+
+`tierwise heatmap` turns routing traces into a per-domain activation map and
+packs the hottest experts across `4080 -> R9700 -> RAM -> NVMe`, or across a
+smaller probed machine. `tierwise plan` accepts `--heatmap`, `--domain`, and
+`--moe-cache-seed`. Leaving them off keeps the existing layer plan, including
+its single comma-separated `-ot` list. Schema, commands, and the seed file
+are in [docs/HEATMAPS.md](docs/HEATMAPS.md).
+
 ## Layout
 
 ```
 src/tierwiseai/          Python package and the `tierwise` CLI
 src/tierwiseai/data/     versioned spec table and mock probe fixtures
-src/tierwiseai/prompts/  sample physics and code prompt sets
-docs/                    architecture, concentration, llama.cpp discrepancies
+src/tierwiseai/prompts/  physics, code, agentic, sysadmin, long-context, writing
+docs/                    architecture, heatmaps, whitepaper, concentration, discrepancies
 tests/                   parsers, planner, synthetic GGUF, mock CLI
 ```
 

@@ -26,15 +26,25 @@ def test_mock_plan_keeps_skewed_layers_in_ram_and_packs_spread_layers():
     assert "--fit" in plan["argv"] and "off" in plan["argv"]
     assert "--split-mode" in plan["argv"] and "none" in plan["argv"]
     assert "--main-gpu" in plan["argv"]
-    assert "-ot" in plan["argv"]
-    assert "--moe-cache-mib" in plan["argv"]
-    assert plan["cache"]["moe_cache_mib"] == 250
+    assert plan["argv"].count("-ot") == 1
+    assert "--moe-cache-mib" not in plan["argv"]
+    assert plan["cache"]["suggested_mib"] == 250
+    assert plan["cache"]["moe_cache_mib"] == 0
     assert plan["cache"]["cpu_share"] == 0.5
     assert plan["estimate"] is True
     # Uniform layers still report the cold tail that whole-tensor placement occupies.
     assert layers[7]["vram_waste_bytes"] == 6 * (4000 * MIB) // 32
     assert "llama-server" in plan["command"]
     assert "CUDA0,ROCm0" in plan["command"]
+
+
+def test_at_most_one_ot_flag_on_a_multi_gpu_plan():
+    plan = build_plan(probe_mock(), synthetic_moe(), mock_profile(), calibration=None)
+    assert plan["argv"].count("-ot") == 1
+    rules = plan["argv"][plan["argv"].index("-ot") + 1].split(",")
+    assert len(rules) >= 2
+    assert any(rule.endswith("=CPU") for rule in rules)
+    assert any("CUDA0" in rule or "ROCm0" in rule for rule in rules)
 
 
 def test_small_experts_do_not_cross_to_the_r9700_when_hops_dominate():

@@ -8,9 +8,31 @@ from pathlib import Path
 
 from tierwiseai import __version__
 from tierwiseai.bench import report, scenarios, write_report
-from tierwiseai.calibrate import calibrate_live, mock_calibration
+from tierwiseai.calibrate import (
+    apply_calibrated_profile,
+    calibrate_flags,
+    calibrate_live,
+    default_profile_store,
+    load_profile_store,
+    lookup_profile,
+    mock_calibration,
+    profile_key,
+)
 from tierwiseai.errors import UserFacingError
 from tierwiseai.gguf_model import mock_model, read_gguf
+from tierwiseai.heatmap import (
+    build_heatmap,
+    footprint_from_model,
+    format_heatmap,
+    format_placement,
+    load_heatmap,
+    merge_heatmaps,
+    parse_tiers,
+    place_experts,
+    save_heatmap,
+    tiers_from_hardware,
+    write_heatmap_seed,
+)
 from tierwiseai.imatrix import imatrix_command, profile_from_imatrix, profile_from_trace
 from tierwiseai.io_util import dump_json, load_json
 from tierwiseai.concentration import classify_layer
@@ -49,12 +71,39 @@ def main(argv: list[str] | None = None) -> int:
     match.add_argument("-o", "--output", type=Path)
     match.set_defaults(func=_cmd_specs)
 
-    cal = sub.add_parser("calibrate", help="optional bandwidth calibration")
-    cal.add_argument("--mock", action="store_true")
+    cal = sub.add_parser(
+        "calibrate",
+        help="bandwidth probe, or an empirical llama.cpp flag sweep",
+    )
+    cal.add_argument("--mock", action="store_true", help="bandwidth probe fixture, not a flag sweep")
     cal.add_argument("--hardware", type=Path)
     cal.add_argument("--nvme-file", type=Path)
     cal.add_argument("--seconds", type=float, default=3.0)
     cal.add_argument("-o", "--output", type=Path, default=Path("calibration.json"))
+    cal.add_argument("--model", type=Path, help="GGUF for a flag sweep. Omit this for the bandwidth probe.")
+    cal.add_argument("--runner", help="llama-completion or llama-bench executable")
+    cal.add_argument("--ctx-size", type=int, default=2048)
+    cal.add_argument("--n-predict", type=int, default=128)
+    cal.add_argument("--timeout-sec", type=float, default=600)
+    cal.add_argument(
+        "--out",
+        type=Path,
+        help="flag-profile store (default: ~/.tierwiseai/profiles.json or $TIERWISE_PROFILE_STORE)",
+    )
+    cal.add_argument("--dry-run", action="store_true", help="print the candidate matrix and do not run it")
+    cal.add_argument(
+        "--include-load-none",
+        action="store_true",
+        help="probe --load-mode none even when RAM headroom is tight",
+    )
+    cal.add_argument(
+        "--test-moe-cache",
+        action="store_true",
+        help="probe a MoE cache even when leftover VRAM is under 1024 MiB",
+    )
+    cal.add_argument("--optimize", choices=["gen", "prompt", "wall"], default="gen")
+    cal.add_argument("--help-file", type=Path, help="llama.cpp --help text, instead of running the binary")
+    cal.add_argument("--prompt", default="The capital of France is")
     cal.set_defaults(func=_cmd_calibrate)
 
     inspect = sub.add_parser("inspect", help="summarize expert tensors in a GGUF")
@@ -78,7 +127,13 @@ def main(argv: list[str] | None = None) -> int:
     profile = sub.add_parser("profile", help="task profiles and learning mode")
     prof_sub = profile.add_subparsers(dest="profile_cmd", required=True)
     task = prof_sub.add_parser("task", help="imatrix counts or an MCT1 trace")
-    task.add_argument("--prompts", help="physics, code, or a path to a prompt file")
+    task.add_argument(
+        "--prompts",
+        help=(
+            "named pack (physics, code, agentic_tools, sysadmin_devops, "
+            "long_context_rag, writing_general) or a path to a prompt file"
+        ),
+    )
     task.add_argument("--imatrix", type=Path)
     task.add_argument("--trace", type=Path)
     task.add_argument("--model", type=Path)
@@ -104,6 +159,22 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--calibration", type=Path)
     plan.add_argument("-o", "--output", type=Path)
     _add_plan_flags(plan)
+    _add_calibrated_flags(plan)
+    plan.add_argument("--heatmap", type=Path, help="optional expert heatmap JSON to attach")
+    plan.add_argument(
+        "--domain",
+        help="heatmap domain, or a blend such as physics=0.6,code=0.4",
+    )
+    plan.add_argument(
+        "--moe-cache-seed",
+        type=Path,
+        help="seed file passed through as llama-server --moe-cache-seed",
+    )
+    plan.add_argument(
+        "--expert-mib",
+        type=float,
+        help="per-expert footprint when --heatmap is set (default: derive from the model)",
+    )
     plan.set_defaults(func=_cmd_plan)
 
     serve = sub.add_parser("serve", help="dry-run or describe supervision of one server")
@@ -126,7 +197,74 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--mock", action="store_true")
     run.add_argument("--out-dir", type=Path, default=Path("tierwise-out"))
     _add_plan_flags(run)
+    _add_calibrated_flags(run)
     run.set_defaults(func=_cmd_run)
+
+    heat = sub.add_parser("heatmap", help="per-domain MoE expert activation heatmaps")
+    heat_sub = heat.add_subparsers(dest="heat_cmd", required=True)
+
+    heat_build = heat_sub.add_parser("build", help="aggregate traces into one domain")
+    heat_build.add_argument("--domain", required=True, help="domain name, such as physics or code")
+    heat_build.add_argument("traces", nargs="*", type=Path, help="JSONL, CSV/TSV, or router trace files")
+    heat_build.add_argument("-t", "--trace", action="append", type=Path, help="extra trace file")
+    heat_build.add_argument("-o", "--output", type=Path, help="heatmap JSON to write")
+    heat_build.add_argument(
+        "--into",
+        type=Path,
+        help="add or replace this domain in an existing heatmap, leaving other domains in place",
+    )
+    heat_build.add_argument(
+        "--per-layer",
+        action="store_true",
+        help="emit L<layer>.expert_<id> keys when the trace names a layer",
+    )
+    heat_build.set_defaults(func=_cmd_heatmap_build)
+
+    heat_merge = heat_sub.add_parser("merge", help="combine heatmap JSON files")
+    heat_merge.add_argument("heatmaps", nargs="+", type=Path)
+    heat_merge.add_argument("-o", "--output", type=Path, required=True)
+    heat_merge.add_argument(
+        "--replace",
+        action="store_true",
+        help="replace a whole domain when a later file has the same name",
+    )
+    heat_merge.set_defaults(func=_cmd_heatmap_merge)
+
+    heat_show = heat_sub.add_parser("show", help="print a heatmap")
+    heat_show.add_argument("heatmap", type=Path)
+    heat_show.add_argument("--domain", help="show one domain")
+    heat_show.add_argument("--json", action="store_true")
+    heat_show.set_defaults(func=_cmd_heatmap_show)
+
+    heat_place = heat_sub.add_parser(
+        "place",
+        help="pack hottest experts into ordered tiers (4080, R9700, RAM, NVMe)",
+    )
+    heat_place.add_argument("--heatmap", type=Path, required=True)
+    heat_place.add_argument("--domain", required=True, help="domain or blend, such as physics=0.6,code=0.4")
+    heat_place.add_argument(
+        "--tiers",
+        help="ordered capacities in GiB, such as 4080:16,r9700:64,ram:200,nvme:1000",
+    )
+    heat_place.add_argument("--hardware", type=Path, help="hardware.json; used when --tiers is omitted")
+    heat_place.add_argument("--expert-mib", type=float, help="bytes each expert occupies, in MiB")
+    heat_place.add_argument("--model", type=Path, help="GGUF whose expert tensors set the footprint")
+    heat_place.add_argument("--json", action="store_true", help="print the placement JSON")
+    heat_place.add_argument("-o", "--output", type=Path, help="write the placement JSON")
+    heat_place.set_defaults(func=_cmd_heatmap_place)
+
+    heat_seed = heat_sub.add_parser("export-seed", help="write a --moe-cache-seed file from a heatmap")
+    heat_seed.add_argument("--heatmap", type=Path, required=True)
+    heat_seed.add_argument("--domain", required=True)
+    heat_seed.add_argument("-o", "--output", type=Path, required=True)
+    heat_seed.add_argument("--layers", type=int, help="repeat flat expert_<id> keys across this many layers")
+    heat_seed.add_argument("--model", type=Path, help="read n_layer from a GGUF when --layers is omitted")
+    heat_seed.add_argument(
+        "--hot-coverage",
+        type=float,
+        help="keep the hottest prefix covering this fraction of activation mass, such as 0.8",
+    )
+    heat_seed.set_defaults(func=_cmd_heatmap_export)
 
     args = parser.parse_args(argv)
     try:
@@ -140,7 +278,17 @@ def _add_plan_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ctx", type=int, default=4096)
     parser.add_argument("--parallel", type=int, default=4)
     parser.add_argument("--kv-type", default="auto", help="auto uses f16 on an NVIDIA frontend when it fits, else q8_0")
-    parser.add_argument("--load-mode", choices=["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"])
+    parser.add_argument(
+        "--load-mode",
+        choices=["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"],
+        default="auto",
+        help=(
+            "auto emits --load-mode none only when CPU tensor overrides are used and "
+            "RAM headroom is comfortable: installed RAM >= max(2 * model, model + 16 GiB), "
+            "or reported free RAM >= model + 12 GiB. Otherwise mmap stays on. "
+            "none and mmap override auto. none is an error together with --lazy-mode on."
+        ),
+    )
     parser.add_argument("--rdna-backend", choices=["auto", "rocm", "vulkan"], default="auto")
     parser.add_argument("--spec-draft-n-max", type=int, help="MTP drafts, capped at 2")
     parser.add_argument("--slot-state-mib", type=int, default=63)
@@ -154,6 +302,24 @@ def _add_plan_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--frontend", help="llama.cpp device name to keep attention on, such as CUDA0")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
+
+
+def _add_calibrated_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--use-calibrated",
+        nargs="?",
+        const="__default__",
+        default=None,
+        help=(
+            "Replay a measured flag winner for this hardware, model, and context. "
+            "Optional path; the default store is ~/.tierwiseai/profiles.json."
+        ),
+    )
+    parser.add_argument(
+        "--no-calibrated",
+        action="store_true",
+        help="Ignore any calibrated flag profile and emit the cost-model plan.",
+    )
 
 
 def _plan_kwargs(args: argparse.Namespace) -> dict:
@@ -202,6 +368,8 @@ def _cmd_specs(args: argparse.Namespace) -> int:
 
 
 def _cmd_calibrate(args: argparse.Namespace) -> int:
+    if args.model:
+        return _cmd_calibrate_flags(args)
     if args.mock:
         hardware = load_json(args.hardware) if args.hardware else probe_mock()
         payload = mock_calibration(hardware)
@@ -217,6 +385,88 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
     for note in payload.get("notes") or []:
         print(note)
     return 0
+
+
+def _cmd_calibrate_flags(args: argparse.Namespace) -> int:
+    import json
+
+    from tierwiseai.textio import read_text
+
+    if not args.hardware:
+        raise UserFacingError("flag sweep requires --hardware and --model")
+    if not args.dry_run and not args.runner:
+        raise UserFacingError("flag sweep requires --runner (or pass --dry-run)")
+    hardware = load_json(args.hardware)
+    model = read_gguf(args.model)
+    help_text = read_text(args.help_file) if args.help_file else None
+    payload = calibrate_flags(
+        hardware,
+        model,
+        runner=args.runner or "llama-completion",
+        ctx_size=args.ctx_size,
+        n_predict=args.n_predict,
+        timeout_sec=args.timeout_sec,
+        out=args.out,
+        dry_run=args.dry_run,
+        include_load_none=args.include_load_none,
+        test_moe_cache=args.test_moe_cache,
+        optimize=args.optimize,
+        help_text=help_text,
+        prompt=args.prompt,
+    )
+    if args.dry_run:
+        print(json.dumps({"dry_run": True, "candidates": payload["candidates"]}, indent=2))
+        print(f"candidates: {len(payload['candidates'])}")
+        return 0
+    winner = payload.get("winner")
+    if winner is None:
+        print("no valid candidate")
+        for row in payload.get("results") or []:
+            print(f"  {row['name']}: exit={row.get('exit_code')} valid={row.get('valid')}")
+        return 1
+    metrics = (payload.get("profile") or {}).get("metrics") or {}
+    print(
+        f"winner: {winner}  gen_tok/s={metrics.get('gen_tokens_per_second')}  "
+        f"prompt_tok/s={metrics.get('prompt_tokens_per_second')}  wall_s={payload['profile'].get('wall_s')}"
+    )
+    print(f"wrote {payload['profile_path']}")
+    return 0
+
+
+def _with_plan_note(plan: dict, text: str, **extra) -> dict:
+    updated = dict(plan)
+    updated["warnings"] = list(plan.get("warnings") or []) + [text]
+    updated["human"] = str(plan.get("human") or "").rstrip() + "\n" + text + "\n"
+    updated.update(extra)
+    return updated
+
+
+def _apply_calibrated_args(plan: dict, hardware: dict, model, args: argparse.Namespace) -> dict:
+    if getattr(args, "no_calibrated", False):
+        return _with_plan_note(
+            plan,
+            "Calibrated flag profile bypassed (--no-calibrated).",
+            calibrated_profile=None,
+        )
+    requested = getattr(args, "use_calibrated", None)
+    if not requested:
+        return plan
+    path = default_profile_store() if requested == "__default__" else Path(requested)
+    if not path.is_file():
+        if requested == "__default__":
+            return _with_plan_note(
+                plan,
+                f"No calibrated profile store at {path}. Using the cost-model plan.",
+            )
+        raise UserFacingError(f"calibrated profile store not found: {path}")
+    entry = lookup_profile(load_profile_store(path), profile_key(hardware, model, plan.get("ctx")))
+    if entry is None:
+        return _with_plan_note(
+            plan,
+            "No calibrated profile matched this hardware, model, and context length. "
+            "Using the cost-model plan.",
+        )
+    return apply_calibrated_profile(plan, entry)
 
 
 def _cmd_repack(args: argparse.Namespace) -> int:
@@ -357,7 +607,14 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         model = read_gguf(args.model)
         profile = load_profile(args.profile) if args.profile else empty_profile()
         calibration = load_json(args.calibration) if args.calibration else None
-    plan = build_plan(hardware, model, profile, calibration=calibration, **_plan_kwargs(args))
+    kwargs = _plan_kwargs(args)
+    if getattr(args, "moe_cache_seed", None):
+        kwargs["seed_path"] = str(args.moe_cache_seed)
+    placement = _heatmap_for_plan(args, hardware, model)
+    if placement is not None:
+        kwargs["heatmap_placement"] = placement
+    plan = build_plan(hardware, model, profile, calibration=calibration, **kwargs)
+    plan = _apply_calibrated_args(plan, hardware, model, args)
     if args.output:
         dump_json(args.output, plan)
     print(plan["human"])
@@ -408,7 +665,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
             "For a GGUF on a live probe, use: tierwise probe, tierwise plan, tierwise serve --dry-run."
         )
     result = run_mock(args.out_dir, **_plan_kwargs(args))
-    plan = result["plan"]
+    plan = _apply_calibrated_args(result["plan"], result["hardware"], mock_model(), args)
+    if plan is not result["plan"]:
+        out_dir = Path(args.out_dir)
+        dump_json(out_dir / "plan.json", plan)
+        (out_dir / "command.txt").write_text(plan["command"] + "\n", encoding="utf-8")
     print(plan["human"])
     print("dry-run orchestration: llama-server was not started")
     print(f"OpenAI base URL when the server is running: {plan['openai_base_url']}")
@@ -417,15 +678,135 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _heatmap_for_plan(args: argparse.Namespace, hardware: dict, model) -> dict | None:
+    path = getattr(args, "heatmap", None)
+    domain = getattr(args, "domain", None)
+    if path is None:
+        if domain:
+            raise UserFacingError("--domain requires --heatmap")
+        return None
+    heatmap = load_heatmap(path)
+    if not domain:
+        names = list(heatmap)
+        if len(names) != 1:
+            raise UserFacingError(
+                "--domain is required when the heatmap has more than one domain "
+                f"({', '.join(names)})"
+            )
+        domain = names[0]
+    expert_mib = getattr(args, "expert_mib", None)
+    tiers = tiers_from_hardware(hardware)
+    if expert_mib is not None:
+        placement = place_experts(heatmap, domain, tiers, expert_mib=expert_mib)
+    else:
+        placement = place_experts(
+            heatmap,
+            domain,
+            tiers,
+            expert_bytes_for=lambda key: footprint_from_model(model, key),
+        )
+    placement["heatmap_path"] = str(path)
+    return placement
+
+
+def _trace_paths(args: argparse.Namespace) -> list[Path]:
+    paths = list(args.traces or []) + list(args.trace or [])
+    if not paths:
+        raise UserFacingError("heatmap build needs at least one trace file")
+    return paths
+
+
+def _cmd_heatmap_build(args: argparse.Namespace) -> int:
+    built, stats = build_heatmap(_trace_paths(args), args.domain, per_layer=args.per_layer)
+    if args.into:
+        if not args.into.is_file():
+            raise UserFacingError(f"heatmap not found: {args.into}")
+        heatmap = merge_heatmaps(load_heatmap(args.into), built, replace=True)
+    else:
+        heatmap = built
+    dest = args.output or args.into
+    if dest is None:
+        print(json_summary(heatmap))
+    else:
+        save_heatmap(dest, heatmap)
+        print(f"wrote {dest}")
+    print(
+        f"domain={args.domain} records={stats['records']} "
+        f"experts={len(heatmap[args.domain])} skipped_lines={stats['skipped_lines']}"
+    )
+    return 0
+
+
+def _cmd_heatmap_merge(args: argparse.Namespace) -> int:
+    heatmap = merge_heatmaps(*(load_heatmap(path) for path in args.heatmaps), replace=args.replace)
+    save_heatmap(args.output, heatmap)
+    print(f"wrote {args.output} domains={','.join(heatmap)}")
+    return 0
+
+
+def _cmd_heatmap_show(args: argparse.Namespace) -> int:
+    heatmap = load_heatmap(args.heatmap)
+    if args.domain:
+        if args.domain not in heatmap:
+            known = ", ".join(heatmap) or "(none)"
+            raise UserFacingError(f"heatmap has no domain {args.domain!r}. Known domains: {known}")
+        heatmap = {args.domain: heatmap[args.domain]}
+    if args.json:
+        print(json_summary(heatmap))
+    else:
+        print(format_heatmap(heatmap), end="")
+    return 0
+
+
+def _cmd_heatmap_place(args: argparse.Namespace) -> int:
+    heatmap = load_heatmap(args.heatmap)
+    if args.tiers:
+        tiers = parse_tiers(args.tiers)
+    elif args.hardware:
+        tiers = tiers_from_hardware(load_json(args.hardware))
+    else:
+        raise UserFacingError(
+            "place needs --tiers or --hardware. "
+            "Example: --tiers 4080:16,r9700:64,ram:200,nvme:1000"
+        )
+    kwargs = {}
+    if args.expert_mib is not None:
+        kwargs["expert_mib"] = args.expert_mib
+    elif args.model:
+        model = read_gguf(args.model)
+        kwargs["expert_bytes_for"] = lambda key: footprint_from_model(model, key)
+    placement = place_experts(heatmap, args.domain, tiers, **kwargs)
+    placement["heatmap_path"] = str(args.heatmap)
+    if args.output:
+        dump_json(args.output, placement)
+        print(f"wrote {args.output}")
+    if args.json:
+        print(json_summary(placement))
+    else:
+        print(format_placement(placement), end="")
+    return 0
+
+
+def _cmd_heatmap_export(args: argparse.Namespace) -> int:
+    heatmap = load_heatmap(args.heatmap)
+    n_layers = args.layers
+    if n_layers is None and args.model:
+        n_layers = read_gguf(args.model).n_layer
+    rows = write_heatmap_seed(
+        args.output,
+        heatmap,
+        args.domain,
+        n_layers=n_layers,
+        hot_coverage=args.hot_coverage,
+    )
+    print(f"wrote {args.output} rows={rows}")
+    return 0
+
+
 def _resolve_prompts(name: str) -> Path:
-    if name in {"physics", "code"}:
-        prompts = Path(__file__).resolve().parent / "prompts" / f"{name}.txt"
-        if prompts.is_file():
-            return prompts
-    path = Path(name)
-    if path.is_file():
-        return path
-    raise UserFacingError(f"prompt set not found: {name}")
+    from tierwiseai.prompt_packs import resolve_prompt_name
+
+    return resolve_prompt_name(name)
 
 
 def json_summary(obj: dict) -> str:

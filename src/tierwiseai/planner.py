@@ -23,10 +23,12 @@ from __future__ import annotations
 import re
 import shlex
 from tierwiseai.concentration import classify_layer, layer_report
+from tierwiseai.errors import UserFacingError
 from tierwiseai.gguf_model import ModelShape, kv_bytes
+from tierwiseai.heatmap import format_plan_attachment
 from tierwiseai.profile import Profile
 from tierwiseai.specs import load_specs, match_hardware
-from tierwiseai.units import MIB, margin_mib
+from tierwiseai.units import GIB, MIB, margin_mib
 
 EXPERT_BODY = r"ffn_(up|down|gate|gate_up)_(ch|)exps"
 # Unverified owner-report defaults for Qwen 4. Callers can override every one.
@@ -43,6 +45,12 @@ def is_qwen4(model) -> bool:
 
 # q4_0 KV on CUDA is refused from this context upward. Not a measured cliff.
 LONG_CTX_NVIDIA_Q4 = 4096
+# A 267 MiB cache on 38 CPU layers (~7 MiB/layer) cut Qwen3-30B decode from
+# 22.22 to 12.88 tok/s on a 6 GB RTX 3060. Do not turn the cache on for a
+# slice that small unless the user sets --moe-cache-mib.
+MOE_CACHE_MIN_TOTAL_MIB = 1024
+MOE_CACHE_MIN_PER_LAYER_MIB = 64
+MOE_CACHE_LAYER_FRACTION = 0.15
 
 
 def clamp_spec_drafts(n: int | None, warnings: list[str]) -> int | None:
@@ -62,6 +70,158 @@ def clamp_spec_drafts(n: int | None, warnings: list[str]) -> int | None:
             "The default remains off."
         )
     return clamped
+
+
+def collapse_ot(argv: list[str]) -> list[str]:
+    """One ``-ot`` argument. b13101 keeps only the last repeated ``-ot``."""
+    rules: list[str] = []
+    out: list[str] = []
+    index = 0
+    while index < len(argv):
+        if argv[index] == "-ot" and index + 1 < len(argv):
+            rules.append(argv[index + 1])
+            index += 2
+            continue
+        out.append(argv[index])
+        index += 1
+    if not rules:
+        return out
+    joined = ",".join(rules)
+    if "--fit" in out:
+        at = out.index("--fit") + 2
+        return out[:at] + ["-ot", joined] + out[at:]
+    return out + ["-ot", joined]
+
+
+def moe_cache_floor_mib(expert_bytes: int) -> float:
+    """MiB a CPU layer needs before a cache is better than reading the tensor."""
+    fraction = MOE_CACHE_LAYER_FRACTION * expert_bytes / MIB
+    return max(float(MOE_CACHE_MIN_PER_LAYER_MIB), fraction)
+
+
+def moe_cache_should_emit(mib: int, expert_bytes_per_cpu_layer: list[int]) -> bool:
+    if mib < MOE_CACHE_MIN_TOTAL_MIB or not expert_bytes_per_cpu_layer:
+        return False
+    per_layer = mib / len(expert_bytes_per_cpu_layer)
+    need = max(moe_cache_floor_mib(size) for size in expert_bytes_per_cpu_layer)
+    return per_layer >= need
+
+
+def reported_free_ram_bytes(ram: dict | None) -> int | None:
+    """Free or available RAM when ``hardware.json`` actually reports it."""
+    if not ram:
+        return None
+    for key in ("available_bytes", "free_bytes", "avail_bytes"):
+        if ram.get(key) is None:
+            continue
+        try:
+            return int(ram[key])
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def load_none_headroom(hardware: dict | None, model_bytes: int) -> tuple[bool, str]:
+    """Whether disabling mmap has comfortable system RAM.
+
+    Comfortable when installed RAM is at least ``max(2 * model_bytes, model_bytes + 16 GiB)``,
+    or when free/available RAM is reported and is at least ``model_bytes + 12 GiB``.
+    A 32 GiB laptop loading an 18.6 GiB model fails the first test. A 256 GiB host passes it.
+    """
+    ram = (hardware or {}).get("ram") or {}
+    try:
+        total = int(ram.get("total_bytes") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    try:
+        model_bytes = max(0, int(model_bytes or 0))
+    except (TypeError, ValueError):
+        model_bytes = 0
+    need = max(2 * model_bytes, model_bytes + 16 * GIB)
+    if total > 0 and total >= need:
+        return True, (
+            f"Installed RAM {total} bytes meets max(2 * model, model + 16 GiB) = {need} bytes."
+        )
+    free = reported_free_ram_bytes(ram)
+    free_need = model_bytes + 12 * GIB
+    if free is not None and free >= free_need:
+        return True, (
+            f"Available RAM {free} bytes meets model + 12 GiB = {free_need} bytes."
+        )
+    if free is None:
+        free_note = " Available RAM was not reported."
+    else:
+        free_note = f" Available RAM {free} bytes is under model + 12 GiB = {free_need} bytes."
+    return False, (
+        f"Installed RAM {total} bytes is under max(2 * model, model + 16 GiB) = {need} bytes."
+        + free_note
+    )
+
+
+def resolve_load_mode(
+    requested: str | None,
+    *,
+    cpu_tensors: bool,
+    lazy_required: bool,
+    headroom: bool,
+    headroom_reason: str,
+) -> tuple[str | None, str | None, list[str]]:
+    """Decide the ``--load-mode`` value to emit, and whether ``--lazy-mode on`` is required.
+
+    ``auto`` (and an omitted flag) emits ``none`` only when CPU tensor overrides are in
+    use and RAM headroom is comfortable. Otherwise the flag is omitted, which leaves
+    llama.cpp on mmap. Explicit ``none`` and ``mmap`` override that choice.
+    ``none`` is refused when lazy mode is required, because a lazy NVMe read needs mmap.
+    The returned load mode is ``None`` when the flag should be omitted.
+    """
+    mode = (requested or "auto").strip().lower()
+    warnings: list[str] = []
+    if lazy_required and mode == "none":
+        raise UserFacingError(
+            "--load-mode none cannot be combined with --lazy-mode on. "
+            "The lookup table is larger than half of detected RAM, and llama.cpp's "
+            "lazy read requires mmap. Leave --load-mode at auto, or pass --load-mode mmap."
+        )
+    if lazy_required:
+        if mode == "mmap":
+            warnings.append(
+                "Emitted --load-mode mmap with --lazy-mode on. Lazy NVMe reads require mmap."
+            )
+            return "mmap", "on", warnings
+        if mode not in {"auto", "mmap"}:
+            warnings.append(
+                f"--load-mode {mode} was requested while --lazy-mode on is required. "
+                "Lazy reads need mmap. Leaving --load-mode unset and emitting --lazy-mode on."
+            )
+        else:
+            warnings.append(
+                "Leaving --load-mode unset so the lookup table can be mmap'd. "
+                "--load-mode none and --lazy-mode on cannot be used together."
+            )
+        return None, "on", warnings
+    if mode == "mmap":
+        return "mmap", None, warnings
+    if mode == "none":
+        return "none", None, warnings
+    if mode in {"mlock", "mmap+mlock", "dio"}:
+        return mode, None, warnings
+    if mode != "auto":
+        warnings.append(f"Unknown --load-mode {requested!r}. Treating it as auto.")
+    if cpu_tensors and headroom:
+        warnings.append(
+            "CPU tensor overrides with comfortable RAM headroom. "
+            + headroom_reason
+            + " Emitted --load-mode none."
+        )
+        return "none", None, warnings
+    if cpu_tensors and not headroom:
+        warnings.append(
+            "CPU tensor overrides usually want --load-mode none, but RAM headroom is tight. "
+            + headroom_reason
+            + " Leaving mmap on. Pass --load-mode none to force it, or --load-mode mmap to make mmap explicit."
+        )
+        return None, None, warnings
+    return None, None, warnings
 
 
 def choose_auto_kv(*, f16_bytes: int, q8_bytes: int, leftover_bytes: int, cache_bytes: int) -> str:
@@ -123,6 +283,7 @@ def build_plan(
     cpu_share: float | None = None,
     whole_layer: bool = False,
     seed_path: str | None = None,
+    heatmap_placement: dict | None = None,
     policy: str = "concentration",
     llama_server: str = "llama-server",
     host: str = "127.0.0.1",
@@ -298,19 +459,16 @@ def build_plan(
             "The n-gram lookup table is larger than half of detected RAM. It stays off every GPU. "
             "--lazy-mode on can read per_layer_token_embd from NVMe, and that mode requires mmap."
         )
-    resolved_load = load_mode
-    resolved_lazy = None
-    if is_qwen4(model) and load_mode is None:
-        if lookup_tier == "nvme":
-            resolved_lazy = "on"
-            warnings.append(
-                "Leaving --load-mode unset so the lookup table can be mmap'd. "
-                "--load-mode none and --lazy-mode on cannot be used together."
-            )
-        else:
-            resolved_load = "none"
-    elif load_mode == "none" and lookup_tier == "nvme":
-        warnings.append("--load-mode none disables the lazy NVMe read of the lookup table.")
+    cpu_tensors = any(rec["device"] == "CPU" for rec in assignments.values()) or pin_lookup
+    headroom, headroom_reason = load_none_headroom(hardware, model.total_bytes)
+    resolved_load, resolved_lazy, load_warnings = resolve_load_mode(
+        load_mode,
+        cpu_tensors=cpu_tensors,
+        lazy_required=lookup_tier == "nvme",
+        headroom=headroom,
+        headroom_reason=headroom_reason,
+    )
+    warnings.extend(load_warnings)
     if kv_auto and front is not None and vendor in {"nvidia", "amd"}:
         f16_bytes = kv_bytes(model, n_ctx, "f16") or 0
         q8_bytes = kv_bytes(model, n_ctx, "q8_0") or 0
@@ -358,6 +516,7 @@ def build_plan(
     )
     if pin_lookup:
         argv += ["-ot", "per_layer_token_embd=CPU", "-ot", r"\.ple_=CPU", "-ot", r"\.engram_=CPU"]
+    argv = collapse_ot(argv)
     if resolved_load:
         argv += ["--load-mode", resolved_load]
     if resolved_lazy:
@@ -383,7 +542,9 @@ def build_plan(
         warnings,
         shlex.join(argv),
     )
-    return {
+    if heatmap_placement:
+        text = text.rstrip("\n") + "\n\n" + format_plan_attachment(heatmap_placement)
+    payload = {
         "schema": "tierwiseai.plan.v1",
         "estimate": True,
         "estimate_note": (
@@ -406,6 +567,8 @@ def build_plan(
         "kv_bytes": kv,
         "kv_type": resolved_kv,
         "load_mode": resolved_load,
+        "load_mode_requested": (load_mode or "auto"),
+        "load_mode_headroom": headroom,
         "lazy_mode": resolved_lazy,
         "lookup_tier": lookup_tier if pin_lookup else None,
         "spec_draft_n_max": drafts,
@@ -430,6 +593,9 @@ def build_plan(
         "seed_path": seed_path,
         "human": text,
     }
+    if heatmap_placement:
+        payload["heatmap"] = heatmap_placement
+    return payload
 
 
 def demote_coldest(plan: dict, device: str) -> dict:
@@ -642,7 +808,7 @@ def _argv_from_groups(
         "--port",
         str(port),
     ]
-    return argv
+    return collapse_ot(argv)
 
 
 def _expert_pattern(layers: list[int], *, cold: bool = False) -> str:
@@ -930,8 +1096,25 @@ def _cache(model, assignments, reports, devices, cpu, matched, calibration, cach
     if not cpu_layers:
         mib = 0 if cache_mib is None else mib
         notes.append("No expert layer stayed on the CPU, so the MoE cache is unused.")
+    suggested = int(mib)
+    emit = cache_mib is not None or moe_cache_should_emit(
+        suggested,
+        [model.layers[index].expert_bytes for index in cpu_layers],
+    )
+    if suggested and not emit:
+        notes.append(
+            f"Not emitting --moe-cache-mib {suggested}. "
+            f"Automatic caches need at least {MOE_CACHE_MIN_TOTAL_MIB} MiB and "
+            f"at least {MOE_CACHE_MIN_PER_LAYER_MIB} MiB per CPU expert layer, "
+            f"or {MOE_CACHE_LAYER_FRACTION:.0%} of that layer's experts, whichever is larger. "
+            "On a 6 GB RTX 3060, 267 MiB across 38 Qwen3-30B layers (about 7 MiB each) "
+            "cut decode from 22.22 to 12.88 tok/s. Pass --moe-cache-mib to force a size."
+        )
+        mib = 0
     return {
         "moe_cache_mib": mib,
+        "suggested_mib": suggested,
+        "emitted": bool(mib),
         "cpu_share": share,
         "estimate": source != "user" or bool(calibration and calibration.get("mock")),
         "source": source,
