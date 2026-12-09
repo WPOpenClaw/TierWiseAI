@@ -1,12 +1,14 @@
 # TierWiseAI: thin orchestration of a four-tier MoE hierarchy on upstream llama.cpp
 
-**Status.** Technical note for TierWiseAI `0.3.0a1`, written against the tree at `8f4be358d83a9be06d5e1a20d2a77ab126f5d5b7` (9 Dec 2026). It does not add a measurement. Every tokens-per-second figure below is either copied from a results file in this repository or computed from those copies and labeled **arithmetic**.
+**[Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).** Live view of the five-domain RTX 3060 Laptop bench in section 3.3.
+
+**Status.** Technical note for TierWiseAI `0.3.0a1`, written against the tree at `8f4be358d83a9be06d5e1a20d2a77ab126f5d5b7` (9 Dec 2026). Sections 3.1 and 3.2 copy tokens/s from `docs/results/` or compute **arithmetic** from those copies. Section 3.3 records a later five-domain bench on `main` after PR #15. The same run is the report linked above.
 
 ## How to read a number
 
 | Label | Meaning |
 | --- | --- |
-| **Measured** | A llama.cpp log line or an `nvidia-smi` sample from the 9 Dec 2026 Windows laptop, as published in `docs/results/`. CI did not re-run the model. |
+| **Measured** | A llama.cpp log line or an `nvidia-smi` sample from the 9 Dec 2026 Windows laptop. Sections 3.1 and 3.2 are the cells published in `docs/results/`. Section 3.3 is the later five-domain bench. CI did not re-run the model. |
 | **Arithmetic** | A ratio or difference of those measured cells, computed in this note. Not a new run. |
 | **Cost-model** | A bandwidth estimate from `planner.py` or a row in `sim/out/`. The plan schema says no token was generated and no GPU was timed. |
 | **Simulated fixture** | A JSON machine under `sim/fixtures/`. The probe did not see that hardware. |
@@ -63,13 +65,13 @@ The pipeline in `docs/architecture.md`:
 5. **KV type.** `--kv-type auto` places experts against a `q8_0` cache, then keeps `f16` only when the extra bytes fit beside the experts already placed and the MoE cache. On CUDA the reason not to prefer `f16` for speed is upstream PR 33682, discussed in section 5. `q4_0` on an NVIDIA frontend is rewritten to `q8_0` at context 4096 and above. That threshold is a policy constant (`LONG_CTX_NVIDIA_Q4`), not a measured cliff.
 6. **Calibration.** `tierwise calibrate` can replace a published DRAM peak with a short RAM triad, an NVMe peak with a short sequential read, and a host-to-device peak when `nvbandwidth` or `rocm-bandwidth-test` prints a `GB/s` the parser accepts. `--mock` returns a fixture (`ram_triad_gbps` 120.0, `nvme_read_gbps` 7.0, host-to-device 24.0) and does not time the machine. The laptop bench did not pass a calibration file. The command does not ingest a measured tokens/s and rewrite placement from it. That override is still future work. Until then the plan's microseconds stay a cost-model, and the only tokens/s in the repository are the laptop logs.
 
-Lookup tensors (`per_layer_token_embd`, `ple_*`, `engram_*`) are pinned to CPU. If the table is larger than half of detected RAM, the plan emits `--lazy-mode on` and does not emit `--load-mode none`, because lazy reads require mmap. Otherwise CPU-resident tensors get `--load-mode none`.
+Lookup tensors (`per_layer_token_embd`, `ple_*`, `engram_*`) are pinned to CPU. If the table is larger than half of detected RAM, the plan emits `--lazy-mode on` and does not emit `--load-mode none`, because lazy reads require mmap. Otherwise `--load-mode auto` (PR #15) emits `--load-mode none` only when installed RAM is at least `max(2 * model, model + 16 GiB)`, or reported free RAM is at least `model + 12 GiB`. A 32 GB laptop with the 17.28 GiB Qwen file stays on mmap. A 256 GiB host emits `--load-mode none`. Section 3.3 is the laptop measurement of that gate.
 
 ## 3. Measured on real hardware, 9 Dec 2026
 
 **Machine (measured).** Windows laptop, Windows PowerShell 5.1, NVIDIA GeForce RTX 3060 Laptop GPU (6 GB), 32 GB system RAM, install root `E:\TierWise` on NVMe. Runner: `llama-completion.exe` from the official llama.cpp CUDA zip for tag **`b13101`**. The GitHub release `target_commitish` is `882eca0e008e73a3f475e86416c10d59c6c0ca90`, published 2026-12-09.
 
-**Method (measured).** Context `-c 2048`. Generated length `-n 512` except where a row says otherwise. Each reported cell in the post-fix table is the median of 2 repeats. With two samples the median is the mean of the pair. Stdin is closed. `--no-conversation` and `--single-turn` are appended because that binary's `--help` lists them. Prompt and generation tokens/s are parsed from the llama.cpp log (`prompt eval time`, `eval time`). Wall time is process start to exit, including weight load, rounded to 0.1 s by the script. VRAM is the peak of `nvidia-smi --query-gpu=memory.used` sampled about every 500 ms. It is GPU memory, not host RSS. Prompts are the short files `src/tierwiseai/prompts/physics.txt` and `src/tierwiseai/prompts/code.txt`, not a public corpus. The full procedure is `REPRODUCIBILITY.md`.
+**Method (measured).** Context `-c 2048`. Generated length `-n 512` except where a row says otherwise. Each reported cell in the post-fix table is the median of 2 repeats. With two samples the median is the mean of the pair. Stdin is closed. `--no-conversation` and `--single-turn` are appended because that binary's `--help` lists them. Prompt and generation tokens/s are parsed from the llama.cpp log (`prompt eval time`, `eval time`). Wall time is process start to exit, including weight load, rounded to 0.1 s by the script. VRAM is the peak of `nvidia-smi --query-gpu=memory.used` sampled about every 500 ms. It is GPU memory, not host RSS. Sections 3.1 and 3.2 use the short files `src/tierwiseai/prompts/physics.txt` and `src/tierwiseai/prompts/code.txt`, not a public corpus. Section 3.3 adds three more packs on a later run. The full procedure is `REPRODUCIBILITY.md`. The five-domain cells are also the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).
 
 Two generation lengths exist. They are not comparable on wall time.
 
@@ -161,6 +163,40 @@ tuned:         --device CUDA0 --split-mode none --main-gpu 0 -ngl all --fit off
 
 `bench.ps1` also appends `-f` and, on this binary, `--no-conversation --single-turn`.
 
+### 3.3 Five domains after PR #15, mmap left on
+
+**Measured.** Same laptop class: NVIDIA GeForce RTX 3060 Laptop GPU (6 GB), 32 GB system RAM. Tree: `main` with PR #15 (RAM-gated `--load-mode auto`). Runner: `llama-completion.exe`, the official upstream binary. Context `-c 2048`. Generated length `-n 512`. Each cell is the median of 2 repeats. The live table is the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).
+
+Five packs finished: `physics`, `code`, `agentic_tools`, `sysadmin_devops`, and `writing_general`. `long_context_rag` is not in this table. On that run the pack plus 512 generated tokens did not fit in context 2048, and the process exited 1.
+
+#### Qwen3-30B-A3B Q4_K_M
+
+**Measured file.** `Qwen3-30B-A3B-Q4_K_M.gguf`, 18.56 GB, the same 18,556,685,824-byte file (17.28 GiB) as section 3.2, about three times the 6 GB GPU.
+
+| Prompt | Mode | Wall s | Prompt tok/s | Gen tok/s | VRAM MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| physics | stock | 155.90 | 58.97 | 4.59 | 5955 |
+| physics | `baseline-moe` | 31.05 | 56.18 | 26.12 | 5113 |
+| physics | tuned | 29.05 | 66.60 | 26.71 | 5027 |
+| code | stock | 154.30 | 54.53 | 4.60 | 5955 |
+| code | `baseline-moe` | 28.90 | 51.32 | 27.09 | 5113 |
+| code | tuned | 29.00 | 54.81 | 26.52 | 5027 |
+| agentic_tools | stock | 153.30 | 86.84 | 4.52 | 5959 |
+| agentic_tools | `baseline-moe` | 30.10 | 107.45 | 26.44 | 5117 |
+| agentic_tools | tuned | 29.45 | 123.59 | 26.46 | 5031 |
+| sysadmin_devops | stock | 156.05 | 75.37 | 4.56 | 5957 |
+| sysadmin_devops | `baseline-moe` | 32.00 | 73.89 | 24.79 | 5115 |
+| sysadmin_devops | tuned | 29.40 | 83.62 | 26.51 | 5029 |
+| writing_general | stock | 152.75 | 72.39 | 4.58 | 5957 |
+| writing_general | `baseline-moe` | 30.80 | 65.91 | 26.50 | 5115 |
+| writing_general | tuned | 29.10 | 78.61 | 26.71 | 5029 |
+
+PR #15's RAM-gated `--load-mode auto` kept mmap enabled on 32 GB RAM. That cut tuned Qwen3-30B-A3B wall time from about 39.4 s in section 3.2.3 (39.70 s on physics, 39.10 s on code) down to 29.0–29.5 s. Tuned beats `baseline-moe` on wall time in 4 of 5 domains and on prompt tok/s in all 5 domains, and uses 86 MiB less VRAM (5,113 vs 5,027 on physics and code, 5,117 vs 5,031 on `agentic_tools`, 5,115 vs 5,029 on `sysadmin_devops` and `writing_general`).
+
+#### OLMoE-1B-7B-0924 Q4_K_M
+
+**Measured, control.** The file fits in VRAM. Generation was 242–250 tok/s across all five passing domains (`physics`, `code`, `agentic_tools`, `sysadmin_devops`, `writing_general`), and VRAM was about 4,477–4,483 MiB. The three command shapes agree when nothing spills: the harness adds no overhead on a model that fits.
+
 ## 4. Three findings from that machine
 
 ### 4.1 An undersized MoE cache thrashes decode
@@ -175,11 +211,11 @@ tuned:         --device CUDA0 --split-mode none --main-gpu 0 -ngl all --fit off
 
 ### 4.3 `--load-mode none` buys prompt speed and charges it to cold start
 
-**Measured.** b13101 logs that CPU tensor overrides with mmap left on are slower and suggests `--load-mode none`. The post-fix plan emits it. Generation then matches `baseline-moe` (25.55 vs 25.71 tok/s on physics; 26.19 vs 25.19 on code) and prompt eval is faster (108.38 vs 56.77 on physics). Wall time is longer by 6.55 s and 9.05 s on the two prompts.
+**Measured.** b13101 logs that CPU tensor overrides with mmap left on are slower and suggests `--load-mode none`. The `a5bcbf3` plan emitted it. Generation then matches `baseline-moe` (25.55 vs 25.71 tok/s on physics; 26.19 vs 25.19 on code) and prompt eval is faster (108.38 vs 56.77 on physics). Wall time is longer by 6.55 s and 9.05 s on the two prompts.
 
 **Interpretation in the results file, not a separate load-time probe.** `--load-mode none` reads the 17.28 GiB file into anonymous RAM before the first token, and that read is inside `wall_s` because each repeat is a new process. `baseline-moe` leaves mmap on and faults pages as they are touched. No host RSS was sampled. On 32 GB of Windows RAM a 17.28 GiB resident copy plus the OS is close to paging; the results note says so, and it does not publish a pagefile counter. A long-lived `llama-server` pays the read once. The planned 256 GiB host has room for the copy. This laptop's `wall_s` is a poor proxy for steady-state decode on that host.
 
-The planner today emits `--load-mode none` whenever a tensor is on CPU and `--lazy-mode on` is not set. A RAM-gated `--load-mode auto` that keeps mmap on a 32 GB machine is not implemented. That is why it is on the roadmap in section 8.
+PR #15 replaced that default. `--load-mode auto` emits `--load-mode none` only when installed RAM is at least `max(2 * model, model + 16 GiB)`, or reported free RAM is at least `model + 12 GiB`. On this 32 GB laptop the 17.28 GiB file fails that test, so the tuned command leaves mmap on. Section 3.3 is the measurement: tuned wall time on Qwen3-30B-A3B fell from about 39.4 s in section 3.2.3 to 29.0–29.5 s, ahead of `baseline-moe` on wall time in 4 of 5 domains and on prompt tok/s in all 5, at 86 MiB less VRAM. A 256 GiB host still takes `--load-mode none`. Explicit `--load-mode none` or `--load-mode mmap` still overrides auto.
 
 ## 5. Qwen 4 and upstream llama.cpp, checked 9 Dec 2026
 
@@ -317,12 +353,13 @@ A community figure of about 145–152 tok/s on a 3090 with Qwen 4 packs does not
 - Stock `--fit on` decodes at 4.59 / 4.60 tok/s.
 - `--n-cpu-moe 38` decodes at 25.71 / 25.19 tok/s.
 - After `a5bcbf3`, the TierWise command matches that decode (25.55 / 26.19), evaluates the prompt at 1.91× and 1.81× the `baseline-moe` rate on the two prompts, and peaks 86 MiB lower in VRAM, at the cost of a longer cold-start wall from `--load-mode none`.
-- The same three commands on a model that fits (OLMoE Q4, 4.21 GB) stay near 250 tok/s. The gap is the spill, not the harness.
+- The same three commands on a model that fits (OLMoE Q4, 4.21 GB) stay near 250 tok/s in section 3.1. The gap is the spill, not the harness.
+- Later, on the official upstream `llama-completion.exe` rather than the `b13101` cells above: section 3.3, also the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/). RAM-gated `--load-mode auto` kept mmap on. Tuned Qwen3-30B-A3B wall time is 29.0–29.5 s, ahead of `baseline-moe` on wall time in 4 of 5 domains and on prompt tok/s in all 5, at 86 MiB less VRAM. OLMoE stayed at 242–250 tok/s and about 4,477–4,483 MiB.
 
-**Next work, in order, none of it timed yet.**
+**Next work, in order.** Item 2 shipped in PR #15; section 3.3 timed the 32 GB path. The rest has not been timed.
 
 1. Teach `tierwise calibrate` to record a measured tokens/s beside the bandwidth triad, and let that measurement override the static microseconds. The bandwidth probe exists; the tokens/s override does not.
-2. RAM-gate `--load-mode`. `none` on a 256 GiB host and on a long-lived server; mmap when a 32 GB laptop would otherwise hold a 17.28 GiB anonymous copy.
+2. RAM-gated `--load-mode` is in the tree (PR #15). On 32 GB RAM the 17.28 GiB file stays on mmap, which section 3.3 measured. A 256 GiB host still emits `--load-mode none`. That host has not been timed. A long-lived `llama-server` still pays a forced `--load-mode none` read only once, and that steady state is not in the laptop medians.
 3. First boot of the EPYC 7413 + ROMED8-2T + 4080 Super + R9700: `--list-devices` with `pci=`, one real Qwen 4 header through `tierwise inspect`, then the same three-way (stock, `--n-cpu-moe`, tuned) before any cost-model claim is treated as a result.
 4. On that boot, time Vulkan and HIP on `gfx1201` with the same plan, and run Strata against the same GGUF. Until those logs exist, section 7 is a map of engines, not a ranking.
 5. Expert heatmaps (section 6). Collect per-layer, per-expert router counts for each task, in the `tierwiseai.profile.v1` shape, and point `tierwise cache-seed` at the active task. On a patched Qwen3-MoE build, use the same counts for `tierwise repack` so the hot prefix and the `.weight.cold` tail can sit on different tiers. The illustrative JSON in section 6.2 is not that file, and no such trace is in this repository.
@@ -332,6 +369,7 @@ A community figure of about 145–152 tok/s on a 3090 with Qwen 4 packs does not
 - `docs/results/2026-12-09-laptop-3060.md` — `156bc99`, short generation.
 - `docs/results/2026-12-09-laptop-3060-3way.md` — pre-fix 512-token three-way and the cache ablation.
 - `docs/results/2026-12-09-laptop-3060-3way-fixed.md` — `a5bcbf3`, the verified three-way.
+- [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/) — five-domain laptop bench after PR #15, the cells in section 3.3.
 - `REPRODUCIBILITY.md` — machine, binary, byte lengths, and the meaning of each column.
 - `docs/REPORT.md` sections 2, 7, and 8 — planned hardware, cost-model simulation, Qwen 4 field notes marked unverified where they come from a video.
 - `docs/architecture.md`, `docs/concentration.md`, `src/tierwiseai/planner.py`, `src/tierwiseai/profile.py`, `src/tierwiseai/repack.py`, `src/tierwiseai/gguf_model.py`, `src/tierwiseai/data/specs.yaml`.

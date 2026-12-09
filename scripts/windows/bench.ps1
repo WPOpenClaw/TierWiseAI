@@ -127,6 +127,29 @@ function Get-TokenHint([string]$Text) {
     return "waiting"
 }
 
+function Get-StderrTail {
+    param([string]$Text)
+    # Last 10 non-empty stderr lines. A failed run stores these on the sample
+    # so RESULTS.json explains the exit without opening the log file.
+    $kept = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrEmpty($Text)) {
+        $parts = $Text -split '\r\n|\n|\r'
+        foreach ($part in $parts) {
+            if (-not [string]::IsNullOrWhiteSpace($part)) {
+                [void]$kept.Add($part)
+            }
+        }
+    }
+    $start = 0
+    if ($kept.Count -gt 10) { $start = $kept.Count - 10 }
+    $tail = New-Object System.Collections.Generic.List[string]
+    for ($i = $start; $i -lt $kept.Count; $i++) {
+        [void]$tail.Add($kept[$i])
+    }
+    # The leading comma keeps a one-line tail from unwrapping to a bare string.
+    return ,$tail.ToArray()
+}
+
 function Invoke-Llama(
     [string[]]$Argv,
     [string]$LogOut,
@@ -202,7 +225,7 @@ function Invoke-Llama(
     $wall = [Math]::Round(((Get-Date) - $runStart).TotalSeconds, 1)
     $exit = $null
     try { $exit = $p.ExitCode } catch { Write-Verbose $_.Exception.Message }
-    return @{ Exit = $exit; Peak = $peak; TimedOut = $timedOut; Wall = $wall }
+    return @{ Exit = $exit; Peak = $peak; TimedOut = $timedOut; Wall = $wall; ErrText = $errText }
 }
 
 function Test-CompletedRow($row) {
@@ -398,7 +421,7 @@ foreach ($job in $planned) {
         if ($measured.TimedOut) { $anyTimeout = $true }
         elseif ($measured.Exit -ne 0) { $anyError = $true }
         if ([bool]$parsed.host_fallback_seen) { $anyFallback = $true }
-        $samples += [pscustomobject]@{
+        $sample = [pscustomobject]@{
             repeat = $rep
             wall_s = $measured.Wall
             prompt_tokens_per_second = $parsed.prompt_tokens_per_second
@@ -407,6 +430,12 @@ foreach ($job in $planned) {
             exit_code = $measured.Exit
             host_fallback_seen = [bool]$parsed.host_fallback_seen
         }
+        # Non-zero exit only. A missing exit code is not recorded as a tail.
+        if ($null -ne $measured.Exit -and [string]$measured.Exit -ne "0") {
+            $tailLines = Get-StderrTail -Text ([string]$measured.ErrText)
+            $sample | Add-Member -NotePropertyName stderr_tail -NotePropertyValue $tailLines
+        }
+        $samples += $sample
     }
     $spill = $false
     $medianWall = Get-Median @($samples | ForEach-Object { $_.wall_s })
