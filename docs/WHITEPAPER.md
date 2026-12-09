@@ -13,6 +13,7 @@
 | **Planned** | The EPYC 7413 / ASRock Rack ROMED8-2T / RTX 4080 Super / Radeon AI PRO R9700 machine described in `docs/REPORT.md`. It was not in the laptop run, and it has no tokens/s in this repository. |
 | **Upstream report** | A llama.cpp pull request, issue, or release tag read on 9 Dec 2026. TierWiseAI has not reproduced that bench. |
 | **Vendor / spec-table** | A published peak in `src/tierwiseai/data/specs.yaml`, with the source URL stored on that row. Not a STREAM or copy measurement on the target board. |
+| **Illustrative** | A schema sketch. The numbers in it were not counted from a router, a trace, or a bench. |
 
 The planner's microseconds and llama.cpp's tokens/s are different units. This note does not convert one into the other.
 
@@ -178,7 +179,7 @@ tuned:         --device CUDA0 --split-mode none --main-gpu 0 -ngl all --fit off
 
 **Interpretation in the results file, not a separate load-time probe.** `--load-mode none` reads the 17.28 GiB file into anonymous RAM before the first token, and that read is inside `wall_s` because each repeat is a new process. `baseline-moe` leaves mmap on and faults pages as they are touched. No host RSS was sampled. On 32 GB of Windows RAM a 17.28 GiB resident copy plus the OS is close to paging; the results note says so, and it does not publish a pagefile counter. A long-lived `llama-server` pays the read once. The planned 256 GiB host has room for the copy. This laptop's `wall_s` is a poor proxy for steady-state decode on that host.
 
-The planner today emits `--load-mode none` whenever a tensor is on CPU and `--lazy-mode on` is not set. A RAM-gated `--load-mode auto` that keeps mmap on a 32 GB machine is not implemented. That is why it is on the roadmap in section 7.
+The planner today emits `--load-mode none` whenever a tensor is on CPU and `--lazy-mode on` is not set. A RAM-gated `--load-mode auto` that keeps mmap on a 32 GB machine is not implemented. That is why it is on the roadmap in section 8.
 
 ## 5. Qwen 4 and upstream llama.cpp, checked 9 Dec 2026
 
@@ -236,7 +237,60 @@ The laptop binary does not contain this commit. Tag `b13101` was published 2026-
 
 `docs/REPORT.md` section 8.2 records an **unverified owner-video claim** that drafting can be slower when experts sit in RAM. The laptop bench did not enable MTP, so this repository has no measurement of that claim.
 
-## 6. Prior art
+## 6. Expert heatmaps (data-driven tiering)
+
+**Planned / illustrative.** This section describes a placement input the tree does not yet have. No router heatmap has been collected. The laptop bench in section 3 ran with an empty routing profile, so the plan did not invent a hot-expert set (`REPRODUCIBILITY.md`). The JSON below is a shape example. Its numbers are not activation frequencies.
+
+### 6.1 What the heatmap is for
+
+Sections 2 and 3 place **whole expert tensors**. A layer is either on one device or on the CPU. A heatmap is the per-task record that would drive a finer choice: for a named domain (`physics`, `code`, and others), how often the router selects each expert.
+
+The intended path, once that record exists and the planned machine exists, is the same four tiers as section 2:
+
+`RTX 4080 Super (L1) → AMD R9700 (L2) → DDR4 RAM (L3) → NVMe (L4)`
+
+Hottest experts for the active task would be the ones worth L1 or L2 VRAM. The cold tail would stay in host RAM, or on a lazy read from NVMe when RAM cannot hold it. That mapping has not been executed. L1 and L2 in this sentence are the planned 4080 Super and R9700, not the 6 GB laptop GPU.
+
+Expert ids are local to a layer. Expert 42 in layer 3 is not expert 42 in layer 11. A usable heatmap is indexed by task, by layer, and by expert. The profile this repository already stores (`tierwiseai.profile.v1` in `profile.py`) is one task name plus `layers`: each layer index maps to a list of hit counts, one slot per expert. `tierwise cache-seed` reads that list. It does not read the flat keys in the example below.
+
+### 6.2 Illustrative schema (not measured data)
+
+The following object is an **illustrative schema**. It shows a per-task map of expert keys to bare numbers. It is not output from `llama-imatrix`, from `LLAMA_MOE_CACHE_TRACE`, or from the laptop bench. The numbers are placeholders. The file format the tools actually write is the profile JSON and the `layer expert score` seed text in section 6.3, not this object.
+
+```json
+{
+  "physics": {
+    "expert_42": 81.2,
+    "expert_17": 77.4,
+    "expert_91": 74.1
+  },
+  "code": {
+    "expert_11": 88.4,
+    "expert_72": 83.5
+  }
+}
+```
+
+Two limits of this sketch, both structural:
+
+- It has no layer index. A real model needs one, because expert ids restart at 0 in every MoE layer.
+- It has no unit. Nothing in the repository defines 81.2 as a percent, a hit count, or a score.
+
+### 6.3 What upstream `-ot` can and cannot do
+
+`-ot` is a regex assigned to one buffer (`CUDA0`, `ROCm0`, `CPU`, and the same class of names). llama.cpp stores the experts of a layer in one merged tensor per projection: `blk.N.ffn_gate_exps`, `ffn_up_exps`, `ffn_down_exps`, and the fused or chunked names `ffn_gate_up_exps` and `ffn_*_chexps` (`docs/concentration.md`). Moving that tensor moves every expert in the layer.
+
+The verified laptop command did exactly that. Layers 0–9 went to `CUDA0` as whole tensors. Layers 10–47 went to `CPU` as whole tensors. Upstream `-ot` cannot put expert 42 of one layer on the 4080 Super and expert 17 of the same layer on an R9700.
+
+The per-expert mechanism that upstream llama.cpp already has is the MoE cache, and it applies to experts that already live in host RAM. A heatmap does not create a new `-ot` target. It feeds two finer mechanisms that the 0.2.0a1 patch series already scopes. Both are pinned to llama.cpp `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. The official `b13101` zip used for section 3 does not contain them, and `bench.ps1` drops `--moe-cache-seed` when `--help` does not list it. Neither mechanism has a tokens/s in this repository.
+
+**1. Runtime cache seeding.** `tierwise cache-seed` writes a text file whose body is `layer expert score` lines for the hot prefix of a profile (default coverage 0.80 of that layer's hits). `--moe-cache-seed FILE` and `LLAMA_MOE_CACHE_SEED` preload those experts into the GPU MoE cache at process start. `POST /moe-cache/seed` and `SIGUSR1` re-read the file on the next batch. That is the pre-warm for the active domain: load the `physics` seed or the `code` seed before tokens arrive, without restarting. Reloading the model is still required to change `-ot` devices. The seed writer says the file is for a model whose experts are still one host tensor; a repacked split uses different expert indices.
+
+**2. Hot/cold split tensors.** `tierwise repack` orders experts hottest-first, permutes the router rows with them, and writes two tensors: `blk.N.ffn_*_exps.weight` for the hot prefix and `blk.N.ffn_*_exps.weight.cold` for the tail. The Qwen3-MoE patch runs those tensors on the devices `-ot` names. The planner puts the hot prefix on the device it chose and the cold tail on `CPU`. Grouped routing (`expert_group_count > 1`) is refused. On the planned box the hot prefix is the L1 or L2 resident set, and the CPU tail is L3. The patch does not name an NVMe buffer. A cold tail that does not fit in RAM would use the same lazy mmap path as the n-gram table in section 5.4 (L4), which is not an `-ot` placement and has not been timed.
+
+A heatmap is useful for both only after a real per-layer count exists. Until `llama-imatrix` or an `MCT1` trace is attached to a plan, the hot set is whatever the empty-profile rules do, which on the laptop was "no hot set."
+
+## 7. Prior art
 
 TierWiseAI's execution engine is upstream llama.cpp (`--n-cpu-moe`, `-ot`, `--moe-cache-mib`, `--load-mode`). The programs below are other engines. None of them was run for this note. Their tokens/s are theirs.
 
@@ -252,7 +306,7 @@ A community figure of about 145–152 tok/s on a 3090 with Qwen 4 packs does not
 
 **vLLM and SGLang** were read for offload ideas (`docs/PROJECT_STATUS.md`). No code was copied. A CUDA process does not allocate on an R9700, so they are not the mixed-vendor front end.
 
-## 7. Limitations and roadmap
+## 8. Limitations and roadmap
 
 **Not benchmarked, planned machine.** Mixed-vendor placement (RTX 4080 Super + 2× or 4× R9700) has no tokens/s, no `nvidia-smi` / `amd-smi` capture, and no `--list-devices` log from the ROMED8-2T. The simulation rows in `docs/REPORT.md` section 7 (for example 36,639.9 µs versus 18,922.0 µs on a synthetic 235B-shaped model) are **cost-model** outputs of `sim/`. They are not a prediction of the laptop's 25.55 tok/s, and they are not a promise about the EPYC box.
 
@@ -270,7 +324,8 @@ A community figure of about 145–152 tok/s on a 3090 with Qwen 4 packs does not
 1. Teach `tierwise calibrate` to record a measured tokens/s beside the bandwidth triad, and let that measurement override the static microseconds. The bandwidth probe exists; the tokens/s override does not.
 2. RAM-gate `--load-mode`. `none` on a 256 GiB host and on a long-lived server; mmap when a 32 GB laptop would otherwise hold a 17.28 GiB anonymous copy.
 3. First boot of the EPYC 7413 + ROMED8-2T + 4080 Super + R9700: `--list-devices` with `pci=`, one real Qwen 4 header through `tierwise inspect`, then the same three-way (stock, `--n-cpu-moe`, tuned) before any cost-model claim is treated as a result.
-4. On that boot, time Vulkan and HIP on `gfx1201` with the same plan, and run Strata against the same GGUF. Until those logs exist, section 6 is a map of engines, not a ranking.
+4. On that boot, time Vulkan and HIP on `gfx1201` with the same plan, and run Strata against the same GGUF. Until those logs exist, section 7 is a map of engines, not a ranking.
+5. Expert heatmaps (section 6). Collect per-layer, per-expert router counts for each task, in the `tierwiseai.profile.v1` shape, and point `tierwise cache-seed` at the active task. On a patched Qwen3-MoE build, use the same counts for `tierwise repack` so the hot prefix and the `.weight.cold` tail can sit on different tiers. The illustrative JSON in section 6.2 is not that file, and no such trace is in this repository.
 
 ## Sources in this repository
 
@@ -279,7 +334,7 @@ A community figure of about 145–152 tok/s on a 3090 with Qwen 4 packs does not
 - `docs/results/2026-12-09-laptop-3060-3way-fixed.md` — `a5bcbf3`, the verified three-way.
 - `REPRODUCIBILITY.md` — machine, binary, byte lengths, and the meaning of each column.
 - `docs/REPORT.md` sections 2, 7, and 8 — planned hardware, cost-model simulation, Qwen 4 field notes marked unverified where they come from a video.
-- `docs/architecture.md`, `src/tierwiseai/planner.py`, `src/tierwiseai/gguf_model.py`, `src/tierwiseai/data/specs.yaml`.
+- `docs/architecture.md`, `docs/concentration.md`, `src/tierwiseai/planner.py`, `src/tierwiseai/profile.py`, `src/tierwiseai/repack.py`, `src/tierwiseai/gguf_model.py`, `src/tierwiseai/data/specs.yaml`.
 
 ## Sources outside this repository
 
