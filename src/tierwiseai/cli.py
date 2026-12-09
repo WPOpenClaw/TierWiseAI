@@ -8,7 +8,16 @@ from pathlib import Path
 
 from tierwiseai import __version__
 from tierwiseai.bench import report, scenarios, write_report
-from tierwiseai.calibrate import calibrate_live, mock_calibration
+from tierwiseai.calibrate import (
+    apply_calibrated_profile,
+    calibrate_flags,
+    calibrate_live,
+    default_profile_store,
+    load_profile_store,
+    lookup_profile,
+    mock_calibration,
+    profile_key,
+)
 from tierwiseai.errors import UserFacingError
 from tierwiseai.gguf_model import mock_model, read_gguf
 from tierwiseai.imatrix import imatrix_command, profile_from_imatrix, profile_from_trace
@@ -49,12 +58,39 @@ def main(argv: list[str] | None = None) -> int:
     match.add_argument("-o", "--output", type=Path)
     match.set_defaults(func=_cmd_specs)
 
-    cal = sub.add_parser("calibrate", help="optional bandwidth calibration")
-    cal.add_argument("--mock", action="store_true")
+    cal = sub.add_parser(
+        "calibrate",
+        help="bandwidth probe, or an empirical llama.cpp flag sweep",
+    )
+    cal.add_argument("--mock", action="store_true", help="bandwidth probe fixture, not a flag sweep")
     cal.add_argument("--hardware", type=Path)
     cal.add_argument("--nvme-file", type=Path)
     cal.add_argument("--seconds", type=float, default=3.0)
     cal.add_argument("-o", "--output", type=Path, default=Path("calibration.json"))
+    cal.add_argument("--model", type=Path, help="GGUF for a flag sweep. Omit this for the bandwidth probe.")
+    cal.add_argument("--runner", help="llama-completion or llama-bench executable")
+    cal.add_argument("--ctx-size", type=int, default=2048)
+    cal.add_argument("--n-predict", type=int, default=128)
+    cal.add_argument("--timeout-sec", type=float, default=600)
+    cal.add_argument(
+        "--out",
+        type=Path,
+        help="flag-profile store (default: ~/.tierwiseai/profiles.json or $TIERWISE_PROFILE_STORE)",
+    )
+    cal.add_argument("--dry-run", action="store_true", help="print the candidate matrix and do not run it")
+    cal.add_argument(
+        "--include-load-none",
+        action="store_true",
+        help="probe --load-mode none even when RAM headroom is tight",
+    )
+    cal.add_argument(
+        "--test-moe-cache",
+        action="store_true",
+        help="probe a MoE cache even when leftover VRAM is under 1024 MiB",
+    )
+    cal.add_argument("--optimize", choices=["gen", "prompt", "wall"], default="gen")
+    cal.add_argument("--help-file", type=Path, help="llama.cpp --help text, instead of running the binary")
+    cal.add_argument("--prompt", default="The capital of France is")
     cal.set_defaults(func=_cmd_calibrate)
 
     inspect = sub.add_parser("inspect", help="summarize expert tensors in a GGUF")
@@ -104,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--calibration", type=Path)
     plan.add_argument("-o", "--output", type=Path)
     _add_plan_flags(plan)
+    _add_calibrated_flags(plan)
     plan.set_defaults(func=_cmd_plan)
 
     serve = sub.add_parser("serve", help="dry-run or describe supervision of one server")
@@ -126,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--mock", action="store_true")
     run.add_argument("--out-dir", type=Path, default=Path("tierwise-out"))
     _add_plan_flags(run)
+    _add_calibrated_flags(run)
     run.set_defaults(func=_cmd_run)
 
     args = parser.parse_args(argv)
@@ -140,7 +178,17 @@ def _add_plan_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ctx", type=int, default=4096)
     parser.add_argument("--parallel", type=int, default=4)
     parser.add_argument("--kv-type", default="auto", help="auto uses f16 on an NVIDIA frontend when it fits, else q8_0")
-    parser.add_argument("--load-mode", choices=["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"])
+    parser.add_argument(
+        "--load-mode",
+        choices=["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"],
+        default="auto",
+        help=(
+            "auto emits --load-mode none only when CPU tensor overrides are used and "
+            "RAM headroom is comfortable: installed RAM >= max(2 * model, model + 16 GiB), "
+            "or reported free RAM >= model + 12 GiB. Otherwise mmap stays on. "
+            "none and mmap override auto. none is an error together with --lazy-mode on."
+        ),
+    )
     parser.add_argument("--rdna-backend", choices=["auto", "rocm", "vulkan"], default="auto")
     parser.add_argument("--spec-draft-n-max", type=int, help="MTP drafts, capped at 2")
     parser.add_argument("--slot-state-mib", type=int, default=63)
@@ -154,6 +202,24 @@ def _add_plan_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--frontend", help="llama.cpp device name to keep attention on, such as CUDA0")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
+
+
+def _add_calibrated_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--use-calibrated",
+        nargs="?",
+        const="__default__",
+        default=None,
+        help=(
+            "Replay a measured flag winner for this hardware, model, and context. "
+            "Optional path; the default store is ~/.tierwiseai/profiles.json."
+        ),
+    )
+    parser.add_argument(
+        "--no-calibrated",
+        action="store_true",
+        help="Ignore any calibrated flag profile and emit the cost-model plan.",
+    )
 
 
 def _plan_kwargs(args: argparse.Namespace) -> dict:
@@ -202,6 +268,8 @@ def _cmd_specs(args: argparse.Namespace) -> int:
 
 
 def _cmd_calibrate(args: argparse.Namespace) -> int:
+    if args.model:
+        return _cmd_calibrate_flags(args)
     if args.mock:
         hardware = load_json(args.hardware) if args.hardware else probe_mock()
         payload = mock_calibration(hardware)
@@ -217,6 +285,88 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
     for note in payload.get("notes") or []:
         print(note)
     return 0
+
+
+def _cmd_calibrate_flags(args: argparse.Namespace) -> int:
+    import json
+
+    from tierwiseai.textio import read_text
+
+    if not args.hardware:
+        raise UserFacingError("flag sweep requires --hardware and --model")
+    if not args.dry_run and not args.runner:
+        raise UserFacingError("flag sweep requires --runner (or pass --dry-run)")
+    hardware = load_json(args.hardware)
+    model = read_gguf(args.model)
+    help_text = read_text(args.help_file) if args.help_file else None
+    payload = calibrate_flags(
+        hardware,
+        model,
+        runner=args.runner or "llama-completion",
+        ctx_size=args.ctx_size,
+        n_predict=args.n_predict,
+        timeout_sec=args.timeout_sec,
+        out=args.out,
+        dry_run=args.dry_run,
+        include_load_none=args.include_load_none,
+        test_moe_cache=args.test_moe_cache,
+        optimize=args.optimize,
+        help_text=help_text,
+        prompt=args.prompt,
+    )
+    if args.dry_run:
+        print(json.dumps({"dry_run": True, "candidates": payload["candidates"]}, indent=2))
+        print(f"candidates: {len(payload['candidates'])}")
+        return 0
+    winner = payload.get("winner")
+    if winner is None:
+        print("no valid candidate")
+        for row in payload.get("results") or []:
+            print(f"  {row['name']}: exit={row.get('exit_code')} valid={row.get('valid')}")
+        return 1
+    metrics = (payload.get("profile") or {}).get("metrics") or {}
+    print(
+        f"winner: {winner}  gen_tok/s={metrics.get('gen_tokens_per_second')}  "
+        f"prompt_tok/s={metrics.get('prompt_tokens_per_second')}  wall_s={payload['profile'].get('wall_s')}"
+    )
+    print(f"wrote {payload['profile_path']}")
+    return 0
+
+
+def _with_plan_note(plan: dict, text: str, **extra) -> dict:
+    updated = dict(plan)
+    updated["warnings"] = list(plan.get("warnings") or []) + [text]
+    updated["human"] = str(plan.get("human") or "").rstrip() + "\n" + text + "\n"
+    updated.update(extra)
+    return updated
+
+
+def _apply_calibrated_args(plan: dict, hardware: dict, model, args: argparse.Namespace) -> dict:
+    if getattr(args, "no_calibrated", False):
+        return _with_plan_note(
+            plan,
+            "Calibrated flag profile bypassed (--no-calibrated).",
+            calibrated_profile=None,
+        )
+    requested = getattr(args, "use_calibrated", None)
+    if not requested:
+        return plan
+    path = default_profile_store() if requested == "__default__" else Path(requested)
+    if not path.is_file():
+        if requested == "__default__":
+            return _with_plan_note(
+                plan,
+                f"No calibrated profile store at {path}. Using the cost-model plan.",
+            )
+        raise UserFacingError(f"calibrated profile store not found: {path}")
+    entry = lookup_profile(load_profile_store(path), profile_key(hardware, model, plan.get("ctx")))
+    if entry is None:
+        return _with_plan_note(
+            plan,
+            "No calibrated profile matched this hardware, model, and context length. "
+            "Using the cost-model plan.",
+        )
+    return apply_calibrated_profile(plan, entry)
 
 
 def _cmd_repack(args: argparse.Namespace) -> int:
@@ -358,6 +508,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         profile = load_profile(args.profile) if args.profile else empty_profile()
         calibration = load_json(args.calibration) if args.calibration else None
     plan = build_plan(hardware, model, profile, calibration=calibration, **_plan_kwargs(args))
+    plan = _apply_calibrated_args(plan, hardware, model, args)
     if args.output:
         dump_json(args.output, plan)
     print(plan["human"])
@@ -408,7 +559,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
             "For a GGUF on a live probe, use: tierwise probe, tierwise plan, tierwise serve --dry-run."
         )
     result = run_mock(args.out_dir, **_plan_kwargs(args))
-    plan = result["plan"]
+    plan = _apply_calibrated_args(result["plan"], result["hardware"], mock_model(), args)
+    if plan is not result["plan"]:
+        out_dir = Path(args.out_dir)
+        dump_json(out_dir / "plan.json", plan)
+        (out_dir / "command.txt").write_text(plan["command"] + "\n", encoding="utf-8")
     print(plan["human"])
     print("dry-run orchestration: llama-server was not started")
     print(f"OpenAI base URL when the server is running: {plan['openai_base_url']}")

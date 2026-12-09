@@ -23,10 +23,11 @@ from __future__ import annotations
 import re
 import shlex
 from tierwiseai.concentration import classify_layer, layer_report
+from tierwiseai.errors import UserFacingError
 from tierwiseai.gguf_model import ModelShape, kv_bytes
 from tierwiseai.profile import Profile
 from tierwiseai.specs import load_specs, match_hardware
-from tierwiseai.units import MIB, margin_mib
+from tierwiseai.units import GIB, MIB, margin_mib
 
 EXPERT_BODY = r"ffn_(up|down|gate|gate_up)_(ch|)exps"
 # Unverified owner-report defaults for Qwen 4. Callers can override every one.
@@ -103,6 +104,123 @@ def moe_cache_should_emit(mib: int, expert_bytes_per_cpu_layer: list[int]) -> bo
     per_layer = mib / len(expert_bytes_per_cpu_layer)
     need = max(moe_cache_floor_mib(size) for size in expert_bytes_per_cpu_layer)
     return per_layer >= need
+
+
+def reported_free_ram_bytes(ram: dict | None) -> int | None:
+    """Free or available RAM when ``hardware.json`` actually reports it."""
+    if not ram:
+        return None
+    for key in ("available_bytes", "free_bytes", "avail_bytes"):
+        if ram.get(key) is None:
+            continue
+        try:
+            return int(ram[key])
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def load_none_headroom(hardware: dict | None, model_bytes: int) -> tuple[bool, str]:
+    """Whether disabling mmap has comfortable system RAM.
+
+    Comfortable when installed RAM is at least ``max(2 * model_bytes, model_bytes + 16 GiB)``,
+    or when free/available RAM is reported and is at least ``model_bytes + 12 GiB``.
+    A 32 GiB laptop loading an 18.6 GiB model fails the first test. A 256 GiB host passes it.
+    """
+    ram = (hardware or {}).get("ram") or {}
+    try:
+        total = int(ram.get("total_bytes") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    try:
+        model_bytes = max(0, int(model_bytes or 0))
+    except (TypeError, ValueError):
+        model_bytes = 0
+    need = max(2 * model_bytes, model_bytes + 16 * GIB)
+    if total > 0 and total >= need:
+        return True, (
+            f"Installed RAM {total} bytes meets max(2 * model, model + 16 GiB) = {need} bytes."
+        )
+    free = reported_free_ram_bytes(ram)
+    free_need = model_bytes + 12 * GIB
+    if free is not None and free >= free_need:
+        return True, (
+            f"Available RAM {free} bytes meets model + 12 GiB = {free_need} bytes."
+        )
+    if free is None:
+        free_note = " Available RAM was not reported."
+    else:
+        free_note = f" Available RAM {free} bytes is under model + 12 GiB = {free_need} bytes."
+    return False, (
+        f"Installed RAM {total} bytes is under max(2 * model, model + 16 GiB) = {need} bytes."
+        + free_note
+    )
+
+
+def resolve_load_mode(
+    requested: str | None,
+    *,
+    cpu_tensors: bool,
+    lazy_required: bool,
+    headroom: bool,
+    headroom_reason: str,
+) -> tuple[str | None, str | None, list[str]]:
+    """Decide the ``--load-mode`` value to emit, and whether ``--lazy-mode on`` is required.
+
+    ``auto`` (and an omitted flag) emits ``none`` only when CPU tensor overrides are in
+    use and RAM headroom is comfortable. Otherwise the flag is omitted, which leaves
+    llama.cpp on mmap. Explicit ``none`` and ``mmap`` override that choice.
+    ``none`` is refused when lazy mode is required, because a lazy NVMe read needs mmap.
+    The returned load mode is ``None`` when the flag should be omitted.
+    """
+    mode = (requested or "auto").strip().lower()
+    warnings: list[str] = []
+    if lazy_required and mode == "none":
+        raise UserFacingError(
+            "--load-mode none cannot be combined with --lazy-mode on. "
+            "The lookup table is larger than half of detected RAM, and llama.cpp's "
+            "lazy read requires mmap. Leave --load-mode at auto, or pass --load-mode mmap."
+        )
+    if lazy_required:
+        if mode == "mmap":
+            warnings.append(
+                "Emitted --load-mode mmap with --lazy-mode on. Lazy NVMe reads require mmap."
+            )
+            return "mmap", "on", warnings
+        if mode not in {"auto", "mmap"}:
+            warnings.append(
+                f"--load-mode {mode} was requested while --lazy-mode on is required. "
+                "Lazy reads need mmap. Leaving --load-mode unset and emitting --lazy-mode on."
+            )
+        else:
+            warnings.append(
+                "Leaving --load-mode unset so the lookup table can be mmap'd. "
+                "--load-mode none and --lazy-mode on cannot be used together."
+            )
+        return None, "on", warnings
+    if mode == "mmap":
+        return "mmap", None, warnings
+    if mode == "none":
+        return "none", None, warnings
+    if mode in {"mlock", "mmap+mlock", "dio"}:
+        return mode, None, warnings
+    if mode != "auto":
+        warnings.append(f"Unknown --load-mode {requested!r}. Treating it as auto.")
+    if cpu_tensors and headroom:
+        warnings.append(
+            "CPU tensor overrides with comfortable RAM headroom. "
+            + headroom_reason
+            + " Emitted --load-mode none."
+        )
+        return "none", None, warnings
+    if cpu_tensors and not headroom:
+        warnings.append(
+            "CPU tensor overrides usually want --load-mode none, but RAM headroom is tight. "
+            + headroom_reason
+            + " Leaving mmap on. Pass --load-mode none to force it, or --load-mode mmap to make mmap explicit."
+        )
+        return None, None, warnings
+    return None, None, warnings
 
 
 def choose_auto_kv(*, f16_bytes: int, q8_bytes: int, leftover_bytes: int, cache_bytes: int) -> str:
@@ -340,25 +458,15 @@ def build_plan(
             "--lazy-mode on can read per_layer_token_embd from NVMe, and that mode requires mmap."
         )
     cpu_tensors = any(rec["device"] == "CPU" for rec in assignments.values()) or pin_lookup
-    resolved_load = load_mode
-    resolved_lazy = None
-    if is_qwen4(model) and load_mode is None:
-        if lookup_tier == "nvme":
-            resolved_lazy = "on"
-            warnings.append(
-                "Leaving --load-mode unset so the lookup table can be mmap'd. "
-                "--load-mode none and --lazy-mode on cannot be used together."
-            )
-        else:
-            resolved_load = "none"
-    elif load_mode == "none" and lookup_tier == "nvme":
-        warnings.append("--load-mode none disables the lazy NVMe read of the lookup table.")
-    if resolved_load is None and resolved_lazy != "on" and cpu_tensors:
-        resolved_load = "none"
-        warnings.append(
-            "CPU tensor overrides leave mmap on unless --load-mode none is set. "
-            "llama.cpp logs that combination as slower. Emitted --load-mode none."
-        )
+    headroom, headroom_reason = load_none_headroom(hardware, model.total_bytes)
+    resolved_load, resolved_lazy, load_warnings = resolve_load_mode(
+        load_mode,
+        cpu_tensors=cpu_tensors,
+        lazy_required=lookup_tier == "nvme",
+        headroom=headroom,
+        headroom_reason=headroom_reason,
+    )
+    warnings.extend(load_warnings)
     if kv_auto and front is not None and vendor in {"nvidia", "amd"}:
         f16_bytes = kv_bytes(model, n_ctx, "f16") or 0
         q8_bytes = kv_bytes(model, n_ctx, "q8_0") or 0
@@ -455,6 +563,8 @@ def build_plan(
         "kv_bytes": kv,
         "kv_type": resolved_kv,
         "load_mode": resolved_load,
+        "load_mode_requested": (load_mode or "auto"),
+        "load_mode_headroom": headroom,
         "lazy_mode": resolved_lazy,
         "lookup_tier": lookup_tier if pin_lookup else None,
         "spec_draft_n_max": drafts,
