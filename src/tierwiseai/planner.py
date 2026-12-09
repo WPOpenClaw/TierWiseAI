@@ -59,6 +59,7 @@ def build_plan(
     cache_mib: int | None = None,
     cpu_share: float | None = None,
     whole_layer: bool = False,
+    seed_path: str | None = None,
     policy: str = "concentration",
     llama_server: str = "llama-server",
     host: str = "127.0.0.1",
@@ -184,6 +185,9 @@ def build_plan(
             "unpinned mmap experts in that regime. LLAMA_MOE_CACHE_DIRECT_IO=1 is suggested, not measured."
         )
 
+    split_layers = {
+        index for index, layer in model.layers.items() if 0 < layer.n_hot < layer.n_expert
+    }
     argv = build_argv(
         llama_server=llama_server,
         model_path=model.path or "model.gguf",
@@ -196,6 +200,8 @@ def build_plan(
         host=host,
         port=port,
         whole_layer_layers=[i for i, a in assignments.items() if a.get("whole_layer")],
+        split_layers=split_layers,
+        seed_path=seed_path,
     )
     layers_out = [assignments[i] for i in sorted(assignments)]
     text = render_plan(
@@ -239,6 +245,8 @@ def build_plan(
         "warnings": warnings,
         "profile": {"name": profile.name, "source": profile.source, "estimate": profile.estimate},
         "model": {"source": model.source, "n_layer": model.n_layer, "n_expert": model.n_expert},
+        "split_layers": sorted(split_layers),
+        "seed_path": seed_path,
         "human": text,
     }
 
@@ -289,6 +297,8 @@ def demote_coldest(plan: dict, device: str) -> dict:
         plan.get("host") or "127.0.0.1",
         plan.get("port") or 8080,
         [layer["layer"] for layer in layers if layer.get("whole_layer")],
+        set(plan.get("split_layers") or []),
+        plan.get("seed_path"),
     )
     rebuilt["argv"] = argv
     rebuilt["command"] = shlex.join(argv)
@@ -314,6 +324,8 @@ def build_argv(
     host: str,
     port: int,
     whole_layer_layers: list[int],
+    split_layers: set[int] | None = None,
+    seed_path: str | None = None,
 ) -> list[str]:
     groups = {i: a["device"] for i, a in assignments.items()}
     return _argv_from_groups(
@@ -328,7 +340,14 @@ def build_argv(
         host,
         port,
         whole_layer_layers,
+        split_layers,
+        seed_path,
     )
+
+
+def _unsplit_pattern(layers: list[int]) -> str:
+    alt = "|".join(str(i) for i in sorted(layers))
+    return rf"blk\.({alt})\.{EXPERT_BODY}"
 
 
 def _argv_from_groups(
@@ -343,6 +362,8 @@ def _argv_from_groups(
     host: str,
     port: int,
     whole_layer_layers: list[int],
+    split_layers: set[int] | None = None,
+    seed_path: str | None = None,
 ) -> list[str]:
     active = set(groups.values())
     used = []
@@ -359,16 +380,29 @@ def _argv_from_groups(
         argv += ["--device", "none"]
     argv += ["--fit", "off"]
     by_device: dict[str, list[int]] = {}
+    split_hot: dict[str, list[int]] = {}
+    split_cold: dict[str, list[int]] = {}
     whole = set(whole_layer_layers)
+    splits = set(split_layers or [])
     for layer, device in sorted(groups.items()):
         if layer in whole and device != "CPU":
             continue
+        if layer in splits:
+            split_hot.setdefault(device, []).append(layer)
+            # The cold tail stays in host memory. The hot prefix uses the planned device.
+            split_cold.setdefault("CPU", []).append(layer)
+            continue
         by_device.setdefault(device, []).append(layer)
     for device, layers in by_device.items():
-        if device == "CPU" and set(layers) == set(groups) and not whole:
+        if device == "CPU" and set(layers) == set(groups) and not whole and not splits:
             argv += ["-ot", rf"\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"]
             break
-        argv += ["-ot", _expert_pattern(layers) + "=" + device]
+        if layers:
+            argv += ["-ot", _unsplit_pattern(layers) + "=" + device]
+    for device, layers in split_hot.items():
+        argv += ["-ot", _expert_pattern(layers, cold=False) + "=" + device]
+    for device, layers in split_cold.items():
+        argv += ["-ot", _expert_pattern(layers, cold=True) + "=" + device]
     whole_by: dict[str, list[int]] = {}
     for layer in sorted(whole):
         device = groups.get(layer)
@@ -381,6 +415,8 @@ def _argv_from_groups(
         argv += ["--moe-cache-mib", str(int(cache["moe_cache_mib"]))]
         if cache.get("cpu_share") is not None:
             argv += ["--moe-cache-cpu-share", f"{float(cache['cpu_share']):.2f}"]
+    if seed_path:
+        argv += ["--moe-cache-seed", seed_path]
     argv += [
         "--ctx-size",
         str(n_ctx),
@@ -398,9 +434,13 @@ def _argv_from_groups(
     return argv
 
 
-def _expert_pattern(layers: list[int]) -> str:
+def _expert_pattern(layers: list[int], *, cold: bool = False) -> str:
     alt = "|".join(str(i) for i in sorted(layers))
-    return rf"blk\.({alt})\.{EXPERT_BODY}"
+    # Anchored so the hot pattern does not also match the .weight.cold tensor.
+    # llama.cpp uses std::regex_search.
+    if cold:
+        return rf"blk\.({alt})\.{EXPERT_BODY}\.weight\.cold$"
+    return rf"blk\.({alt})\.{EXPERT_BODY}\.weight$"
 
 
 def _devices(hardware, matched, specs, calibration, floor, percent, frontend_name, warnings):

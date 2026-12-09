@@ -35,10 +35,15 @@ def test_amd_smi_fixture_has_two_r9700s():
     assert gpus[0]["pcie_gen_max"] == 5
 
 
-def test_list_devices_has_no_pci_field():
+def test_list_devices_reads_pci_when_the_patch_prints_it():
     devices = parse_list_devices(package_text("mock_list_devices.txt"))
     assert [d["name"] for d in devices] == ["CUDA0", "ROCm0", "ROCm1"]
-    assert "pci" not in devices[0]
+    assert devices[0]["pci_id"] == "0000:01:00.0"
+    assert devices[2]["pci_id"] == "0000:c1:00.0"
+    legacy = parse_list_devices(
+        "Available devices:\n  CUDA0: NVIDIA (16376 MiB, 16000 MiB free)\n"
+    )
+    assert legacy[0]["pci_id"] is None
 
 
 def test_dmidecode_channels_and_permission_failure():

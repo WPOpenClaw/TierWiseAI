@@ -1,8 +1,11 @@
 # TierWiseAI
 
-**Alpha** (`0.1.0a1`). Hardware-aware autotuner, test harness, and scheduler
+**Alpha** (`0.2.0a1`). Hardware-aware autotuner, test harness, and scheduler
 for Mixture-of-Experts inference on [llama.cpp](https://github.com/ggml-org/llama.cpp).
-It is a planner and a wrapper. It is not a fork of llama.cpp.
+It is a planner and a wrapper. It is not a fork of llama.cpp. `0.2.0a1` adds a
+patch series, pinned to llama.cpp `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`,
+that the planner can use. See [patches/llama.cpp/README.md](patches/llama.cpp/README.md)
+and [CHANGELOG.md](CHANGELOG.md).
 
 The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI
 PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of
@@ -12,6 +15,23 @@ back to the 4080 over PCIe does not.
 
 Every time the planner prints is a **cost-model estimate**. This repository
 does not contain measured tokens/s.
+
+## Patches in 0.2.0a1
+
+Apply them on a checkout of the pinned commit, then build:
+
+```bash
+scripts/apply_llama_patches.sh /path/to/llama.cpp
+```
+
+What the patches change:
+
+- `--list-devices` prints `pci=` so the probe can join GPUs by bus id.
+- Qwen3-MoE can load `blk.N.ffn_*_exps.weight` (hot prefix) and `blk.N.ffn_*_exps.weight.cold` on different devices. `tierwise repack` writes that GGUF. Grouped routing (`expert_group_count > 1`) is refused.
+- `--moe-cache-seed FILE` and `LLAMA_MOE_CACHE_SEED` preload hot experts into the MoE cache at startup. `POST /moe-cache/seed` and `SIGUSR1` re-read the file on the next batch. `-ot` tensors do not move until the process reloads the model.
+- A device allocation whose free VRAM barely changes is logged as `GGML_GPU_HOST_FALLBACK`. `LLAMA_GPU_NO_HOST_FALLBACK=1` makes that allocation fail instead of continuing from host or GTT memory.
+
+The CPU build of this patch series was compiled in the development environment (`llama-cli` and `llama-server`). CUDA and HIP were not compiled here. No tokens/s were measured.
 
 ## What is untested on real hardware
 
