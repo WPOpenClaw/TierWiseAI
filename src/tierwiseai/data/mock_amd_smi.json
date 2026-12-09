@@ -1,0 +1,44 @@
+{
+  "gpu_data": [
+    {
+      "asic": {
+        "market_name": "AMD Radeon AI PRO R9700",
+        "vendor_id": "0x1002",
+        "device_id": "0x7550",
+        "target_graphics_version": "gfx1201"
+      },
+      "bus": {
+        "bdf": "0000:41:00.0",
+        "max_pcie_speed": "32.0 GT/s",
+        "max_pcie_width": 16,
+        "current_pcie_speed": "16.0 GT/s",
+        "current_pcie_width": 16
+      },
+      "vram": {
+        "type": "GDDR6",
+        "size": {"value": 32768, "unit": "MB"},
+        "used": {"value": 768, "unit": "MB"}
+      }
+    },
+    {
+      "asic": {
+        "market_name": "AMD Radeon AI PRO R9700",
+        "vendor_id": "0x1002",
+        "device_id": "0x7550",
+        "target_graphics_version": "gfx1201"
+      },
+      "bus": {
+        "bdf": "0000:C1:00.0",
+        "max_pcie_speed": "32.0 GT/s",
+        "max_pcie_width": 16,
+        "current_pcie_speed": "16.0 GT/s",
+        "current_pcie_width": 16
+      },
+      "vram": {
+        "type": "GDDR6",
+        "size": {"value": 32768, "unit": "MB"},
+        "used": {"value": 768, "unit": "MB"}
+      }
+    }
+  ]
+}

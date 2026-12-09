@@ -1,0 +1,168 @@
+# TierWiseAI published-spec table.
+# version is bumped when a number or source changes.
+# Bandwidth figures are vendor peaks or values computed from a published
+# formula. They are not measurements from the target machine.
+# Effective bandwidth used by the planner is peak * efficiency, unless a
+# calibration file overrides that quantity.
+version: 1
+updated: "2026-12-09"
+llama_cpp_rev_checked: "279ba5e94eafd82b0ef120dcfae8ba09af4ddc12"
+
+efficiency:
+  vram: 0.8
+  dram: 0.65
+  pcie: 0.8
+  notes: >
+    Default efficiency factors from the Phase 1 design. They are estimates.
+    A calibration measurement replaces the corresponding effective bandwidth
+    and is not multiplied by these factors again.
+
+hop_us: 20.0
+hop_notes: >
+  Default 20 microsecond cross-device hop. The design report takes this from
+  vramshare's 17-20 microsecond small copies through host RAM on a different
+  machine. It is unmeasured for RTX 4080 Super plus Radeon AI PRO R9700.
+
+pcie:
+  formula: "GT/s * lanes * 128/130 / 8"
+  notes: "128/130 is the PCIe encoding efficiency. One direction."
+  peaks_gbps:
+    gen4_x16: 31.507692307692307
+    gen5_x16: 63.01538461538461
+  sources:
+    - "https://pcisig.com/specifications"
+
+gpus:
+  - id: rtx-4080-super
+    match: ["4080 super", "4080s"]
+    vendor: nvidia
+    memory_gb: 16
+    memory_type: GDDR6X
+    bandwidth_gbps: 736
+    pcie_gen: 4
+    pcie_lanes: 16
+    fp32_tflops: 52
+    marketing_ai_tops: 836
+    marketing_note: >
+      836 AI TOPS is NVIDIA's low-precision sparse marketing figure. The
+      planner does not use it. Tiers are ranked by memory bandwidth.
+    sources:
+      - "https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4080-family/"
+      - "https://www.nvidia.com/en-us/geforce/graphics-cards/compare/"
+      - "https://www.techpowerup.com/gpu-specs/geforce-rtx-4080-super.c4182"
+
+  - id: radeon-ai-pro-r9700
+    match: ["r9700", "radeon ai pro r9700"]
+    match_gfx: ["gfx1201"]
+    gfx_requires_memory_gb_at_least: 30
+    vendor: amd
+    memory_gb: 32
+    memory_type: GDDR6
+    bandwidth_gbps: 640
+    pcie_gen: 5
+    pcie_lanes: 16
+    pcie_note: >
+      The card is PCIe 5.0 x16. On an EPYC 7413 platform the link trains at
+      Gen4, because Milan is a PCIe 4.0 CPU. The probe's current link wins
+      over this advertised generation.
+    compute_note: >
+      AMD publishes FP16 matrix 191 TFLOPS, FP8 383 TFLOPS, and INT4 766 TOPS
+      (dense) for this card. Those peaks are vendor figures and are not used
+      to rank tiers.
+    sources:
+      - "https://www.amd.com/en/products/graphics/workstations/radeon-ai-pro/ai-9000-series/amd-radeon-ai-pro-r9700.html"
+      - "https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html"
+      - "https://www.techpowerup.com/gpu-specs/"
+
+  - id: rtx-3090
+    match: ["3090"]
+    match_exclude: ["3090 ti"]
+    vendor: nvidia
+    memory_gb: 24
+    memory_type: GDDR6X
+    bandwidth_gbps: 936
+    pcie_gen: 4
+    pcie_lanes: 16
+    fp32_tflops: 35.7
+    phase: 2
+    notes: "Phase 2 card. Listed so a later probe can match it. Not part of the alpha placement target."
+    sources:
+      - "https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3090-3090ti/"
+      - "https://www.techpowerup.com/gpu-specs/geforce-rtx-3090.c3622"
+
+  - id: rtx-5090
+    match: ["5090"]
+    vendor: nvidia
+    memory_gb: 32
+    memory_type: GDDR7
+    bandwidth_gbps: 1792
+    pcie_gen: 5
+    pcie_lanes: 16
+    marketing_ai_tops: 3352
+    marketing_note: >
+      3352 AI TOPS is NVIDIA's Blackwell low-precision sparse marketing figure.
+      The planner does not use it.
+    notes: "Possible future card. Not part of the alpha placement target."
+    sources:
+      - "https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/"
+      - "https://www.techpowerup.com/gpu-specs/geforce-rtx-5090.c4216"
+
+memory:
+  - id: ddr4-3200-8ch
+    type: DDR4
+    speed_mts: 3200
+    channels: 8
+    bandwidth_gbps: 204.8
+    formula: "channels * MT/s * 8 bytes"
+    notes: >
+      Peak for one 8-channel DDR4-3200 socket, including the EPYC 7413.
+      Achieved STREAM bandwidth is lower. The default DRAM efficiency is 0.65
+      until calibration replaces it.
+    sources:
+      - "https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7413.html"
+
+  - id: ddr5-6000-2ch
+    type: DDR5
+    speed_mts: 6000
+    channels: 2
+    bandwidth_gbps: 96.0
+    formula: "channels * MT/s * 8 bytes"
+    notes: "Computed peak for a 2-channel desktop DDR5-6000 configuration."
+    sources:
+      - "https://www.jedec.org/standards-documents/docs/jesd79-5"
+
+  - id: ddr5-4800-12ch
+    type: DDR5
+    speed_mts: 4800
+    channels: 12
+    bandwidth_gbps: 460.8
+    formula: "channels * MT/s * 8 bytes"
+    notes: "Computed peak for a 12-channel DDR5-4800 socket."
+    sources:
+      - "https://www.jedec.org/standards-documents/docs/jesd79-5"
+
+cpus:
+  - id: epyc-7413
+    match: ["epyc 7413"]
+    cores: 24
+    threads: 48
+    avx512: false
+    amx: false
+    memory_channels: 8
+    pcie: "4.0 x128"
+    notes: "Zen 3. AVX2 is present. AVX-512 and AMX are absent."
+    sources:
+      - "https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7413.html"
+
+storage:
+  - id: nvme-gen4-raid0-2x
+    bandwidth_gbps: 14
+    estimate: true
+    notes: >
+      Design-report estimate for two Gen4 NVMe drives in RAID0, about 14 GB/s.
+      A single Gen4 x4 drive is commonly nearer 7 GB/s. This entry is an
+      estimate, not a measurement. Calibration replaces it. NVMe is not an
+      -ot placement target; llama.cpp reads cold experts through the host
+      page cache or the MoE cache direct-I/O path.
+    sources:
+      - "https://nvmexpress.org/specification/nvm-express-base-specification/"

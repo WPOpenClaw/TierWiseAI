@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tierwiseai"
+version = "0.1.0a1"
+description = "Alpha hardware-aware autotuner, test harness, and scheduler for MoE inference on llama.cpp across a multi-tier memory hierarchy."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "TierWiseAI contributors" }]
+keywords = ["llama.cpp", "moe", "gguf", "inference", "autotuner"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "gguf>=0.14",
+    "PyYAML>=6",
+    "psutil>=5.9",
+]
+
+[project.optional-dependencies]
+nvidia = ["nvidia-ml-py>=12"]
+dev = ["pytest>=8", "numpy>=1.26"]
+
+[project.scripts]
+tierwise = "tierwiseai.cli:console"
+
+[project.urls]
+Homepage = "https://github.com/ggml-org/llama.cpp"
+Documentation = "https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cache.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+tierwiseai = ["data/*", "prompts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

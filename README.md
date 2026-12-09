@@ -1,3 +1,169 @@
 # TierWiseAI
 
-Repository stub. The 0.1.0a1 alpha is on a pull request for review.
+**Alpha** (`0.1.0a1`). Hardware-aware autotuner, test harness, and scheduler
+for Mixture-of-Experts inference on [llama.cpp](https://github.com/ggml-org/llama.cpp).
+It is a planner and a wrapper. It is not a fork of llama.cpp.
+
+The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI
+PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of
+8-channel DDR4-3200 on an EPYC 7413, and NVMe behind that. An R9700 helps
+when the HIP backend runs the experts in its own VRAM. Copying those weights
+back to the 4080 over PCIe does not.
+
+Every time the planner prints is a **cost-model estimate**. This repository
+does not contain measured tokens/s.
+
+## What is untested on real hardware
+
+The unit tests and `tierwise run --mock` were run without NVIDIA or AMD GPUs.
+The following have **not** been executed on the target machine, or on any GPU:
+
+- The CUDA + HIP llama.cpp build below
+- `nvidia-smi`, `amd-smi`, ROCm sysfs, and `llama-server --list-devices` on that host
+- `dmidecode` as root against the EPYC DIMMs
+- Loading a real MoE GGUF with the emitted `-ot` regexes
+- `llama-imatrix`, `LLAMA_MOE_CACHE_TRACE`, or `scripts/moe-cache-tune.py`
+- llama-server health checks, spill detection, and restart
+- Host-to-device bandwidth via `nvbandwidth` or `rocm-bandwidth-test`
+- Any claim about achieved tokens/s, hop latency, or DDR STREAM bandwidth
+
+`--mock` replays a fixture of that machine through the same parsers. Treat
+its `hardware.json` as a fixture, not as a probe of the computer you are on.
+
+## Install
+
+Ubuntu 24.04, Python 3.11 or newer.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+tierwise --version
+```
+
+Optional: `pip install -e ".[nvidia]"` for the NVML fallback (`nvidia-ml-py`,
+imported as `pynvml`) when `nvidia-smi` is missing. AMD VRAM is read from
+`amd-smi` or from `/sys/class/drm/card*/device/mem_info_vram_*`. The `amdsmi`
+Python module is not required.
+
+## Mock quickstart
+
+This is the path the tests cover.
+
+```bash
+tierwise run --mock --out-dir tierwise-out
+```
+
+That writes `hardware.json`, a mock calibration fixture, a synthetic MoE
+shape, a synthetic routing profile, `plan.json`, `command.txt`, and a dry-run
+orchestration file. The process prints a `llama-server` command and does not
+start the server. Timings in the plan are estimates. The calibration file is
+a fixture, not a measurement.
+
+```bash
+tierwise probe --mock -o hardware.json
+tierwise plan --mock -o plan.json
+tierwise bench --mock -o bench.json
+pytest
+```
+
+`bench.json` holds three commands (frontend-only experts in RAM, a contiguous
+three-device split, and the concentration plan) and
+`estimated_expert_us_per_token`. `measured_avg_ts` stays empty unless you pass
+`--llama-bench-json` pointing at a real `llama-bench -o json` file.
+
+## Building llama.cpp (CUDA + HIP, one binary)
+
+Not run in this workspace. Flags below exist on llama.cpp commit
+`279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. `GGML_HIP_ROCWMMA_FATTN` does
+**not** exist on that revision, so it is not in this recipe. See
+[docs/discrepancies.md](docs/discrepancies.md).
+
+The 4080 Super is Ada, `sm_89`. The R9700 is `gfx1201`. Dynamic backends let
+one `llama-server` load `CUDA0` and `ROCm0` together.
+
+```bash
+# ROCm 10.x userspace on the host. A typical layout:
+export HIPCXX="$(hipconfig -l)/clang"
+export HIP_PATH="$(hipconfig -R)"
+
+cmake -B build \
+  -DBUILD_SHARED_LIBS=ON \
+  -DGGML_BACKEND_DL=ON \
+  -DGGML_CPU_ALL_VARIANTS=ON \
+  -DGGML_CUDA=ON \
+  -DCMAKE_CUDA_ARCHITECTURES=89 \
+  -DGGML_HIP=ON \
+  -DGPU_TARGETS=gfx1201 \
+  -DCMAKE_BUILD_TYPE=Release
+
+cmake --build build -j
+./build/bin/llama-server --list-devices
+```
+
+`--list-devices` prints `CUDA0: … (MiB, MiB free)` and `ROCm0`. It does not
+print PCI ids. TierWiseAI joins those names to `nvidia-smi` / `amd-smi` /
+sysfs in vendor order.
+
+Platform notes from the design, not re-validated here: Ubuntu 24.04, NVIDIA
+driver branch R620 with CUDA 13.5 (a 580+ driver can run CUDA 13.x), ROCm
+10.x for the R9700. `iommu=pt` is the ROCm multi-GPU suggestion. Phase 2
+(more R9700s, 3090s, nvdriver) is out of scope.
+
+## Using a real GGUF
+
+```bash
+tierwise probe -o hardware.json          # degrades if a tool is missing
+tierwise calibrate --hardware hardware.json --seconds 5 --nvme-file /models/x.gguf
+tierwise inspect model.gguf
+tierwise profile task --prompts physics --model model.gguf --llama-imatrix ./build/bin/llama-imatrix
+# run the printed llama-imatrix command, then:
+tierwise profile task --imatrix profile.gguf --name physics -o physics.json
+tierwise plan --hardware hardware.json --model model.gguf --profile physics.json \
+  --calibration calibration.json -o plan.json
+tierwise serve --plan plan.json --dry-run
+```
+
+`dmidecode -t memory` needs root to see DIMM type and channel population.
+Without it the probe still records RAM size from `psutil` and marks type,
+speed, and channels unverified. The planner then refuses to apply the
+8-channel 204.8 GB/s peak.
+
+Task profiles need `llama-imatrix --output-format gguf` (the printed command
+includes it). The legacy `.dat` writer does not store a separate per-expert
+count array. Learning mode reads `LLAMA_MOE_CACHE_TRACE` (`MCT1`) and only
+sees layers whose experts are in the MoE cache:
+
+```bash
+LLAMA_MOE_CACHE_TRACE=serve.trace ./build/bin/llama-server ...
+tierwise profile learn --trace serve.trace --plan plan.json --idle -o proposal.json
+```
+
+Prompt packs for physics and code are in `src/tierwiseai/prompts/`. They are
+short original prompts, not a benchmark corpus.
+
+## Command shape
+
+The planner keeps attention on the frontend (`--split-mode none --main-gpu 0`,
+`-ngl all`, `--fit off`) and moves whole expert tensors with `-ot`. A spread
+layer is ranked by hits per byte. A skewed layer stays in RAM and uses
+`--moe-cache-mib`. Details, including the waste of cold experts inside a
+merged tensor, are in [docs/concentration.md](docs/concentration.md). The
+module map is in [docs/architecture.md](docs/architecture.md).
+
+Cache size and CPU share are estimates. Size them for real with llama.cpp's
+`scripts/moe-cache-tune.py` before leaving the server unattended.
+
+## Layout
+
+```
+src/tierwiseai/          Python package and the `tierwise` CLI
+src/tierwiseai/data/     versioned spec table and mock probe fixtures
+src/tierwiseai/prompts/  sample physics and code prompt sets
+docs/                    architecture, concentration, llama.cpp discrepancies
+tests/                   parsers, planner, synthetic GGUF, mock CLI
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

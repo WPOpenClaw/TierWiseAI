@@ -1,0 +1,396 @@
+"""tierwise command line."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from tierwiseai import __version__
+from tierwiseai.bench import report, scenarios, write_report
+from tierwiseai.calibrate import calibrate_live, mock_calibration
+from tierwiseai.errors import UserFacingError
+from tierwiseai.gguf_model import mock_model, read_gguf
+from tierwiseai.imatrix import imatrix_command, profile_from_imatrix, profile_from_trace
+from tierwiseai.io_util import dump_json, load_json
+from tierwiseai.concentration import classify_layer
+from tierwiseai.learning import advance_streak, disposition, ema_update, new_state, ready
+from tierwiseai.orchestrate import dry_run
+from tierwiseai.planner import build_plan
+from tierwiseai.probe import probe_live, probe_mock
+from tierwiseai.profile import empty_profile, load_profile, mock_profile, save_profile
+from tierwiseai.pipeline import run_mock
+
+
+def console() -> None:
+    sys.exit(main())
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="tierwise",
+        description=(
+            "TierWiseAI alpha: hardware-aware MoE placement for llama.cpp. "
+            "Times it prints are cost-model estimates unless a tool output file is supplied."
+        ),
+    )
+    parser.add_argument("--version", action="version", version=f"tierwiseai {__version__} (alpha)")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    probe = sub.add_parser("probe", help="write hardware.json")
+    probe.add_argument("--mock", action="store_true", help="replay the packaged target-machine fixture")
+    probe.add_argument("-o", "--output", type=Path, default=Path("hardware.json"))
+    probe.set_defaults(func=_cmd_probe)
+
+    spec = sub.add_parser("specs", help="match a hardware.json to the spec table")
+    spec_sub = spec.add_subparsers(dest="spec_cmd", required=True)
+    match = spec_sub.add_parser("match")
+    match.add_argument("hardware", type=Path)
+    match.add_argument("-o", "--output", type=Path)
+    match.set_defaults(func=_cmd_specs)
+
+    cal = sub.add_parser("calibrate", help="optional bandwidth calibration")
+    cal.add_argument("--mock", action="store_true")
+    cal.add_argument("--hardware", type=Path)
+    cal.add_argument("--nvme-file", type=Path)
+    cal.add_argument("--seconds", type=float, default=3.0)
+    cal.add_argument("-o", "--output", type=Path, default=Path("calibration.json"))
+    cal.set_defaults(func=_cmd_calibrate)
+
+    inspect = sub.add_parser("inspect", help="summarize expert tensors in a GGUF")
+    inspect.add_argument("model", type=Path)
+    inspect.add_argument("-o", "--output", type=Path)
+    inspect.set_defaults(func=_cmd_inspect)
+
+    profile = sub.add_parser("profile", help="task profiles and learning mode")
+    prof_sub = profile.add_subparsers(dest="profile_cmd", required=True)
+    task = prof_sub.add_parser("task", help="imatrix counts or an MCT1 trace")
+    task.add_argument("--prompts", help="physics, code, or a path to a prompt file")
+    task.add_argument("--imatrix", type=Path)
+    task.add_argument("--trace", type=Path)
+    task.add_argument("--model", type=Path)
+    task.add_argument("--llama-imatrix", default="llama-imatrix")
+    task.add_argument("--name", default="task")
+    task.add_argument("-o", "--output", type=Path)
+    task.set_defaults(func=_cmd_profile_task)
+
+    learn = prof_sub.add_parser("learn", help="EMA counters and an idle replan proposal")
+    learn.add_argument("--trace", type=Path, required=True)
+    learn.add_argument("--state", type=Path)
+    learn.add_argument("--plan", type=Path, help="current plan.json, used as the incumbent placement")
+    learn.add_argument("--idle", action="store_true")
+    learn.add_argument("--half-life", type=float, default=50_000)
+    learn.add_argument("-o", "--output", type=Path, required=True)
+    learn.set_defaults(func=_cmd_learn)
+
+    plan = sub.add_parser("plan", help="emit a llama-server command")
+    plan.add_argument("--mock", action="store_true")
+    plan.add_argument("--hardware", type=Path)
+    plan.add_argument("--model", type=Path)
+    plan.add_argument("--profile", type=Path)
+    plan.add_argument("--calibration", type=Path)
+    plan.add_argument("-o", "--output", type=Path)
+    _add_plan_flags(plan)
+    plan.set_defaults(func=_cmd_plan)
+
+    serve = sub.add_parser("serve", help="dry-run or describe supervision of one server")
+    serve.add_argument("--plan", type=Path, required=True)
+    serve.add_argument("--dry-run", action="store_true", default=True)
+    serve.add_argument("-o", "--output", type=Path)
+    serve.set_defaults(func=_cmd_serve)
+
+    bench = sub.add_parser("bench", help="write baseline, contiguous, and tuned commands")
+    bench.add_argument("--mock", action="store_true")
+    bench.add_argument("--hardware", type=Path)
+    bench.add_argument("--model", type=Path)
+    bench.add_argument("--profile", type=Path)
+    bench.add_argument("--llama-bench-json", type=Path, help="optional measured llama-bench JSON to attach")
+    bench.add_argument("-o", "--output", type=Path, default=Path("bench.json"))
+    _add_plan_flags(bench)
+    bench.set_defaults(func=_cmd_bench)
+
+    run = sub.add_parser("run", help="probe, plan, print the llama-server command, dry-run supervision")
+    run.add_argument("--mock", action="store_true")
+    run.add_argument("--out-dir", type=Path, default=Path("tierwise-out"))
+    _add_plan_flags(run)
+    run.set_defaults(func=_cmd_run)
+
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except UserFacingError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _add_plan_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--ctx", type=int, default=4096)
+    parser.add_argument("--parallel", type=int, default=4)
+    parser.add_argument("--kv-type", default="q8_0")
+    parser.add_argument("--margin-mib", type=int, default=1024)
+    parser.add_argument("--margin-percent", type=int, default=8)
+    parser.add_argument("--hop-us", type=float)
+    parser.add_argument("--moe-cache-mib", type=int)
+    parser.add_argument("--moe-cache-cpu-share", type=float)
+    parser.add_argument("--whole-layer", action="store_true")
+    parser.add_argument("--llama-server", default="llama-server")
+    parser.add_argument("--frontend", help="llama.cpp device name to keep attention on, such as CUDA0")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+
+
+def _plan_kwargs(args: argparse.Namespace) -> dict:
+    return {
+        "n_ctx": args.ctx,
+        "n_parallel": args.parallel,
+        "kv_type": args.kv_type,
+        "margin_floor_mib": args.margin_mib,
+        "margin_percent": args.margin_percent,
+        "hop_us": args.hop_us,
+        "cache_mib": args.moe_cache_mib,
+        "cpu_share": args.moe_cache_cpu_share,
+        "whole_layer": args.whole_layer,
+        "llama_server": args.llama_server,
+        "frontend": args.frontend,
+        "host": args.host,
+        "port": args.port,
+    }
+
+
+def _cmd_probe(args: argparse.Namespace) -> int:
+    hardware = probe_mock() if args.mock else probe_live()
+    dump_json(args.output, hardware)
+    print(f"wrote {args.output}  fingerprint={hardware['fingerprint']}  gpus={len(hardware['gpus'])}")
+    for warning in hardware["warnings"]:
+        print(f"warning: {warning}", file=sys.stderr)
+    return 0
+
+
+def _cmd_specs(args: argparse.Namespace) -> int:
+    from tierwiseai.specs import match_hardware
+
+    hardware = load_json(args.hardware)
+    matched = match_hardware(hardware)
+    if args.output:
+        dump_json(args.output, matched)
+    else:
+        print(json_summary(matched))
+    return 0
+
+
+def _cmd_calibrate(args: argparse.Namespace) -> int:
+    if args.mock:
+        hardware = load_json(args.hardware) if args.hardware else probe_mock()
+        payload = mock_calibration(hardware)
+    else:
+        hardware = load_json(args.hardware) if args.hardware else probe_live()
+        payload = calibrate_live(
+            hardware,
+            seconds=args.seconds,
+            nvme_file=str(args.nvme_file) if args.nvme_file else None,
+        )
+    dump_json(args.output, payload)
+    print(f"wrote {args.output}")
+    for note in payload.get("notes") or []:
+        print(note)
+    return 0
+
+
+def _cmd_inspect(args: argparse.Namespace) -> int:
+    model = read_gguf(args.model)
+    if args.output:
+        dump_json(args.output, model.to_dict())
+    print(
+        f"{model.architecture} layers={model.n_layer} experts={model.n_expert} "
+        f"top-k={model.n_expert_used} expert_bytes={model.expert_bytes} dense_bytes={model.dense_bytes}"
+    )
+    for warning in model.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    return 0
+
+
+def _cmd_profile_task(args: argparse.Namespace) -> int:
+    if args.imatrix:
+        profile = profile_from_imatrix(args.imatrix, name=args.name)
+    elif args.trace:
+        profile = profile_from_trace(args.trace, name=args.name)
+    else:
+        prompts = _resolve_prompts(args.prompts or "physics")
+        model = str(args.model or "model.gguf")
+        output = str(args.output or "profile.gguf")
+        argv = imatrix_command(args.llama_imatrix, model, str(prompts), output)
+        print(" ".join(argv))
+        print(
+            "llama-imatrix was not started. Re-run with --imatrix on the GGUF it writes. "
+            "Use --output-format gguf so per-expert .counts tensors are stored. "
+            "The legacy .dat format does not keep a separate count array."
+        )
+        return 0
+    if args.output:
+        save_profile(args.output, profile)
+        print(f"wrote {args.output}")
+    else:
+        print(json_summary(profile.to_dict()))
+    return 0
+
+
+def _cmd_learn(args: argparse.Namespace) -> int:
+    from tierwiseai.trace import read_trace
+
+    profile = profile_from_trace(args.trace)
+    trace = read_trace(args.trace)
+    state = load_json(args.state) if args.state and args.state.exists() else new_state(args.half_life)
+    n_used = max(1, int(trace.get("n_expert_used") or 1))
+    selections = sum(len(rec["ids"]) for rec in trace["records"])
+    tokens = selections / n_used
+    ema = dict(state.get("ema") or {})
+    half = float(state["half_life_tokens"])
+    for layer, counts in profile.layers.items():
+        total = sum(counts) or 1.0
+        for expert, hits in enumerate(counts):
+            key = f"{layer}:{expert}"
+            ema[key] = ema_update(float(ema.get(key, 0.0)), hits / total, tokens, half)
+    streak = {str(k): int(v) for k, v in (state.get("streak") or {}).items()}
+    proposals = []
+    if args.plan and args.plan.exists():
+        saved = load_json(args.plan)
+        for layer in saved.get("layers", []):
+            index = int(layer["layer"])
+            counts = profile.counts(index)
+            if counts is None:
+                continue
+            kind = classify_layer(counts)
+            device = layer["device"]
+            # Skewed layers belong in RAM. Spread layers that are still on the CPU
+            # are worth another planner pass. This does not invent a device time.
+            mismatch = (kind == "skewed" and device != "CPU") or (kind == "spread" and device == "CPU")
+            key = str(index)
+            streak[key] = advance_streak(int(streak.get(key, 0)), mismatch)
+            if mismatch and ready(streak[key], int(state["windows_required"])):
+                proposals.append(
+                    {
+                        "layer": index,
+                        "incumbent": device,
+                        "observed_class": kind,
+                        "candidate": "CPU" if kind == "skewed" else "replan",
+                        "streak": streak[key],
+                        "estimate": True,
+                    }
+                )
+    updated = dict(state)
+    updated["ema"] = ema
+    updated["streak"] = streak
+    updated["windows"] = int(state.get("windows", 0)) + 1
+    updated["tokens"] = float(state.get("tokens", 0)) + tokens
+    updated["proposals"] = proposals
+    updated["should_replan"] = bool(proposals)
+    updated["disposition"] = disposition(bool(proposals), args.idle)
+    updated["note"] = (
+        "EMA hit fractions use this trace as one window. "
+        "A proposal means the observed class no longer matches the saved plan "
+        "for three windows. Rebuild with `tierwise plan` and restart llama-server "
+        "only when it is idle. -ot does not change on a live process."
+    )
+    dump_json(args.output, updated)
+    if args.state:
+        persistent = {
+            k: v
+            for k, v in updated.items()
+            if k not in {"proposals", "should_replan", "disposition", "note"}
+        }
+        dump_json(args.state, persistent)
+    print(f"wrote {args.output} disposition={updated['disposition']}")
+    return 0
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    if args.mock:
+        hardware = probe_mock()
+        model = mock_model()
+        profile = mock_profile()
+        calibration = mock_calibration(hardware)
+    else:
+        if not args.hardware or not args.model:
+            raise UserFacingError("plan requires --hardware and --model, or --mock")
+        hardware = load_json(args.hardware)
+        model = read_gguf(args.model)
+        profile = load_profile(args.profile) if args.profile else empty_profile()
+        calibration = load_json(args.calibration) if args.calibration else None
+    plan = build_plan(hardware, model, profile, calibration=calibration, **_plan_kwargs(args))
+    if args.output:
+        dump_json(args.output, plan)
+    print(plan["human"])
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    plan = load_json(args.plan)
+    payload = dry_run(plan)
+    if args.output:
+        dump_json(args.output, payload)
+    print(payload["command"])
+    print(payload["note"])
+    print(f"OpenAI base URL when the server is running: {payload['openai_base_url']}")
+    print(f"parallel slots: {payload['parallel_slots']}")
+    return 0
+
+
+def _cmd_bench(args: argparse.Namespace) -> int:
+    if args.mock:
+        hardware = probe_mock()
+        model = mock_model()
+        profile = mock_profile()
+    else:
+        if not args.hardware or not args.model:
+            raise UserFacingError("bench requires --hardware and --model, or --mock")
+        hardware = load_json(args.hardware)
+        model = read_gguf(args.model)
+        profile = load_profile(args.profile) if args.profile else empty_profile()
+    rows = scenarios(hardware, model, profile, calibration=None, **_plan_kwargs(args))
+    if args.llama_bench_json:
+        from tierwiseai.bench import attach_measurements
+
+        rows = attach_measurements(rows, args.llama_bench_json)
+    payload = report(rows, executed=False)
+    write_report(args.output, payload)
+    print(payload["note"])
+    for row in rows:
+        print(f"{row['name']}: estimated_expert_us_per_token={row['estimated_expert_us_per_token']:.1f} (estimate)")
+    print(f"wrote {args.output} and {Path(args.output).with_suffix('.csv')}")
+    return 0
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    if not args.mock:
+        raise UserFacingError(
+            "tierwise run currently implements the dry-run path with --mock. "
+            "For a GGUF on a live probe, use: tierwise probe, tierwise plan, tierwise serve --dry-run."
+        )
+    result = run_mock(args.out_dir, **_plan_kwargs(args))
+    plan = result["plan"]
+    print(plan["human"])
+    print("dry-run orchestration: llama-server was not started")
+    print(f"OpenAI base URL when the server is running: {plan['openai_base_url']}")
+    print(f"parallel slots: {plan['parallel']}")
+    print(f"wrote {result['out_dir']}")
+    return 0
+
+
+def _resolve_prompts(name: str) -> Path:
+    if name in {"physics", "code"}:
+        prompts = Path(__file__).resolve().parent / "prompts" / f"{name}.txt"
+        if prompts.is_file():
+            return prompts
+    path = Path(name)
+    if path.is_file():
+        return path
+    raise UserFacingError(f"prompt set not found: {name}")
+
+
+def json_summary(obj: dict) -> str:
+    import json
+
+    return json.dumps(obj, indent=2)
+
+
+__all__ = ["main", "console"]

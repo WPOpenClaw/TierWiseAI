@@ -1,0 +1,2 @@
+name, pci.bus_id, memory.total [MiB], memory.free [MiB], pcie.link.gen.current, pcie.link.width.current
+NVIDIA GeForce RTX 4080 SUPER, 00000000:01:00.0, 16376 MiB, 16000 MiB, 4, 16
