@@ -25,6 +25,7 @@ import shlex
 from tierwiseai.concentration import classify_layer, layer_report
 from tierwiseai.errors import UserFacingError
 from tierwiseai.gguf_model import ModelShape, kv_bytes
+from tierwiseai.heatmap import format_plan_attachment
 from tierwiseai.profile import Profile
 from tierwiseai.specs import load_specs, match_hardware
 from tierwiseai.units import GIB, MIB, margin_mib
@@ -282,6 +283,7 @@ def build_plan(
     cpu_share: float | None = None,
     whole_layer: bool = False,
     seed_path: str | None = None,
+    heatmap_placement: dict | None = None,
     policy: str = "concentration",
     llama_server: str = "llama-server",
     host: str = "127.0.0.1",
@@ -540,7 +542,9 @@ def build_plan(
         warnings,
         shlex.join(argv),
     )
-    return {
+    if heatmap_placement:
+        text = text.rstrip("\n") + "\n\n" + format_plan_attachment(heatmap_placement)
+    payload = {
         "schema": "tierwiseai.plan.v1",
         "estimate": True,
         "estimate_note": (
@@ -589,6 +593,9 @@ def build_plan(
         "seed_path": seed_path,
         "human": text,
     }
+    if heatmap_placement:
+        payload["heatmap"] = heatmap_placement
+    return payload
 
 
 def demote_coldest(plan: dict, device: str) -> dict:

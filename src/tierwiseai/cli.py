@@ -20,6 +20,19 @@ from tierwiseai.calibrate import (
 )
 from tierwiseai.errors import UserFacingError
 from tierwiseai.gguf_model import mock_model, read_gguf
+from tierwiseai.heatmap import (
+    build_heatmap,
+    footprint_from_model,
+    format_heatmap,
+    format_placement,
+    load_heatmap,
+    merge_heatmaps,
+    parse_tiers,
+    place_experts,
+    save_heatmap,
+    tiers_from_hardware,
+    write_heatmap_seed,
+)
 from tierwiseai.imatrix import imatrix_command, profile_from_imatrix, profile_from_trace
 from tierwiseai.io_util import dump_json, load_json
 from tierwiseai.concentration import classify_layer
@@ -141,6 +154,21 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("-o", "--output", type=Path)
     _add_plan_flags(plan)
     _add_calibrated_flags(plan)
+    plan.add_argument("--heatmap", type=Path, help="optional expert heatmap JSON to attach")
+    plan.add_argument(
+        "--domain",
+        help="heatmap domain, or a blend such as physics=0.6,code=0.4",
+    )
+    plan.add_argument(
+        "--moe-cache-seed",
+        type=Path,
+        help="seed file passed through as llama-server --moe-cache-seed",
+    )
+    plan.add_argument(
+        "--expert-mib",
+        type=float,
+        help="per-expert footprint when --heatmap is set (default: derive from the model)",
+    )
     plan.set_defaults(func=_cmd_plan)
 
     serve = sub.add_parser("serve", help="dry-run or describe supervision of one server")
@@ -165,6 +193,72 @@ def main(argv: list[str] | None = None) -> int:
     _add_plan_flags(run)
     _add_calibrated_flags(run)
     run.set_defaults(func=_cmd_run)
+
+    heat = sub.add_parser("heatmap", help="per-domain MoE expert activation heatmaps")
+    heat_sub = heat.add_subparsers(dest="heat_cmd", required=True)
+
+    heat_build = heat_sub.add_parser("build", help="aggregate traces into one domain")
+    heat_build.add_argument("--domain", required=True, help="domain name, such as physics or code")
+    heat_build.add_argument("traces", nargs="*", type=Path, help="JSONL, CSV/TSV, or router trace files")
+    heat_build.add_argument("-t", "--trace", action="append", type=Path, help="extra trace file")
+    heat_build.add_argument("-o", "--output", type=Path, help="heatmap JSON to write")
+    heat_build.add_argument(
+        "--into",
+        type=Path,
+        help="add or replace this domain in an existing heatmap, leaving other domains in place",
+    )
+    heat_build.add_argument(
+        "--per-layer",
+        action="store_true",
+        help="emit L<layer>.expert_<id> keys when the trace names a layer",
+    )
+    heat_build.set_defaults(func=_cmd_heatmap_build)
+
+    heat_merge = heat_sub.add_parser("merge", help="combine heatmap JSON files")
+    heat_merge.add_argument("heatmaps", nargs="+", type=Path)
+    heat_merge.add_argument("-o", "--output", type=Path, required=True)
+    heat_merge.add_argument(
+        "--replace",
+        action="store_true",
+        help="replace a whole domain when a later file has the same name",
+    )
+    heat_merge.set_defaults(func=_cmd_heatmap_merge)
+
+    heat_show = heat_sub.add_parser("show", help="print a heatmap")
+    heat_show.add_argument("heatmap", type=Path)
+    heat_show.add_argument("--domain", help="show one domain")
+    heat_show.add_argument("--json", action="store_true")
+    heat_show.set_defaults(func=_cmd_heatmap_show)
+
+    heat_place = heat_sub.add_parser(
+        "place",
+        help="pack hottest experts into ordered tiers (4080, R9700, RAM, NVMe)",
+    )
+    heat_place.add_argument("--heatmap", type=Path, required=True)
+    heat_place.add_argument("--domain", required=True, help="domain or blend, such as physics=0.6,code=0.4")
+    heat_place.add_argument(
+        "--tiers",
+        help="ordered capacities in GiB, such as 4080:16,r9700:64,ram:200,nvme:1000",
+    )
+    heat_place.add_argument("--hardware", type=Path, help="hardware.json; used when --tiers is omitted")
+    heat_place.add_argument("--expert-mib", type=float, help="bytes each expert occupies, in MiB")
+    heat_place.add_argument("--model", type=Path, help="GGUF whose expert tensors set the footprint")
+    heat_place.add_argument("--json", action="store_true", help="print the placement JSON")
+    heat_place.add_argument("-o", "--output", type=Path, help="write the placement JSON")
+    heat_place.set_defaults(func=_cmd_heatmap_place)
+
+    heat_seed = heat_sub.add_parser("export-seed", help="write a --moe-cache-seed file from a heatmap")
+    heat_seed.add_argument("--heatmap", type=Path, required=True)
+    heat_seed.add_argument("--domain", required=True)
+    heat_seed.add_argument("-o", "--output", type=Path, required=True)
+    heat_seed.add_argument("--layers", type=int, help="repeat flat expert_<id> keys across this many layers")
+    heat_seed.add_argument("--model", type=Path, help="read n_layer from a GGUF when --layers is omitted")
+    heat_seed.add_argument(
+        "--hot-coverage",
+        type=float,
+        help="keep the hottest prefix covering this fraction of activation mass, such as 0.8",
+    )
+    heat_seed.set_defaults(func=_cmd_heatmap_export)
 
     args = parser.parse_args(argv)
     try:
@@ -507,7 +601,13 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         model = read_gguf(args.model)
         profile = load_profile(args.profile) if args.profile else empty_profile()
         calibration = load_json(args.calibration) if args.calibration else None
-    plan = build_plan(hardware, model, profile, calibration=calibration, **_plan_kwargs(args))
+    kwargs = _plan_kwargs(args)
+    if getattr(args, "moe_cache_seed", None):
+        kwargs["seed_path"] = str(args.moe_cache_seed)
+    placement = _heatmap_for_plan(args, hardware, model)
+    if placement is not None:
+        kwargs["heatmap_placement"] = placement
+    plan = build_plan(hardware, model, profile, calibration=calibration, **kwargs)
     plan = _apply_calibrated_args(plan, hardware, model, args)
     if args.output:
         dump_json(args.output, plan)
@@ -569,6 +669,131 @@ def _cmd_run(args: argparse.Namespace) -> int:
     print(f"OpenAI base URL when the server is running: {plan['openai_base_url']}")
     print(f"parallel slots: {plan['parallel']}")
     print(f"wrote {result['out_dir']}")
+    return 0
+
+
+def _heatmap_for_plan(args: argparse.Namespace, hardware: dict, model) -> dict | None:
+    path = getattr(args, "heatmap", None)
+    domain = getattr(args, "domain", None)
+    if path is None:
+        if domain:
+            raise UserFacingError("--domain requires --heatmap")
+        return None
+    heatmap = load_heatmap(path)
+    if not domain:
+        names = list(heatmap)
+        if len(names) != 1:
+            raise UserFacingError(
+                "--domain is required when the heatmap has more than one domain "
+                f"({', '.join(names)})"
+            )
+        domain = names[0]
+    expert_mib = getattr(args, "expert_mib", None)
+    tiers = tiers_from_hardware(hardware)
+    if expert_mib is not None:
+        placement = place_experts(heatmap, domain, tiers, expert_mib=expert_mib)
+    else:
+        placement = place_experts(
+            heatmap,
+            domain,
+            tiers,
+            expert_bytes_for=lambda key: footprint_from_model(model, key),
+        )
+    placement["heatmap_path"] = str(path)
+    return placement
+
+
+def _trace_paths(args: argparse.Namespace) -> list[Path]:
+    paths = list(args.traces or []) + list(args.trace or [])
+    if not paths:
+        raise UserFacingError("heatmap build needs at least one trace file")
+    return paths
+
+
+def _cmd_heatmap_build(args: argparse.Namespace) -> int:
+    built, stats = build_heatmap(_trace_paths(args), args.domain, per_layer=args.per_layer)
+    if args.into:
+        if not args.into.is_file():
+            raise UserFacingError(f"heatmap not found: {args.into}")
+        heatmap = merge_heatmaps(load_heatmap(args.into), built, replace=True)
+    else:
+        heatmap = built
+    dest = args.output or args.into
+    if dest is None:
+        print(json_summary(heatmap))
+    else:
+        save_heatmap(dest, heatmap)
+        print(f"wrote {dest}")
+    print(
+        f"domain={args.domain} records={stats['records']} "
+        f"experts={len(heatmap[args.domain])} skipped_lines={stats['skipped_lines']}"
+    )
+    return 0
+
+
+def _cmd_heatmap_merge(args: argparse.Namespace) -> int:
+    heatmap = merge_heatmaps(*(load_heatmap(path) for path in args.heatmaps), replace=args.replace)
+    save_heatmap(args.output, heatmap)
+    print(f"wrote {args.output} domains={','.join(heatmap)}")
+    return 0
+
+
+def _cmd_heatmap_show(args: argparse.Namespace) -> int:
+    heatmap = load_heatmap(args.heatmap)
+    if args.domain:
+        if args.domain not in heatmap:
+            known = ", ".join(heatmap) or "(none)"
+            raise UserFacingError(f"heatmap has no domain {args.domain!r}. Known domains: {known}")
+        heatmap = {args.domain: heatmap[args.domain]}
+    if args.json:
+        print(json_summary(heatmap))
+    else:
+        print(format_heatmap(heatmap), end="")
+    return 0
+
+
+def _cmd_heatmap_place(args: argparse.Namespace) -> int:
+    heatmap = load_heatmap(args.heatmap)
+    if args.tiers:
+        tiers = parse_tiers(args.tiers)
+    elif args.hardware:
+        tiers = tiers_from_hardware(load_json(args.hardware))
+    else:
+        raise UserFacingError(
+            "place needs --tiers or --hardware. "
+            "Example: --tiers 4080:16,r9700:64,ram:200,nvme:1000"
+        )
+    kwargs = {}
+    if args.expert_mib is not None:
+        kwargs["expert_mib"] = args.expert_mib
+    elif args.model:
+        model = read_gguf(args.model)
+        kwargs["expert_bytes_for"] = lambda key: footprint_from_model(model, key)
+    placement = place_experts(heatmap, args.domain, tiers, **kwargs)
+    placement["heatmap_path"] = str(args.heatmap)
+    if args.output:
+        dump_json(args.output, placement)
+        print(f"wrote {args.output}")
+    if args.json:
+        print(json_summary(placement))
+    else:
+        print(format_placement(placement), end="")
+    return 0
+
+
+def _cmd_heatmap_export(args: argparse.Namespace) -> int:
+    heatmap = load_heatmap(args.heatmap)
+    n_layers = args.layers
+    if n_layers is None and args.model:
+        n_layers = read_gguf(args.model).n_layer
+    rows = write_heatmap_seed(
+        args.output,
+        heatmap,
+        args.domain,
+        n_layers=n_layers,
+        hot_coverage=args.hot_coverage,
+    )
+    print(f"wrote {args.output} rows={rows}")
     return 0
 
 
