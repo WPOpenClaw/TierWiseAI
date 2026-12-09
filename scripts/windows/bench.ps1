@@ -151,7 +151,7 @@ function Invoke-Llama(
             $raw = (& $smi --query-gpu=memory.used --format=csv,noheader,nounits | Select-Object -First 1)
             $n = [int]("$raw".Trim())
             if ($n -gt $peak) { $peak = $n }
-        } catch {}
+        } catch { Write-Verbose $_.Exception.Message }
         $elapsed = (Get-Date) - $runStart
         $overall = (Get-Date) - $OverallStart
         $eta = "--"
@@ -172,16 +172,16 @@ function Invoke-Llama(
         if ($elapsed.TotalSeconds -ge $RunTimeoutSec) {
             $timedOut = $true
             & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
-            try { $p.Kill() } catch {}
+            try { $p.Kill() } catch { Write-Verbose $_.Exception.Message }
             break
         }
         Start-Sleep -Milliseconds 500
     }
-    if (-not $timedOut) { try { $p.WaitForExit() } catch {} }
+    if (-not $timedOut) { try { $p.WaitForExit() } catch { Write-Verbose $_.Exception.Message } }
     $outText = ""
     $errText = ""
-    try { $outText = [string]$outTask.Result } catch {}
-    try { $errText = [string]$errTask.Result } catch {}
+    try { $outText = [string]$outTask.Result } catch { Write-Verbose $_.Exception.Message }
+    try { $errText = [string]$errTask.Result } catch { Write-Verbose $_.Exception.Message }
     Write-Host ""
     $finalHint = Get-TokenHint ($outText + $errText)
     Write-Host ("[{0}/{1}] {2}  done {3}  {4}" -f $Index, $Total, $Label, (Format-Elapsed ((Get-Date) - $runStart)), $finalHint)
@@ -189,7 +189,7 @@ function Invoke-Llama(
     Write-Utf8NoBom $LogErr $errText
     $wall = [Math]::Round(((Get-Date) - $runStart).TotalSeconds, 1)
     $exit = $null
-    try { $exit = $p.ExitCode } catch {}
+    try { $exit = $p.ExitCode } catch { Write-Verbose $_.Exception.Message }
     return @{ Exit = $exit; Peak = $peak; TimedOut = $timedOut; Wall = $wall }
 }
 
@@ -201,7 +201,7 @@ function Test-CompletedRow($row) {
     return (($row.exit_code -eq 0) -and $measured)
 }
 
-function Save-Rows([object[]]$Items, [string]$Path) {
+function Write-ResultFile([object[]]$Items, [string]$Path) {
     $json = @($Items) | ConvertTo-Json -Depth 6
     if ($json.Trim().StartsWith("{")) { $json = "[$json]" }
     Write-Utf8NoBom $Path $json
@@ -264,7 +264,7 @@ foreach ($job in $planned) {
     if ($previous.ContainsKey($key)) {
         Write-Host ("[{0}/{1}] skip {2} {3} {4} (already completed; pass -Force to redo)" -f $index, $total, $job.Mode, $job.Model, $job.Prompt)
         $rows += $previous[$key]
-        Save-Rows $rows $rowsPath
+        Write-ResultFile $rows $rowsPath
         continue
     }
     $label = "{0} {1} {2}" -f $job.Mode, $job.Model, $job.Prompt
@@ -304,7 +304,7 @@ foreach ($job in $planned) {
     } elseif ($status -eq "error") {
         $notes += "$($job.Mode) $($job.Model) $($job.Prompt) exited $($measured.Exit). See $logErr"
     }
-    Save-Rows $rows $rowsPath
+    Write-ResultFile $rows $rowsPath
 }
 
 $notes += "expert_us_estimate is a cost-model sum in microseconds per token. tok/s columns are llama measurements. Do not treat one as a prediction of the other. wall_s is the measured process time."
