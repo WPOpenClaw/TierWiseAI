@@ -18,8 +18,9 @@ Simulation numbers are copied from `sim/out/` on branch `cursor/tierwiseai-0.2.1
 5. [Release history](#5-release-history)
 6. [External review](#6-external-review)
 7. [Simulation results](#7-simulation-results)
-8. [Untested work, limits, and a first boot](#8-untested-work-limits-and-a-first-boot)
-9. [References](#9-references)
+8. [Qwen 4 field notes and design implications](#8-qwen-4-field-notes-and-design-implications)
+9. [Untested work, limits, and a first boot](#9-untested-work-limits-and-a-first-boot)
+10. [References](#10-references)
 
 ## 1. Executive summary
 
@@ -61,7 +62,9 @@ The 30B-shaped model already fits on the current rig.
 **Recommendation.** For a 235B-class model, the next card that changes the
 result is another R9700, not a 3090. Buy a 3090 only after the experts already
 fit and the remaining difference is bandwidth. Do not treat these microseconds
-as measured tokens/s. The first real boot is in [section 8](#8-untested-work-limits-and-a-first-boot).
+as measured tokens/s. The first real boot is in [section 9](#9-untested-work-limits-and-a-first-boot).
+Qwen 4 owner reports, and what they would change, are in [section 8](#8-qwen-4-field-notes-and-design-implications).
+They are not measurements.
 
 ## 2. Hardware
 
@@ -475,7 +478,7 @@ later point it at a running server. Spill handling calls `demote_coldest`.
 
 | Step | What "done" means here |
 | --- | --- |
-| M0 Platform | Not done on the target box. The command is in section 8. |
+| M0 Platform | Not done on the target box. The command is in section 9. |
 | M1 Probe | Implemented. Live probe is untested on this hardware. `--mock` replays a fixture. |
 | M2 Specs and calibration | Spec table is in the repo. Calibration runs the tools if they exist and records a warning if they do not. |
 | M3 Planner | Implemented, including GGUF inspect and a dry-run memory check against free VRAM minus a 1024 MiB or 8% margin. |
@@ -747,9 +750,200 @@ sits on one R9700), which is inside the noise of an uncalibrated model.
 Do not buy against the mixed-32 rows. They hide the extra cards behind the
 skew rule.
 
-## 8. Untested work, limits, and a first boot
+## 8. Qwen 4 field notes and design implications
 
-### 8.1 Not run on the target machine
+The notes in this section are **unverified owner reports from a video** about
+Qwen 4 35B A3B, described as released around 4 Dec 2026. They include claims
+from people running the model and from engine authors. One claimed figure in
+that discussion was later described as a repetition loop. None of these
+tokens/s numbers were reproduced for this report. Do not treat them as
+TierWiseAI measurements, and do not put them next to the cost-model tables in
+section 7 as if they were the same kind of number.
+
+### 8.1 What the pinned llama.cpp tree actually contains
+
+Checked in the llama.cpp tree at `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`,
+which is also `master` and `HEAD` on https://github.com/ggml-org/llama.cpp as
+of this check (`git ls-remote` returned that same SHA for both).
+
+The commit is **9 Dec 2026, 18:47:21 +0530**, message `ggml : BF16 for the DSV4
+hc_pre and hc_post ops (CPU, CUDA) and CUDA REPEAT (#34062)`. That is later
+than 4 Dec 2026. The video's "build from 4 Dec 2026 or later" bar is met by
+the commit TierWiseAI already pins. This repo has not loaded a Qwen 4 GGUF
+with that build.
+
+What that tree implements:
+
+- The architecture string is `qwen4exp` (`LLM_ARCH_QWEN4EXP` in
+  `src/llama-arch.cpp`). There is no separate arch name `qwen4`.
+  `conversion/qwen4exp.py` registers `Qwen4ForCausalLM`, `Qwen4MoeForCausalLM`,
+  `Qwen4ExpForCausalLM`, and the conditional-generation variants.
+  `Qwen4ExpTextModel.supports_mtp_export` is true. A compatibility chat
+  template ships as `models/templates/Qwen4-35B-A3B.jinja`. The graph and
+  loader are `src/models/qwen4exp.cpp`.
+- The n-gram table the video calls an engram is, in this tree, the Qwen4
+  **PLE** (n-gram hash embedding). `llama_model_qwen4exp::load_arch_hparams`
+  reads `*.ple.layers`, `*.ple.ngram_size`, and the related keys.
+  `llama_model_qwen4exp::load_arch_tensors` creates the shared table as
+  `per_layer_token_embd.weight` (`LLM_TENSOR_PER_LAYER_TOKEN_EMBD`) with
+  `TENSOR_READ_LAZY`. Per-layer projections are `blk.N.ple_key`,
+  `blk.N.ple_value`, the three `ple_norm_*` weights, and `blk.N.ple_conv1d`.
+  `llm_graph_input_qwen4exp_ple` gathers `ple_n_heads` rows per token. The
+  hash runs on the host. `src/models/deepseek41.cpp` says its Engram path is
+  "the PLE n-gram hash of qwen4exp".
+- Separate tensor names `blk.N.engram_kv`, `engram_gate`, `engram_kv_b`,
+  `engram_lookup_norm`, `engram_pre_gamma`, and `engram_hc_scale` also exist
+  in `src/llama-arch.cpp`. Qwen4's loader does not create those names. A
+  placement rule aimed at Qwen 4 has to match `per_layer_token_embd` and
+  `ple_*`, not only `engram_*`.
+- MTP drafting flags exist. `--spec-type` accepts `draft-mtp` (the name table
+  in `common/speculative.cpp`). `--spec-draft-n-max` sets how many tokens to
+  draft. The default in `common_params_speculative_draft` (`common/common.h`)
+  is `n_max = 3`.
+- There is no `--no-mmap` switch. The load flag is `-lm` / `--load-mode`,
+  with values `auto`, `none`, `mmap`, `mlock`, `mmap+mlock`, and `dio`.
+  `none` is the mode that does not memory-map the file. `--lazy-mode`
+  (`on` / `auto` / `off`) is what reads lazy tensors such as the PLE table
+  from disk. `on` requires mmap. `auto` turns that on only for tensors larger
+  than 4 GiB.
+
+### 8.2 Unverified claims from the video
+
+Kept as claims, not results:
+
+- The model is three piles. The n-gram table is about 11.5 GB in Unsloth 1–4
+  bit files, about 22 GB at 8-bit, and about 41 GB at full precision. Each
+  token reads 16 rows, so RAM was described as almost free, NVMe as a few
+  percent, and a SATA SSD as a collapse from 43 tok/s to 4 tok/s. The advice
+  was to keep that table off the GPU. Ollama was said not to be able to do
+  that yet.
+- Experts: 256 per layer, 9 active per token. The suggested setup is all
+  experts in system RAM plus llama.cpp's GPU expert cache.
+- KV is hybrid. About one quarter of the layers grow an attention cache of
+  about 25 KB per token at f16 (about 3 GB at 128K context, about 25 GB at
+  1M). q8 halves that, q4 quarters it. The other three quarters are a fixed
+  state of about 63 MB per slot.
+- On a 3090, llama.cpp was claimed at about 150 tok/s against Ollama at about
+  62, on different quants. Fully on the GPU, 3 drafts was about 128 tok/s and
+  1 draft about 147, against about 150 with drafting off. An open crash was
+  described at 2 or more drafts on some NVIDIA and AMD setups. With experts
+  in RAM, drafting could be slower.
+- One 3090 with 64 GB DDR4, a larger 4-bit file, 256K context, q8 KV, and 2
+  drafts: about 32.7 tok/s with no expert cache, about 94 with a 12 GB cache,
+  about 110 with a 14 GB cache and mmap disabled. Fully on the GPU: about 150
+  tok/s at 70K context and about 92 at 256K.
+- An RX 7900 XTX on Vulkan was claimed at about 125 tok/s at 128K, ahead of
+  ROCm. On Strix Halo, Vulkan beat ROCm, and 3-bit versus 8-bit decode was
+  about 46 versus 42 tok/s. A 16 GB 5070 Ti with experts in RAM, a cache, and
+  2 drafts was about 73, against 48–55 for an automatic split. A 5080 with a
+  strong CPU was about 100.
+- On a 5090 past 256K context, llama.cpp was said to spill into Windows shared
+  memory and run 10–30× slower. The advice was to disable the CUDA sysmem
+  fallback.
+- On NVIDIA mainline, q8 and q4 KV decode was slower at long context because
+  only f16 hits the fast sparse attention kernel. A 24 GB card was described
+  as 64 versus 127 tok/s at 128K. A 3090 drop was about 10%. A fix was said to
+  be pending. Use f16 KV when it fits.
+- Prefill dominates a huge context. A DGX Spark figure of about 23 minutes for
+  1M tokens was quoted.
+- Other engines (Strata, Basalt, Guffo, CappyFlash, OMLX) had large claimed
+  gains. Two 16 GB 5060 Ti cards were said to go from 54 tok/s on llama.cpp to
+  147 on CappyFlash. Two 3090s on vLLM with 2 drafts were said to reach about
+  343 tok/s on code. A 600+ tok/s claim was identified as a repetition loop.
+- Quality notes, also unverified: Qwen 4 is more sensitive to heavy
+  quantization; pair a 4-bit model with an 8-bit n-gram table; avoid 1-bit;
+  reasoning effort high is the default; for repetition loops, presence penalty
+  1.5 and min_p 0.01. Prefer files from Qwen, ggml-org, and Unsloth.
+
+### 8.3 What this would change in TierWiseAI
+
+1. **Do not put the n-gram table in warm VRAM.** An earlier sketch put that
+   table on an L2 R9700. The reports say each token touches a handful of rows,
+   so the table should stay in RAM, or on NVMe if it is too big for RAM, and
+   off the GPU. That makes NVMe a real L4 tier for this one tensor, which the
+   current planner does not place (NVMe is documented as not an `-ot` target).
+   The tensor to match on this llama.cpp commit is `per_layer_token_embd`,
+   plus the small `blk.N.ple_*` projections, not `blk.N.engram_*`.
+   `--lazy-mode on` already knows how to read a lazy table from disk, and it
+   requires mmap. The video's "no mmap" result was about the expert cache, not
+   a proof that the table should be read without mmap. Those two knobs can
+   conflict. A 0.3 planner should place the table on CPU or on a lazy/NVMe
+   read, and should not copy the video's `--no-mmap` onto the table itself.
+   The flag to test for "no mmap" on this commit is `--load-mode none`, not a
+   switch named `--no-mmap`.
+2. **Expert-cache size becomes a first-class output.** The reports describe a
+   jump from no cache, to a 12 GB cache, to 14 GB plus mmap disabled, on a
+   3090 with experts in RAM. TierWiseAI's `--moe-cache-mib` is still a hot-byte
+   estimate capped by leftover VRAM. For a Qwen 4 shape (256 experts, 9
+   active, if a real file matches the video), the roadmap should try a cache
+   on the order of 12–14 GB and a run with `--load-mode none`, and record
+   which one actually wins. Those gigabytes are the video's claim, not a
+   calculated optimum.
+3. **Benchmark Vulkan against ROCm on the R9700.** The reports favour Vulkan
+   on RDNA (7900 XTX and Strix Halo). TierWiseAI's plan assumes the HIP
+   backend and `ROCm0`. A 0.3 checklist is to build llama.cpp with Vulkan as
+   well as HIP for `gfx1201` and compare them on one R9700 before locking the
+   device name. No such run exists in this repo.
+4. **MTP draft count is a tuning knob, with a crash to avoid.** The default
+   `--spec-draft-n-max` is 3. The reports say 3 drafts can wipe out the gain,
+   1 draft is the place to start, and 2 or more drafts crash some NVIDIA and
+   AMD setups. With experts in RAM, drafting can be slower than off. The
+   roadmap is to sweep `--spec-type draft-mtp` with `--spec-draft-n-max` 0, 1,
+   and 2, stop at the first crash, and not default Qwen 4 to 3.
+5. **Parallel slots belong in the VRAM budget.** The reports say the
+   non-growing layers reserve about 63 MB of fixed state per slot, and that
+   one slot beat the default of four because each slot also slices the
+   context. TierWiseAI's default `--parallel` is 4, and `kv_bytes` does not
+   multiply by the slot count. A concurrent-agents target and a one-slot
+   budget are different plans. 0.3 should add `parallel * fixed_state` to the
+   frontend reservation and print it.
+6. **KV type policy.** The reports say quantized q8/q4 KV misses the fast
+   sparse attention kernel on NVIDIA until a fix merges, so f16 is faster when
+   it fits, and q8 is what they used when the context was huge. The planner
+   currently defaults to `q8_0` (`--kv-type`). 0.3 should prefer f16 on the
+   NVIDIA frontend when the budget allows, and keep a quantized type when the
+   context would not fit. Recheck the kernel after the pin moves.
+7. **Silent spill is the same failure the overflow guard targets.** The 5090
+   report (Windows shared memory, 10–30× slower) is the CUDA side of the R9700
+   GTT spill. Patch `0002` logs `GGML_GPU_HOST_FALLBACK` and
+   `LLAMA_GPU_NO_HOST_FALLBACK=1` turns it into a failed allocation. That patch
+   is still uncompiled on a GPU. Qwen 4 at long context is the case that
+   should be used to test it, on both CUDA and HIP.
+
+### 8.4 Roadmap for 0.3.0
+
+No 0.3 code is in this commit. Recommended work, in order:
+
+1. Teach the probe and the planner to recognise `per_layer_token_embd` and
+   `blk.*.ple_*` on arch `qwen4exp`, and to pin that table to CPU (or to
+   `--lazy-mode on` if it is larger than RAM). Do not place it on an R9700.
+2. Add an NVMe tier to the cost model for that table only, using the calibrated
+   sequential read rather than the 14 GB/s RAID0 estimate.
+3. Emit a Qwen 4 cache suggestion in the 12–14 GB range when leftover VRAM
+   allows, and print both `--load-mode auto` and `--load-mode none` as
+   variants to measure. Do not hard-code the video's tok/s.
+4. Add a Vulkan-versus-HIP device probe for the R9700, and a bench row that
+   runs the same plan on each backend.
+5. Add `--spec-type draft-mtp` and `--spec-draft-n-max` 0, 1, and 2 to the
+   bench harness. Document the reported crash at 2 or more drafts. Leave the
+   default at off until one of those runs succeeds on this machine.
+6. Include parallel-slot fixed state (the reported ~63 MB per slot, marked as
+   an unverified input until a Qwen 4 file confirms it) in the frontend VRAM
+   budget, and make `--parallel` part of the plan comparison against the
+   concurrent-agents goal.
+7. Change the default KV recommendation to f16 on NVIDIA when it fits, with
+   `q8_0` as the fallback, and note that this depends on a llama.cpp kernel
+   that the video said was still pending at this pin.
+8. Run the overflow guard on a context large enough to spill, on CUDA and on
+   HIP, and record whether `GGML_GPU_HOST_FALLBACK` fires before GTT or shared
+   memory grows.
+9. Keep Qwen3-MoE repack as it is. Do not retarget the hot/cold expert split
+   at Qwen 4 until a real `qwen4exp` GGUF has been inspected. Group-limited
+   routing is still refused.
+
+## 9. Untested work, limits, and a first boot
+
+### 9.1 Not run on the target machine
 
 - The CUDA + HIP build (`sm_89`, `gfx1201`).
 - `nvidia-smi`, `amd-smi`, ROCm sysfs, and `llama-server --list-devices` on that host.
@@ -765,7 +959,7 @@ skew rule.
 `--mock` replays a fixture through the same parsers. It is not a probe of the
 computer you are on.
 
-### 8.2 Known limits
+### 9.2 Known limits
 
 - Unrepacked placement is per layer. The MoE cache is per expert only for
   tensors that already sit in host RAM.
@@ -785,7 +979,7 @@ computer you are on.
 - Profiles from several concurrent agents will look less skewed than a
   single-user trace.
 
-### 8.3 Risks
+### 9.3 Risks
 
 - A plan that overfills a R9700 can land in GTT and look "fine" until the
   patch is actually built with HIP and `LLAMA_GPU_NO_HOST_FALLBACK=1` is set.
@@ -798,7 +992,7 @@ computer you are on.
 - Repacking a real Qwen3-MoE GGUF rewrites every expert tensor. Keep the
   original file. The router-identity test is on a synthetic GGUF only.
 
-### 8.4 First boot
+### 9.4 First boot
 
 Run these on the ROMED8-2T, in order. Stop if a step does not match the
 expected device list. Paths assume the repo is checked out at `$HOME/TierWiseAI`
@@ -971,7 +1165,7 @@ CPU after calibration, the cost model says the next card is an R9700. If
 everything already fits, the same model says a faster card is the only
 remaining gain, and it is smaller.
 
-## 9. References
+## 10. References
 
 ### Engines and this repo
 
