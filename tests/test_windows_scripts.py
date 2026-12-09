@@ -39,6 +39,17 @@ def test_windows_powershell_scripts_parse():
     assert "Parse errors: 0" in proc.stdout
     assert "PARSE fetch-models.ps1 ok" in proc.stdout
     assert "PARSE calibrate.ps1 ok" in proc.stdout
+    assert "PARSE prompts.ps1 ok" in proc.stdout
+    assert "PARSE test-prompts.ps1 ok" in proc.stdout
+    select = subprocess.run(
+        [pwsh, "-NoProfile", "-File", str(ROOT / "scripts" / "windows" / "test-prompts.ps1")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert select.returncode == 0, select.stdout + select.stderr
+    assert "Prompt selection checks ok" in select.stdout
 
 
 def test_model_catalog_has_olmoe_q4_and_q5_lengths():

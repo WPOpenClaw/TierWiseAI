@@ -125,10 +125,10 @@ Time is not a measurement from this repository. The arithmetic from the byte cou
 3. For each GGUF that is present, builds a TierWiseAI plan (empty routing profile, so no invented hot set) and writes two commands:
    - **stock:** `llama-cli -m ... -ngl 99 --fit on` plus the prompt file.
    - **tuned:** the plan's `llama-server` argv pointed at `llama-cli`, without `--host` and `--port`. Flags the help text does not mention are removed. `-ot` placement and `--fit off` stay.
-4. Runs both on `src/tierwiseai/prompts/physics.txt` and `code.txt`.
+4. Runs `src/tierwiseai/prompts/physics.txt` and `code.txt`. `-Prompts all` also runs `agentic_tools`, `sysadmin_devops`, `long_context_rag`, and `writing_general`. The default stays the two short packs.
 5. Samples `nvidia-smi` memory.used while each process runs and keeps the peak.
 6. Parses `prompt eval time` and `eval time` tokens per second from the log.
-7. Writes `results\RESULTS.md` and `results\RESULTS.json`.
+7. Writes `results\RESULTS.md` and `results\RESULTS.json`. The JSON `meta` object records the runner, llama.cpp version text, repo SHA, hardware fingerprint, patch flags, per-domain rows, and heatmap status. Pass `-Heatmap` with a heatmap JSON, or drop `trace-<domain>.jsonl` / `trace-<domain>.mct1` in the results directory, to fill tier placement. Otherwise `meta.heatmap.status` is `not_captured_on_unpatched_binary`. The markdown table stays the human view.
 
 The cost-model column is the sum of per-layer expert-read microseconds from the planner. Tokens per second are the llama-cli log. Those units are different. A smaller microsecond estimate is not a prediction of tokens per second. The results file says that in the same table.
 

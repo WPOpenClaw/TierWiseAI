@@ -127,7 +127,13 @@ def main(argv: list[str] | None = None) -> int:
     profile = sub.add_parser("profile", help="task profiles and learning mode")
     prof_sub = profile.add_subparsers(dest="profile_cmd", required=True)
     task = prof_sub.add_parser("task", help="imatrix counts or an MCT1 trace")
-    task.add_argument("--prompts", help="physics, code, or a path to a prompt file")
+    task.add_argument(
+        "--prompts",
+        help=(
+            "named pack (physics, code, agentic_tools, sysadmin_devops, "
+            "long_context_rag, writing_general) or a path to a prompt file"
+        ),
+    )
     task.add_argument("--imatrix", type=Path)
     task.add_argument("--trace", type=Path)
     task.add_argument("--model", type=Path)
@@ -798,14 +804,9 @@ def _cmd_heatmap_export(args: argparse.Namespace) -> int:
 
 
 def _resolve_prompts(name: str) -> Path:
-    if name in {"physics", "code"}:
-        prompts = Path(__file__).resolve().parent / "prompts" / f"{name}.txt"
-        if prompts.is_file():
-            return prompts
-    path = Path(name)
-    if path.is_file():
-        return path
-    raise UserFacingError(f"prompt set not found: {name}")
+    from tierwiseai.prompt_packs import resolve_prompt_name
+
+    return resolve_prompt_name(name)
 
 
 def json_summary(obj: dict) -> str:
