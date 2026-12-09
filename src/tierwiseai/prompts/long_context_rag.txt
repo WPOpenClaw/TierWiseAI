@@ -1,119 +1,57 @@
-The packet below is synthetic. Extract facts from it. Do not treat any figure as a measurement of a real machine.
+The packet below is synthetic: a cover sheet, a device list, a service note, a router log, a config file, and a query result. Extract facts from those documents. Do not treat any figure as a measurement of a real machine.
 Answer the questions at the end with the exact tokens from the packet. If a fact is absent, say absent.
 
+Document A. Cover
 Document-Id: TW-RAG-0041
-Packet-Kind: synthetic-prefill
-Host: hermes-ws-14
-Site: lab-east-rack-3
-Window: 2026-04-02T09:00:00Z through 2026-04-02T11:30:00Z
-Author: packet generator, not an operator log
-Classification: fixture
+Host: hermes-ws-14. Site: lab-east-rack-3.
+Window: 2026-04-02T09:00:00Z through 2026-04-02T11:30:00Z.
+Classification: fixture. The author is a packet generator, not an operator.
+hermes-ws-14 is a label in this packet, not a live probe. CPU label EPYC-LABEL-7413, one socket. Memory label: 8 DIMMs, DDR4-3200, 256GiB. Board label ROMED8-LABEL. Disk nvme0n1 is 2TB at /models, free-space label 1.1TB at 09:00:00Z. Disk nvme1n1 is 2TB at /var/log/hermes, free-space label 1.6TB.
 
-Section 1. Machine labels
-The host hermes-ws-14 is a workstation label in this packet. It is not a probe of the computer reading this file.
-CPU label: EPYC-LABEL-7413. Socket count in the packet: 1. The packet does not claim a measured clock.
-Memory label: 8 DIMMs, type label DDR4-3200, size label 256GiB. Channel label: 8. SPD was not read. The size label is a fixture.
-Board label: ROMED8-LABEL. PCIe generation label on the CPU side: 4.
-Boot disk label: nvme0n1. Size label: 2TB. Mount label: /models. Free-space label at 09:00:00Z: 1.1TB.
-Second disk label: nvme1n1. Size label: 2TB. Mount label: /var/log/hermes. Free-space label at 09:00:00Z: 1.6TB.
+Document B. Devices
+Frontend NVIDIA-LABEL-4080, VRAM label 16GiB, device CUDA0, PCI label 0000:41:00.0, link label Gen4 x16.
+Expert GPU A AMD-LABEL-R9700-A, VRAM label 32GiB, device ROCm0, PCI 0000:c1:00.0, link Gen4 x16.
+Expert GPU B AMD-LABEL-R9700-B, VRAM label 32GiB, device ROCm1, PCI 0000:c2:00.0, link Gen4 x8.
+No fourth GPU is listed. The x8 link is a fact about ROCm1. ROCm0 stays at x16.
 
-Section 2. Devices named in the packet
-Frontend label: NVIDIA-LABEL-4080. VRAM label: 16GiB. Device name in the packet: CUDA0. PCI label: 0000:41:00.0. Link label: Gen4 x16.
-Expert GPU label A: AMD-LABEL-R9700-A. VRAM label: 32GiB. Device name: ROCm0. PCI label: 0000:c1:00.0. Link label: Gen4 x16.
-Expert GPU label B: AMD-LABEL-R9700-B. VRAM label: 32GiB. Device name: ROCm1. PCI label: 0000:c2:00.0. Link label: Gen4 x8.
-A fourth GPU is not listed. Do not invent one.
-The x8 link on ROCm1 is a packet fact about label B. Label A stays at x16. The packet does not explain why.
+Document C. Services and files
+hermes-agent.service (user hermes, 127.0.0.1:8787) was running at 09:10:00Z, restart count 0. llama-router.service (user llama, 127.0.0.1:8080) was running, restart count 1, at 09:41:12Z. moe-trace.service was inactive. It writes only when HERMES_TRACE=1, and HERMES_TRACE stayed 0, so it wrote no file.
+Two named files were not loaded: /models/fixture-moe-q4.gguf (qwen3moe, 48 layers, 128 experts) and /models/fixture-smoke-q4.gguf (olmoe, 16 layers, 64 experts). The packet has no tokens-per-second figure and no -ot string.
 
-Section 3. Services
-Service hermes-agent. Unit: hermes-agent.service. User: hermes. Port: 127.0.0.1:8787. State at 09:10:00Z: running. Restart count in the window: 0.
-Service llama-router. Unit: llama-router.service. User: llama. Port: 127.0.0.1:8080. State at 09:10:00Z: running. Restart count in the window: 1. The restart was at 09:41:12Z.
-Service moe-trace. Unit: moe-trace.service. User: llama. State at 09:10:00Z: inactive. It writes router lines only when HERMES_TRACE=1. In this window HERMES_TRACE stayed 0, so moe-trace wrote no file.
-Service prometheus-text. Port: 127.0.0.1:9090. State: running. It scrapes llama-router every 15s. The packet does not include scrape samples.
+Document D. Router log
+These lines are the entire excerpt.
+L01 2026-04-02T09:12:03Z req-1001 domain physics accepted prompt_bytes 900
+L02 2026-04-02T09:12:04Z layer=0 expert=42 weight=1 domain=physics request=req-1001
+L03 2026-04-02T09:40:01Z req-1002 domain code accepted prompt_bytes 1100
+L04 2026-04-02T09:40:02Z layer=3 expert=11 weight=1 domain=code request=req-1002
+L05 2026-04-02T09:41:12Z llama-router restart reason config-reload pid 4412
+L06 2026-04-02T09:41:20Z req-1002 finished exit 0
+L07 2026-04-02T10:02:11Z req-1003 domain agentic_tools accepted prompt_bytes 2400
+L08 2026-04-02T10:02:18Z req-1003 finished exit 17
+L09 2026-04-02T10:15:44Z req-1004 domain sysadmin_devops finished exit 0 prompt_bytes 1600
+L10 2026-04-02T10:44:00Z req-1005 domain long_context_rag accepted prompt_bytes 48000
+L11 2026-04-02T11:20:00Z note: req-1007 was reserved and never sent. No exit code for req-1007.
 
-Section 4. Model files named, not timed
-File: /models/fixture-moe-q4.gguf. Byte length label: 18000000000. Architecture label: qwen3moe. Layer count label: 48. Expert count label: 128. Experts used per token label: 8.
-File: /models/fixture-smoke-q4.gguf. Byte length label: 4200000000. Architecture label: olmoe. Layer count label: 16. Expert count label: 64. Experts used per token label: 8.
-Neither file was loaded during the window. There is no tokens-per-second figure in this packet.
-The planner note in the ticket says expert tensors move as whole tensors. The packet does not include an -ot string.
+Document E. Config copied from /etc/hermes/router.yaml
+server.bind is 127.0.0.1:8080 and request_timeout_s is 120. domains lists physics, code, agentic_tools, sysadmin_devops, long_context_rag, and writing_general. trace.enabled is false. trace.path is /var/log/hermes/router-trace.jsonl. gpu.frontend is CUDA0. gpu.experts lists ROCm0 and ROCm1. reject_unknown_device is true.
+/etc/hermes/tools.json registers read_file and search, and no other tool. write_file is not registered. Schema id: hermes.tools.v3.
 
-Section 5. Router log excerpt
-These lines are the entire excerpt. Line numbers are part of the text.
-L01 2026-04-02T09:12:03Z llama-router request id req-1001 domain physics status accepted prompt_bytes 900
-L02 2026-04-02T09:12:04Z router layer=0 expert=42 weight=1 domain=physics request=req-1001
-L03 2026-04-02T09:12:04Z router layer=0 expert=17 weight=1 domain=physics request=req-1001
-L04 2026-04-02T09:12:05Z llama-router request id req-1001 status finished exit 0
-L05 2026-04-02T09:40:01Z llama-router request id req-1002 domain code status accepted prompt_bytes 1100
-L06 2026-04-02T09:40:02Z router layer=3 expert=11 weight=1 domain=code request=req-1002
-L07 2026-04-02T09:41:12Z llama-router restart reason config-reload pid 4412
-L08 2026-04-02T09:41:20Z llama-router request id req-1002 status finished exit 0
-L09 2026-04-02T10:02:11Z llama-router request id req-1003 domain agentic_tools status accepted prompt_bytes 2400
-L10 2026-04-02T10:02:12Z router layer=1 expert=7 weight=1 domain=agentic_tools request=req-1003
-L11 2026-04-02T10:02:12Z router layer=1 expert=9 weight=0.5 domain=agentic_tools request=req-1003
-L12 2026-04-02T10:02:18Z llama-router request id req-1003 status finished exit 17
-L13 2026-04-02T10:15:00Z llama-router request id req-1004 domain sysadmin_devops status accepted prompt_bytes 1600
-L14 2026-04-02T10:15:44Z llama-router request id req-1004 status finished exit 0
-L15 2026-04-02T10:44:00Z llama-router request id req-1005 domain long_context_rag status accepted prompt_bytes 48000
-L16 2026-04-02T10:46:02Z llama-router request id req-1005 status finished exit 0
-L17 2026-04-02T11:05:09Z llama-router request id req-1006 domain writing_general status accepted prompt_bytes 700
-L18 2026-04-02T11:05:12Z llama-router request id req-1006 status finished exit 0
-L19 2026-04-02T11:20:00Z note: req-1007 was reserved and never sent. There is no exit code for req-1007.
-
-Section 6. Config excerpt
-The file /etc/hermes/router.yaml as copied into the packet:
-
-server:
-  bind: 127.0.0.1:8080
-  request_timeout_s: 120
-  domains:
-    - physics
-    - code
-    - agentic_tools
-    - sysadmin_devops
-    - long_context_rag
-    - writing_general
-trace:
-  enabled: false
-  path: /var/log/hermes/router-trace.jsonl
-gpu:
-  frontend: CUDA0
-  experts:
-    - ROCm0
-    - ROCm1
-  reject_unknown_device: true
-
-A second file, /etc/hermes/tools.json, lists two tools and no others: read_file and search. write_file is not registered. The schema id is hermes.tools.v3.
-
-Section 7. SQL excerpt
-The ticket quotes this query and says it returned two rows. The rows are the next two lines and nothing else.
+Document F. Query result for window TW-RAG-0041
 SELECT job_id, domain, exit_code FROM packet_jobs WHERE window_id = 'TW-RAG-0041';
 job_id=job-55 domain=agentic_tools exit_code=17
 job_id=job-56 domain=code exit_code=0
-job-57 is not in the result. The query was not run against a production database.
+Those two rows are the whole result. job-57 is absent. The query was not run on a production database.
 
-Section 8. Timeline
-09:00:00Z packet window opens. No process is started by this file.
-09:10:00Z service states are the ones in section 3.
-09:12:03Z req-1001 starts. Domain physics. It finishes with exit 0.
-09:40:01Z req-1002 starts. Domain code.
-09:41:12Z llama-router restarts. pid 4412. Reason config-reload. req-1002 is still open across the restart and later finishes with exit 0.
-10:02:11Z req-1003 starts. Domain agentic_tools.
-10:02:18Z req-1003 finishes with exit 17. This is the only non-zero exit in the excerpt.
-10:15:00Z req-1004 starts. Domain sysadmin_devops. Exit 0.
-10:44:00Z req-1005 starts. Domain long_context_rag. prompt_bytes 48000. Exit 0 at 10:46:02Z.
-11:05:09Z req-1006 starts. Domain writing_general. Exit 0.
-11:20:00Z req-1007 is noted as reserved and never sent.
-11:30:00Z packet window closes.
-
-Section 9. Contrasts that are easy to mix up
+Document G. Contrasts
 req-1001 and req-1002 both exit 0. Only req-1002 crosses the restart at 09:41:12Z.
-ROCm0 is PCI 0000:c1:00.0 at x16. ROCm1 is PCI 0000:c2:00.0 at x8. CUDA0 is PCI 0000:41:00.0 at x16.
+ROCm0 is PCI 0000:c1:00.0 at x16. ROCm1 is PCI 0000:c2:00.0 at x8. CUDA0 is PCI 0000:41:00.0 at Gen4 x16.
 prompt_bytes for req-1005 is 48000. prompt_bytes for req-1003 is 2400. prompt_bytes for req-1001 is 900.
 exit 17 belongs to req-1003 and to job-55. It does not belong to req-1004.
-moe-trace is inactive. HERMES_TRACE is 0. The router.yaml trace.enabled value is false. The path /var/log/hermes/router-trace.jsonl is configured and was not written.
-Expert id 42 appears on layer 0 for domain physics. Expert id 11 appears on layer 3 for domain code. Expert ids 7 and 9 appear on layer 1 for domain agentic_tools. No expert id is logged for sysadmin_devops, long_context_rag, or writing_general.
-The tool schema id is hermes.tools.v3. The document id is TW-RAG-0041. They are not the same token.
+moe-trace is inactive. HERMES_TRACE is 0. trace.enabled is false. /var/log/hermes/router-trace.jsonl was not written.
+Expert 42 is on layer 0 for physics. Expert 11 is on layer 3 for code. Experts 7 and 9 are on layer 1 for agentic_tools. No expert id is logged for sysadmin_devops, long_context_rag, or writing_general.
+Schema id hermes.tools.v3 is not document id TW-RAG-0041. req-1007 was reserved and never sent.
 
-Section 10. Questions
+Questions
 Use only the packet. Quote the exact token asked for.
 Q1. What is the Document-Id?
 Q2. What is the PCI label for the frontend, and what link label does it have?

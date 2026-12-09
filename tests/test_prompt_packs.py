@@ -51,8 +51,12 @@ def test_new_packs_cover_the_four_domains():
         for name in PROMPT_PACKS
         if name != "long_context_rag"
     )
-    assert len(long_text) > max(6000, short * 4)
-    assert long_text.count("\n") > 80
+    # --ctx-size 2048 and -n 512 leave about 1536 tokens for the prompt.
+    # This pack stays in the 4600-5200 character band (about 1150-1300 tokens)
+    # and remains substantially longer than the other five packs.
+    assert 4600 <= len(long_text) <= 5200
+    assert len(long_text) > short * 2
+    assert long_text.count("\n") > 40
     for fact in ("TW-RAG-0041", "0000:41:00.0", "exit 17", "req-1003", "hermes.tools.v3", "48000"):
         assert long_text.count(fact) >= 2
     assert "Q9. What is the exit code of req-1007?" in long_text
@@ -80,3 +84,5 @@ def test_powershell_catalog_matches_python_packs():
     assert "-Heatmap" in bench
     assert "prompts.ps1" in bench
     assert "Resolve-TierwisePromptSet" in bench
+    assert "function Get-StderrTail" in bench
+    assert "stderr_tail" in bench
