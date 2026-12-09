@@ -5,17 +5,20 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\bench.ps1 -Root E:\TierWise
 param()
 $Root = "E:\TierWise"
-$NPredict = 32
+$NPredict = 512
+$Repeat = 2
 $RunTimeoutSec = 600
 $Force = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" { $Root = [string]$args[++$i] }
         "-NPredict" { $NPredict = [int]$args[++$i] }
+        "-Repeat" { $Repeat = [int]$args[++$i] }
         "-RunTimeoutSec" { $RunTimeoutSec = [int]$args[++$i] }
         "-Force" { $Force = $true }
     }
 }
+if ($Repeat -lt 1) { $Repeat = 1 }
 $ErrorActionPreference = "Stop"
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 
@@ -195,10 +198,20 @@ function Invoke-Llama(
 
 function Test-CompletedRow($row) {
     if ($row.status -eq "timeout") { return $false }
-    if ($row.status -eq "ok") { return $true }
     if ($row.status -eq "error") { return $false }
+    if ($null -eq $row.n_predict -or [int]$row.n_predict -ne $NPredict) { return $false }
+    if ($null -eq $row.repeats -or [int]$row.repeats -ne $Repeat) { return $false }
+    if ($row.status -eq "ok") { return $true }
     $measured = ($null -ne $row.prompt_tokens_per_second) -or ($null -ne $row.gen_tokens_per_second)
     return (($row.exit_code -eq 0) -and $measured)
+}
+
+function Get-Median($values) {
+    $nums = @($values | Where-Object { $null -ne $_ } | Sort-Object)
+    if ($nums.Count -eq 0) { return $null }
+    $mid = [int][Math]::Floor($nums.Count / 2)
+    if ($nums.Count % 2 -eq 1) { return [double]$nums[$mid] }
+    return ([double]$nums[$mid - 1] + [double]$nums[$mid]) / 2.0
 }
 
 function Write-ResultFile([object[]]$Items, [string]$Path) {
@@ -241,7 +254,7 @@ foreach ($modelPath in $present) {
         Write-Host ("Repair: {0}" -f $repair)
         $notes += ("{0} skipped: incomplete download ({1} bytes, expected {2}). {3}" -f $modelName, $fileBytes, $expect, $repair)
         foreach ($prompt in $prompts) {
-            foreach ($mode in @("stock", "tuned")) {
+            foreach ($mode in @("stock", "baseline-moe", "tuned")) {
                 $planned += [pscustomobject]@{
                     Model = $modelName
                     Prompt = $prompt.Name
@@ -262,7 +275,7 @@ foreach ($modelPath in $present) {
         Write-Host ("Plan failed for {0}. Skipping that model and continuing." -f $modelName)
         $notes += ("{0} skipped: plan failed." -f $modelName)
         foreach ($prompt in $prompts) {
-            foreach ($mode in @("stock", "tuned")) {
+            foreach ($mode in @("stock", "baseline-moe", "tuned")) {
                 $planned += [pscustomobject]@{
                     Model = $modelName
                     Prompt = $prompt.Name
@@ -278,11 +291,11 @@ foreach ($modelPath in $present) {
     }
     foreach ($prompt in $prompts) {
         $cmdPath = Join-Path $results ("cmd-" + $modelName + "-" + $prompt.Name + ".json")
-        & $py -m tierwiseai.windows_bench commands --plan $planPath --llama-cli $runner --prompt-file $prompt.File --help-file $helpPath --n-predict $NPredict --out $cmdPath
+        & $py -m tierwiseai.windows_bench commands --plan $planPath --llama-cli $runner --hardware $hardware --prompt-file $prompt.File --help-file $helpPath --n-predict $NPredict --out $cmdPath
         if ($LASTEXITCODE -ne 0) {
             Write-Host ("Command build failed for {0} {1}. Skipping that prompt." -f $modelName, $prompt.Name)
             $notes += ("{0} {1} skipped: command build failed." -f $modelName, $prompt.Name)
-            foreach ($mode in @("stock", "tuned")) {
+            foreach ($mode in @("stock", "baseline-moe", "tuned")) {
                 $planned += [pscustomobject]@{
                     Model = $modelName
                     Prompt = $prompt.Name
@@ -302,12 +315,13 @@ foreach ($modelPath in $present) {
         if ($cmds.noninteractive) {
             $notes += ("{0} {1}: non-interactive flags: {2}" -f $modelName, $prompt.Name, ($cmds.noninteractive -join ", "))
         }
-        foreach ($mode in @("stock", "tuned")) {
+        foreach ($mode in @("stock", "baseline-moe", "tuned")) {
             $planned += [pscustomobject]@{
                 Model = $modelName
                 Prompt = $prompt.Name
                 Mode = $mode
                 Argv = @($cmds.$mode)
+                Command = [string]$cmds.commands.$mode
                 FileBytes = $fileBytes
                 Estimate = $cmds.expert_us_estimate
                 Skip = ""
@@ -320,8 +334,6 @@ $index = 0
 foreach ($job in $planned) {
     $index += 1
     $key = "$($job.Model)|$($job.Prompt)|$($job.Mode)"
-    $logOut = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".out.txt")
-    $logErr = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".err.txt")
     if ($job.Skip) {
         Write-Host ("[{0}/{1}] {2} {3} {4} {5}" -f $index, $total, $job.Skip, $job.Mode, $job.Model, $job.Prompt)
         $rows += [pscustomobject]@{
@@ -350,37 +362,65 @@ foreach ($job in $planned) {
         continue
     }
     $label = "{0} {1} {2}" -f $job.Mode, $job.Model, $job.Prompt
-    $measured = Invoke-Llama $job.Argv $logOut $logErr $index $total $label $overallStart $finishedWalls
-    $parsedPath = Join-Path $results ("parsed-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".json")
-    $combined = Join-Path $results ("combined-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".txt")
-    $combinedText = ""
-    if (Test-Path $logOut) { $combinedText += [System.IO.File]::ReadAllText($logOut) }
-    if (Test-Path $logErr) { $combinedText += [System.IO.File]::ReadAllText($logErr) }
-    Write-Utf8NoBom $combined $combinedText
-    & $py -m tierwiseai.windows_bench parse-log --log $combined --out $parsedPath
-    $parsed = Get-Content -Raw -Encoding UTF8 $parsedPath | ConvertFrom-Json
+    $samples = @()
+    $anyTimeout = $false
+    $anyError = $false
+    $anyFallback = $false
+    for ($rep = 1; $rep -le $Repeat; $rep++) {
+        $logOut = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".r" + $rep + ".out.txt")
+        $logErr = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".r" + $rep + ".err.txt")
+        $repLabel = "{0} repeat {1}/{2}" -f $label, $rep, $Repeat
+        $measured = Invoke-Llama $job.Argv $logOut $logErr $index $total $repLabel $overallStart $finishedWalls
+        $parsedPath = Join-Path $results ("parsed-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".r" + $rep + ".json")
+        $combined = Join-Path $results ("combined-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".r" + $rep + ".txt")
+        $combinedText = ""
+        if (Test-Path $logOut) { $combinedText += [System.IO.File]::ReadAllText($logOut) }
+        if (Test-Path $logErr) { $combinedText += [System.IO.File]::ReadAllText($logErr) }
+        Write-Utf8NoBom $combined $combinedText
+        & $py -m tierwiseai.windows_bench parse-log --log $combined --out $parsedPath
+        $parsed = Get-Content -Raw -Encoding UTF8 $parsedPath | ConvertFrom-Json
+        if ($measured.TimedOut) { $anyTimeout = $true }
+        elseif ($measured.Exit -ne 0) { $anyError = $true }
+        if ([bool]$parsed.host_fallback_seen) { $anyFallback = $true }
+        $samples += [pscustomobject]@{
+            repeat = $rep
+            wall_s = $measured.Wall
+            prompt_tokens_per_second = $parsed.prompt_tokens_per_second
+            gen_tokens_per_second = $parsed.gen_tokens_per_second
+            vram_peak_mib = $measured.Peak
+            exit_code = $measured.Exit
+            host_fallback_seen = [bool]$parsed.host_fallback_seen
+        }
+    }
     $spill = $false
-    if ($measured.Peak -gt 0 -and $job.FileBytes -gt ($measured.Peak * 1MB * 1.2)) { $spill = $true }
+    $medianWall = Get-Median @($samples | ForEach-Object { $_.wall_s })
+    $medianVram = Get-Median @($samples | ForEach-Object { $_.vram_peak_mib })
+    if ($null -ne $medianVram -and $medianVram -gt 0 -and $job.FileBytes -gt ($medianVram * 1MB * 1.2)) { $spill = $true }
     $status = "ok"
-    if ($measured.TimedOut) { $status = "timeout" }
-    elseif ($measured.Exit -ne 0) { $status = "error" }
+    if ($anyTimeout) { $status = "timeout" }
+    elseif ($anyError) { $status = "error" }
     $rows += [pscustomobject]@{
         model = $job.Model
         prompt_name = $job.Prompt
         mode = $job.Mode
         status = $status
-        wall_s = $measured.Wall
-        prompt_tokens_per_second = $parsed.prompt_tokens_per_second
-        gen_tokens_per_second = $parsed.gen_tokens_per_second
-        vram_peak_mib = $measured.Peak
-        host_fallback_seen = [bool]$parsed.host_fallback_seen
+        wall_s = $medianWall
+        prompt_tokens_per_second = Get-Median @($samples | ForEach-Object { $_.prompt_tokens_per_second })
+        gen_tokens_per_second = Get-Median @($samples | ForEach-Object { $_.gen_tokens_per_second })
+        vram_peak_mib = $medianVram
+        host_fallback_seen = $anyFallback
         spill_inferred = $spill
         expert_us_estimate = $job.Estimate
-        exit_code = $measured.Exit
+        exit_code = $samples[-1].exit_code
         model_bytes = $job.FileBytes
         runner = $runner
+        command = $job.Command
+        argv = @($job.Argv)
+        n_predict = $NPredict
+        repeats = $Repeat
+        samples = @($samples)
     }
-    if ($status -eq "ok") { [void]$finishedWalls.Add([double]$measured.Wall) }
+    if ($status -eq "ok" -and $null -ne $medianWall) { [void]$finishedWalls.Add([double]$medianWall) }
     if ($status -eq "timeout") {
         $notes += "$($job.Mode) $($job.Model) $($job.Prompt) timeout after $RunTimeoutSec s. The process tree was killed."
     } elseif ($status -eq "error") {
@@ -392,6 +432,8 @@ foreach ($job in $planned) {
 $notes += "expert_us_estimate is a cost-model sum in microseconds per token. tok/s columns are llama measurements. Do not treat one as a prediction of the other. wall_s is the measured process time."
 $notes += "A stock release binary does not print GGML_GPU_HOST_FALLBACK. spill_inferred means the GGUF is larger than the sampled VRAM peak, so the weights were not all resident on the GPU."
 $notes += "Completed runs are skipped on the next bench unless -Force. A timeout is not completed and will be tried again."
+$notes += "Each reported tok/s, wall time, and VRAM peak is the median of $Repeat repeats. samples[] keeps every repeat. command is the argv that was run."
+$notes += "baseline-moe is -ngl 99 with --n-cpu-moe N when this binary lists that flag. N is the smallest count of leading expert layers kept on CPU so the rest fit in free VRAM after the planner margin. If --n-cpu-moe is absent, experts are pinned with -ot."
 $notesPath = Join-Path $results "notes.json"
 Write-Utf8NoBom $notesPath ($notes | ConvertTo-Json)
 $mdPath = Join-Path $results "RESULTS.md"

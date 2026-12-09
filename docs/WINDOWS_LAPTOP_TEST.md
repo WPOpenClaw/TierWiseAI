@@ -55,6 +55,8 @@ Then run `bench.ps1` again as above. If a previous `llama-cli.exe` is still sitt
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\bench.ps1 -Root E:\TierWise -RunTimeoutSec 600
+
+Defaults are `-NPredict 512` and `-Repeat 2`. The reported tok/s, wall time, and VRAM peak are medians of the repeats. Modes are stock `--fit on`, `baseline-moe` (`-ngl 99` and `--n-cpu-moe N` when the binary lists it, otherwise `-ot` for every expert tensor), and the TierWise plan. `RESULTS.json` includes `command` and `argv` for each run. The 9 Dec measurements are in [results/2026-12-09-laptop-3060.md](results/2026-12-09-laptop-3060.md). They predate `baseline-moe`.
 ```
 
 ## What setup installs
