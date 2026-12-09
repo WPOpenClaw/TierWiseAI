@@ -20,6 +20,7 @@ plan is an estimate.
 
 from __future__ import annotations
 
+import re
 import shlex
 from tierwiseai.concentration import classify_layer, layer_report
 from tierwiseai.gguf_model import ModelShape, kv_bytes
@@ -28,6 +29,45 @@ from tierwiseai.specs import load_specs, match_hardware
 from tierwiseai.units import MIB, margin_mib
 
 EXPERT_BODY = r"ffn_(up|down|gate|gate_up)_(ch|)exps"
+# Unverified owner-report defaults for Qwen 4. Callers can override every one.
+QWEN4_CACHE_LOW_MIB = 12 * 1024
+QWEN4_CACHE_HIGH_MIB = 14 * 1024
+SLOT_STATE_MIB_DEFAULT = 63
+MTP_DRAFT_CAP = 2
+_RDNA = re.compile(r"\b(ROCm|HIP|Vulkan)(\d+)\b")
+
+
+def is_qwen4(model) -> bool:
+    return model.architecture in {"qwen4exp", "qwen4", "qwen4moe"} or model.lookup_bytes > 0
+
+
+def clamp_spec_drafts(n: int | None, warnings: list[str]) -> int | None:
+    """Keep MTP drafts in 0..2. Two or more is allowed only with a warning."""
+    if n is None:
+        return None
+    original = int(n)
+    clamped = max(0, min(MTP_DRAFT_CAP, original))
+    if original > MTP_DRAFT_CAP:
+        warnings.append(
+            f"--spec-draft-n-max {original} is above {MTP_DRAFT_CAP} and was reduced to {clamped}. "
+            "Unverified owner report: two or more MTP drafts crash some NVIDIA and AMD llama.cpp builds."
+        )
+    elif clamped >= 2:
+        warnings.append(
+            "Unverified owner report: --spec-draft-n-max >= 2 crashes some NVIDIA and AMD llama.cpp builds. "
+            "The value is left at 2 so it can be measured. It is not a confirmed crash on this machine."
+        )
+    return clamped
+
+
+def retarget_rdna_argv(argv: list[str], backend: str) -> list[str]:
+    """Rewrite ROCm/HIP/Vulkan device names onto one backend. Indexes stay put."""
+    prefix = "Vulkan" if backend == "vulkan" else "ROCm"
+
+    def repl(match: re.Match[str]) -> str:
+        return prefix + match.group(2)
+
+    return [_RDNA.sub(repl, part) for part in argv]
 
 
 def layer_seconds(
@@ -52,7 +92,13 @@ def build_plan(
     specs: dict | None = None,
     n_ctx: int = 4096,
     n_parallel: int = 4,
-    kv_type: str = "q8_0",
+    kv_type: str = "auto",
+    load_mode: str | None = None,
+    rdna_backend: str = "auto",
+    spec_draft_n_max: int | None = None,
+    slot_state_mib: int = SLOT_STATE_MIB_DEFAULT,
+    qwen4_cache_low_mib: int = QWEN4_CACHE_LOW_MIB,
+    qwen4_cache_high_mib: int = QWEN4_CACHE_HIGH_MIB,
     margin_floor_mib: int = 1024,
     margin_percent: int = 8,
     hop_us: float | None = None,
@@ -97,16 +143,39 @@ def build_plan(
     )
     cpu = _cpu_tier(matched, specs, calibration, hop_s)
     k = max(1, model.n_expert_used or 1)
-    kv = kv_bytes(model, n_ctx, kv_type)
+    front = next((d for d in devices if d["role"] == "frontend"), None)
+    slots = max(1, int(n_parallel))
+    slot_each = max(0, int(slot_state_mib)) * MIB
+    vendor = front.get("vendor") if front else None
+    resolved_kv = kv_type
+    if kv_type == "auto":
+        resolved_kv = "q8_0"
+        if vendor == "nvidia" and front is not None:
+            f16_bytes = kv_bytes(model, n_ctx, "f16") or 0
+            if front["budget_bytes"] >= model.dense_bytes + f16_bytes + slots * slot_each:
+                resolved_kv = "f16"
+            else:
+                warnings.append(
+                    "f16 KV does not fit on the NVIDIA frontend together with the slot reserve. "
+                    "Using q8_0. Unverified owner report: quantized KV is slower on NVIDIA until a llama.cpp kernel fix merges."
+                )
+    kv = kv_bytes(model, n_ctx, resolved_kv)
     if kv is None:
         kv = 0
         warnings.append(
             "KV cache bytes were not reserved. Head or embedding metadata is missing, "
             "so the frontend budget can be optimistic."
         )
-
-    front = next((d for d in devices if d["role"] == "frontend"), None)
-    reserved = model.dense_bytes + kv
+    if front is not None:
+        while slots > 1 and front["budget_bytes"] < model.dense_bytes + kv + slots * slot_each:
+            slots -= 1
+        if slots != n_parallel:
+            warnings.append(
+                f"Parallel slots reduced from {n_parallel} to {slots}. "
+                f"Each slot reserves {slot_state_mib} MiB of fixed state "
+                "(unverified Qwen 4 owner report; change it with --slot-state-mib)."
+            )
+    reserved = model.dense_bytes + kv + slots * slot_each
     if front is not None:
         front["budget_bytes"] = max(0, front["budget_bytes"] - reserved)
         front["reserved_bytes"] = reserved
@@ -195,6 +264,7 @@ def build_plan(
         cache_mib,
         cpu_share,
         hot_coverage,
+        (qwen4_cache_low_mib, qwen4_cache_high_mib) if is_qwen4(model) and cache_mib is None else None,
     )
     env = {}
     ram_total = (hardware.get("ram") or {}).get("total_bytes") or 0
@@ -204,6 +274,34 @@ def build_plan(
             "Model bytes exceed 1.2x detected RAM. llama.cpp enables direct I/O for "
             "unpinned mmap experts in that regime. LLAMA_MOE_CACHE_DIRECT_IO=1 is suggested, not measured."
         )
+    lookup_tier = "cpu"
+    pin_lookup = is_qwen4(model)
+    if model.lookup_bytes and ram_total and model.lookup_bytes > ram_total // 2:
+        lookup_tier = "nvme"
+        warnings.append(
+            "The n-gram lookup table is larger than half of detected RAM. It stays off every GPU. "
+            "--lazy-mode on can read per_layer_token_embd from NVMe, and that mode requires mmap."
+        )
+    resolved_load = load_mode
+    resolved_lazy = None
+    if is_qwen4(model) and load_mode is None:
+        if lookup_tier == "nvme":
+            resolved_lazy = "on"
+            warnings.append(
+                "Leaving --load-mode unset so the lookup table can be mmap'd. "
+                "--load-mode none and --lazy-mode on cannot be used together."
+            )
+        else:
+            resolved_load = "none"
+    elif load_mode == "none" and lookup_tier == "nvme":
+        warnings.append("--load-mode none disables the lazy NVMe read of the lookup table.")
+    drafts = clamp_spec_drafts(spec_draft_n_max, warnings)
+    backend = rdna_backend
+    if backend == "auto":
+        backend = str((calibration or {}).get("rdna_backend") or "rocm")
+    if backend not in {"rocm", "vulkan"}:
+        warnings.append(f"Unknown rdna backend {backend!r}. Using rocm.")
+        backend = "rocm"
 
     argv = build_argv(
         llama_server=llama_server,
@@ -212,14 +310,28 @@ def build_plan(
         assignments=assignments,
         cache=cache,
         n_ctx=n_ctx,
-        n_parallel=n_parallel,
-        kv_type=kv_type,
+        n_parallel=slots,
+        kv_type=resolved_kv,
         host=host,
         port=port,
         whole_layer_layers=[i for i, a in assignments.items() if a.get("whole_layer")],
         split_layers=split_layers,
         seed_path=seed_path,
     )
+    if pin_lookup:
+        argv += ["-ot", "per_layer_token_embd=CPU", "-ot", r"\.ple_=CPU", "-ot", r"\.engram_=CPU"]
+    if resolved_load:
+        argv += ["--load-mode", resolved_load]
+    if resolved_lazy:
+        argv += ["--lazy-mode", resolved_lazy]
+    if drafts is not None:
+        if drafts > 0:
+            argv += ["--spec-type", "draft-mtp"]
+        argv += ["--spec-draft-n-max", str(drafts)]
+    if backend == "vulkan":
+        argv = retarget_rdna_argv(argv, "vulkan")
+    has_amd = any((gpu.get("vendor") == "amd") for gpu in hardware.get("gpus", []))
+    alternate = retarget_rdna_argv(argv, "rocm" if backend == "vulkan" else "vulkan") if has_amd else None
     layers_out = [assignments[i] for i in sorted(assignments)]
     text = render_plan(
         model,
@@ -245,7 +357,7 @@ def build_plan(
         "argv": argv,
         "command": shlex.join(argv),
         "env": env,
-        "parallel": n_parallel,
+        "parallel": slots,
         "ctx": n_ctx,
         "host": host,
         "port": port,
@@ -254,7 +366,15 @@ def build_plan(
         "hop_us": hop_s * 1e6,
         "hop_source": hop_source,
         "kv_bytes": kv,
-        "kv_type": kv_type,
+        "kv_type": resolved_kv,
+        "load_mode": resolved_load,
+        "lazy_mode": resolved_lazy,
+        "lookup_tier": lookup_tier if pin_lookup else None,
+        "spec_draft_n_max": drafts,
+        "rdna_backend": backend,
+        "rdna_alternate_argv": alternate,
+        "rdna_alternate_command": None if alternate is None else shlex.join(alternate),
+        "slot_state_mib": slot_state_mib,
         "devices": [_public_device(d) for d in devices],
         "cpu": _public_cpu(cpu),
         "layers": layers_out,
@@ -321,7 +441,13 @@ def demote_coldest(plan: dict, device: str) -> dict:
         [layer["layer"] for layer in layers if layer.get("whole_layer")],
         set(plan.get("split_layers") or []),
         plan.get("seed_path"),
+        plan.get("load_mode"),
+        plan.get("lazy_mode"),
+        plan.get("spec_draft_n_max"),
+        bool(plan.get("lookup_tier")),
     )
+    if plan.get("rdna_backend") == "vulkan":
+        argv = retarget_rdna_argv(argv, "vulkan")
     rebuilt["argv"] = argv
     rebuilt["command"] = shlex.join(argv)
     rebuilt["cache"] = cache
@@ -388,6 +514,10 @@ def _argv_from_groups(
     whole_layer_layers: list[int],
     split_layers: set[int] | None = None,
     seed_path: str | None = None,
+    load_mode: str | None = None,
+    lazy_mode: str | None = None,
+    spec_draft_n_max: int | None = None,
+    pin_lookup: bool = False,
 ) -> list[str]:
     active = set(groups.values())
     used = []
@@ -441,6 +571,19 @@ def _argv_from_groups(
             argv += ["--moe-cache-cpu-share", f"{float(cache['cpu_share']):.2f}"]
     if seed_path:
         argv += ["--moe-cache-seed", seed_path]
+    if pin_lookup:
+        # regex_search: these names never match an expert tensor. Always CPU, never a GPU.
+        argv += ["-ot", "per_layer_token_embd=CPU"]
+        argv += ["-ot", r"\.ple_=CPU"]
+        argv += ["-ot", r"\.engram_=CPU"]
+    if load_mode:
+        argv += ["--load-mode", load_mode]
+    if lazy_mode:
+        argv += ["--lazy-mode", lazy_mode]
+    if spec_draft_n_max is not None:
+        if int(spec_draft_n_max) > 0:
+            argv += ["--spec-type", "draft-mtp"]
+        argv += ["--spec-draft-n-max", str(int(spec_draft_n_max))]
     argv += [
         "--ctx-size",
         str(n_ctx),
@@ -687,7 +830,7 @@ def _record(layer, report, device, time_s, cpu_s, hops, reason, whole_layer, dev
     }
 
 
-def _cache(model, assignments, reports, devices, cpu, matched, calibration, cache_mib, cpu_share, coverage):
+def _cache(model, assignments, reports, devices, cpu, matched, calibration, cache_mib, cpu_share, coverage, cache_band=None):
     cpu_layers = [i for i, a in assignments.items() if a["device"] == "CPU"]
     hot = 0
     assumed = False
@@ -703,14 +846,38 @@ def _cache(model, assignments, reports, devices, cpu, matched, calibration, cach
             hot += int(layer.expert_bytes * n_hot / max(1, layer.n_expert))
     leftover = sum(max(0, d["budget_bytes"]) for d in devices)
     suggested = min(hot, leftover) // MIB if cpu_layers else 0
-    source = "user" if cache_mib is not None else "hot-set estimate"
-    mib = int(cache_mib) if cache_mib is not None else int(suggested)
     share, share_note = _cpu_share(cpu, devices, calibration, matched, cpu_share)
     notes = [
         "Cache size is an estimate of the hot expert bytes on CPU-resident layers, "
         "capped by VRAM left after static placement. Run llama.cpp scripts/moe-cache-tune.py "
         "before trusting --moe-cache-mib. The cache is split across GPUs by llama.cpp."
     ]
+    if cache_mib is not None:
+        source = "user"
+        mib = int(cache_mib)
+    elif cache_band and cpu_layers:
+        low, high = int(cache_band[0]), int(cache_band[1])
+        leftover_mib = leftover // MIB
+        source = "qwen4-owner-report-band"
+        if leftover_mib >= high:
+            mib = high
+        elif leftover_mib >= low:
+            mib = low
+        else:
+            mib = int(suggested)
+            source = "hot-set estimate"
+            notes.append(
+                f"The unverified {low}-{high} MiB Qwen 4 cache band does not fit in "
+                f"{leftover_mib} MiB of leftover VRAM. Using the hot-set estimate."
+            )
+        if source == "qwen4-owner-report-band":
+            notes.append(
+                "Cache MiB is the unverified owner-reported 12-14 GiB band, not a measurement. "
+                "Override it with --moe-cache-mib."
+            )
+    else:
+        source = "hot-set estimate"
+        mib = int(suggested)
     if assumed:
         notes.append(
             "Some CPU layers had no hit distribution. Their contribution to the cache "

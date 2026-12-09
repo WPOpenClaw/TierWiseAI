@@ -139,7 +139,11 @@ def main(argv: list[str] | None = None) -> int:
 def _add_plan_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ctx", type=int, default=4096)
     parser.add_argument("--parallel", type=int, default=4)
-    parser.add_argument("--kv-type", default="q8_0")
+    parser.add_argument("--kv-type", default="auto", help="auto uses f16 on an NVIDIA frontend when it fits, else q8_0")
+    parser.add_argument("--load-mode", choices=["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"])
+    parser.add_argument("--rdna-backend", choices=["auto", "rocm", "vulkan"], default="auto")
+    parser.add_argument("--spec-draft-n-max", type=int, help="MTP drafts, capped at 2")
+    parser.add_argument("--slot-state-mib", type=int, default=63)
     parser.add_argument("--margin-mib", type=int, default=1024)
     parser.add_argument("--margin-percent", type=int, default=8)
     parser.add_argument("--hop-us", type=float)
@@ -157,6 +161,10 @@ def _plan_kwargs(args: argparse.Namespace) -> dict:
         "n_ctx": args.ctx,
         "n_parallel": args.parallel,
         "kv_type": args.kv_type,
+        "load_mode": getattr(args, "load_mode", None),
+        "rdna_backend": getattr(args, "rdna_backend", "auto"),
+        "spec_draft_n_max": getattr(args, "spec_draft_n_max", None),
+        "slot_state_mib": getattr(args, "slot_state_mib", 63),
         "margin_floor_mib": args.margin_mib,
         "margin_percent": args.margin_percent,
         "hop_us": args.hop_us,

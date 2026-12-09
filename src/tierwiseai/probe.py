@@ -600,6 +600,9 @@ def _attach_llama(gpus: list[dict], llama: list[dict], warnings: list[str]) -> N
     amd = [g for g in gpus if g.get("vendor") == "amd" and not g.get("llama_device")]
     cuda = [d for d in llama if d["name"].startswith("CUDA") and d["name"] not in claimed]
     rocm = [d for d in llama if (d["name"].startswith("ROCm") or d["name"].startswith("HIP")) and d["name"] not in claimed]
+    vulkan = [d for d in llama if d["name"].startswith("Vulkan") and d["name"] not in claimed]
+    if not rocm and vulkan:
+        rocm = vulkan
     for gpu, dev in zip(nvidia, cuda):
         gpu["llama_device"] = dev["name"]
         gpu["llama_device_source"] = "list-devices-order"
