@@ -4,6 +4,10 @@
 
 Windows laptop kit. No version bump. The Ubuntu target is unchanged.
 
+- The llama.cpp patch series is pinned to release `b13104` (`60caf033b86575d49e4f8455c4f793d60fab9217`) in `patches/llama.cpp/UPSTREAM_REF`. `0004` hunk line numbers were refreshed so `git apply --check` reports no offset on that commit. A CPU build of the patched tree produced `llama-cli`, `llama-server`, and `llama-completion`. CUDA was not compiled in that check.
+- `.github/workflows/build-patched-llama.yml` builds a Windows CUDA 12.4 x64 zip and a Linux x64 CPU archive from that pin. `workflow_dispatch` can publish a GitHub Release (`publish_release`, optional `release_tag`). Tags `v*` and `llama-patched-*` publish too. Pull requests run `scripts/ci/verify-llama-patches.sh`.
+- `scripts/windows/setup.ps1` and `update.ps1` take `-LlamaSource auto|patched|upstream` (default `auto`). `auto` downloads `tierwise-llama-*-win-cuda-x64.zip` from the latest TierWiseAI release when that asset exists, and otherwise uses the official `ggml-org/llama.cpp` zip with a one-line status. No benchmark numbers are added.
+
 - `scripts/windows/setup.ps1` installs a portable uv, a uv-managed CPython, this repo, and the official llama.cpp Windows CUDA zip for tag `b13101` under `E:\TierWise` (or `-Root`). No admin, no system PATH edit, no Visual Studio or CUDA toolkit. `nvidia-smi` must already exist.
 - `b13101` is 43 commits behind the patch pin `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. The stock zip cannot exercise `--moe-cache-seed`, `pci=`, `GGML_GPU_HOST_FALLBACK`, or Qwen3-MoE hot/cold tensors. `scripts/windows/bench.ps1` drops flags the binary's `--help` does not list. `scripts/windows/build-patched.ps1` is optional and refuses to download a compiler.
 - Windows probe reads `nvidia-smi` and CIM. It does not touch sysfs. The RTX 3060 Laptop fixture is in `probe.laptop_3060_snapshot`. Spec-table bandwidth for that GPU is 336 GB/s (192-bit × 14 Gbps), with the 12 Gbps SKU called out as 288 GB/s.

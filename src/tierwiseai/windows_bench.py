@@ -55,17 +55,29 @@ def detect_patches(help_text: str, list_devices: str = "") -> dict:
     ``--moe-cache-seed``. Absence is not a failed install.
     """
     help_text = help_text or ""
+    pci = "pci=" in (list_devices or "")
+    seed = "--moe-cache-seed" in help_text
+    if pci or seed:
+        note = (
+            "This binary advertises TierWiseAI 0.2.0a1 features "
+            f"(pci= {pci}, --moe-cache-seed {seed}). "
+            "GGML_GPU_HOST_FALLBACK is a CUDA log line from the patched build. "
+            "Qwen3-MoE hot/cold tensors need this patched loader."
+        )
+    else:
+        note = (
+            "This binary does not advertise pci= or --moe-cache-seed. "
+            "Official llama.cpp release binaries do not include the TierWiseAI "
+            "0.2.0a1 patches. setup.ps1 -LlamaSource auto uses a TierWiseAI patched "
+            "Windows zip when one is published. Placement still uses upstream -ot and --fit off."
+        )
     return {
-        "pci_in_list_devices": "pci=" in (list_devices or ""),
-        "moe_cache_seed": "--moe-cache-seed" in help_text,
+        "pci_in_list_devices": pci,
+        "moe_cache_seed": seed,
         "load_mode": "--load-mode" in help_text or "-lm " in help_text,
         "moe_cache_mib": "--moe-cache-mib" in help_text,
         "patches_expected": False,
-        "note": (
-            "Official llama.cpp release binaries do not include the TierWiseAI "
-            "0.2.0a1 patches (pci= listing, --moe-cache-seed, GGML_GPU_HOST_FALLBACK, "
-            "Qwen3-MoE hot/cold tensors). Placement still uses upstream -ot and --fit off."
-        ),
+        "note": note,
     }
 
 

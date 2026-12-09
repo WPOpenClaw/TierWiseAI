@@ -17,6 +17,13 @@ jobs:
       - name: Run unit tests
         run: pytest
 
+  patch-apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify patches apply to the pinned llama.cpp commit
+        run: bash scripts/ci/verify-llama-patches.sh
+
   windows-test:
     runs-on: windows-latest
     steps:

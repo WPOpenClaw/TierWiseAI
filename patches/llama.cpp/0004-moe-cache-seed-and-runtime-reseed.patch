@@ -1,5 +1,5 @@
 diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
-index 69995e8d3..fd7f610b6 100644
+index f409514..93cf34d 100644
 --- a/src/llama-moe-cache.cpp
 +++ b/src/llama-moe-cache.cpp
 @@ -10,8 +10,10 @@
@@ -13,7 +13,7 @@ index 69995e8d3..fd7f610b6 100644
  #include <condition_variable>
  #include <cstdio>
  #include <cstdlib>
-@@ -903,6 +905,24 @@ struct moe_cache_pins {
+@@ -867,6 +869,24 @@ struct moe_cache_pins {
  
  }
  
@@ -38,7 +38,7 @@ index 69995e8d3..fd7f610b6 100644
  struct llama_moe_cache::impl {
      // a GPU with its own budget and banks, it caches the layers assigned to it
      struct device {
-@@ -1380,6 +1400,18 @@ struct llama_moe_cache::impl {
+@@ -1344,6 +1364,18 @@ struct llama_moe_cache::impl {
                      }
                  }
              }
@@ -57,7 +57,7 @@ index 69995e8d3..fd7f610b6 100644
          }
      }
  
-@@ -1426,7 +1458,160 @@ struct llama_moe_cache::impl {
+@@ -1390,7 +1422,160 @@ struct llama_moe_cache::impl {
          fwrite(ids.data(), sizeof(int32_t), ids.size(), trace);
      }
  
@@ -218,7 +218,7 @@ index 69995e8d3..fd7f610b6 100644
          log_stats();
          if (trace != nullptr) {
              fclose(trace);
-@@ -1528,6 +1713,8 @@ struct llama_moe_cache::impl {
+@@ -1492,6 +1677,8 @@ struct llama_moe_cache::impl {
  
          GGML_ASSERT(backend == devices[g.id].backend);
  
@@ -227,7 +227,7 @@ index 69995e8d3..fd7f610b6 100644
          // the get_rows that looks up the slots of the selected experts
          const int n_nodes = ggml_graph_n_nodes(graph);
          const ggml_tensor * lookup = nullptr;
-@@ -1787,3 +1974,15 @@ std::map<ggml_backend_buffer_type_t, size_t> llama_moe_cache::memory_breakdown()
+@@ -1751,3 +1938,15 @@ std::map<ggml_backend_buffer_type_t, size_t> llama_moe_cache::memory_breakdown()
      }
      return res;
  }
@@ -244,7 +244,7 @@ index 69995e8d3..fd7f610b6 100644
 +    return tierwise_cache_alive.load() != 0;
 +}
 diff --git a/src/llama-moe-cache.h b/src/llama-moe-cache.h
-index e600a8110..69dfa9b7d 100644
+index e600a81..69dfa9b 100644
 --- a/src/llama-moe-cache.h
 +++ b/src/llama-moe-cache.h
 @@ -85,3 +85,8 @@ private:
@@ -257,7 +257,7 @@ index e600a8110..69dfa9b7d 100644
 +// This does not move tensors placed with -ot.
 +bool llama_moe_cache_request_reseed(const char * path);
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 65a1077ad..8e38bef59 100644
+index 322e7d3..2033c0b 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -17,6 +17,7 @@
@@ -268,7 +268,7 @@ index 65a1077ad..8e38bef59 100644
  #include "../../src/llama-ext.h" // staging API: llama_get_embeddings_pool_span
  #include "log.h"
  #include "sampling.h"
-@@ -5759,6 +5760,33 @@ void server_routes::init_routes() {
+@@ -5760,6 +5761,33 @@ void server_routes::init_routes() {
          return res;
      };
  
@@ -303,7 +303,7 @@ index 65a1077ad..8e38bef59 100644
          auto res = create_response(true);
          if (!params.endpoint_metrics) {
 diff --git a/tools/server/server-context.h b/tools/server/server-context.h
-index 25b8e23df..041c0b35d 100644
+index 25b8e23..041c0b3 100644
 --- a/tools/server/server-context.h
 +++ b/tools/server/server-context.h
 @@ -114,6 +114,7 @@ struct server_routes {
@@ -315,7 +315,7 @@ index 25b8e23df..041c0b35d 100644
      server_http_context::handler_t get_slots;
      server_http_context::handler_t post_slots;
 diff --git a/tools/server/server.cpp b/tools/server/server.cpp
-index 4adb45bd5..65f69a3d3 100644
+index 4adb45b..65f69a3 100644
 --- a/tools/server/server.cpp
 +++ b/tools/server/server.cpp
 @@ -184,6 +184,7 @@ static bool server_prepare_params(common_params & params, server_role_type role_

@@ -1,29 +1,46 @@
 # llama.cpp patches
 
-Pinned commit: `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12` (see `PIN`).
+Single source of truth: `UPSTREAM_REF`.
+
+```
+commit=60caf033b86575d49e4f8455c4f793d60fab9217
+tag=b13104
+```
+
+That commit is llama.cpp release `b13104` (8 Dec 2026). The series was
+originally written against `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. On
+`b13104`, `0001` through `0003` already applied with no offset. `0004` applied
+with a line offset, so its hunk headers were regenerated against `b13104`.
+The added and removed lines are the same. `git apply --check --verbose` on a
+clean `b13104` tree prints no `offset`, `fuzz`, or `rejected`.
 
 ```bash
 git clone https://github.com/ggml-org/llama.cpp.git
 cd llama.cpp
-git checkout 279ba5e94eafd82b0ef120dcfae8ba09af4ddc12
+git checkout 60caf033b86575d49e4f8455c4f793d60fab9217
 /path/to/TierWiseAI/scripts/apply_llama_patches.sh .
 ```
 
-`scripts/apply_llama_patches.sh /path/to/llama.cpp --check` only checks that
-each patch applies.
+`scripts/apply_llama_patches.sh /path/to/llama.cpp --check` checks each patch
+and fails if git reports an offset or a reject.
 
-The CPU build used to prove this series compiles:
+The CPU build used to prove this series compiles on the pinned commit:
 
 ```bash
 cmake -B build-cpu -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
   -DGGML_CUDA=OFF -DGGML_HIP=OFF -DGGML_METAL=OFF -DGGML_VULKAN=OFF \
-  -DGGML_BLAS=OFF -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release
-cmake --build build-cpu -j --target llama-cli llama-server
+  -DGGML_BLAS=OFF -DLLAMA_OPENSSL=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build-cpu -j --target llama-cli llama-server llama-completion
 ```
 
-That build was done in the development environment. CUDA and HIP were not
+That build was done in the development environment. `llama-cli --help` and
+`llama-server --help` list `--moe-cache-seed`. CUDA and HIP were not
 configured, so `0002` (the host/GTT check in `ggml-cuda.cu`) was not compiled
-there. It is still part of the series and `git apply --check` covers it.
+there. It is still part of the series. `git apply --check` covers it, and the
+Windows CUDA workflow compiles it.
+
+Prebuilt archives are produced by `.github/workflows/build-patched-llama.yml`.
+See [REPRODUCIBILITY.md](../../REPRODUCIBILITY.md).
 
 ## Series
 

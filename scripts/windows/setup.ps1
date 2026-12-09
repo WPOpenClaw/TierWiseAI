@@ -4,27 +4,31 @@
 # There is no top-level param() block so `irm ... | iex` can run this file.
 #
 # Copy-paste (default E:\TierWise):
-#   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-setup.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/setup.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
+#   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-setup.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/main/scripts/windows/setup.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
 #
 # Same script via irm|iex. Optional root: $env:TIERWISE_ROOT = 'D:\TierWise' first.
-#   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/setup.ps1 | iex
+#   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/main/scripts/windows/setup.ps1 | iex
 #
 # Another drive with -File: add -Root D:\TierWise. Optional -IncludeQ5 downloads the Q5_K_M GGUF.
+# -LlamaSource auto (default) uses a TierWiseAI patched Windows CUDA zip when one is published.
 $Root = "E:\TierWise"
-$GitRef = "cursor/tierwiseai-windows-kit"
+$GitRef = "main"
 $LlamaTag = "b13104"
+$LlamaSource = "auto"
 $IncludeQ5 = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" { $Root = [string]$args[++$i] }
         "-GitRef" { $GitRef = [string]$args[++$i] }
         "-LlamaTag" { $LlamaTag = [string]$args[++$i] }
+        "-LlamaSource" { $LlamaSource = [string]$args[++$i] }
         "-IncludeQ5" { $IncludeQ5 = $true }
     }
 }
 if ($env:TIERWISE_ROOT -and -not ($args -contains "-Root")) { $Root = $env:TIERWISE_ROOT }
 if ($env:TIERWISE_GIT_REF -and -not ($args -contains "-GitRef")) { $GitRef = $env:TIERWISE_GIT_REF }
 if ($env:TIERWISE_LLAMA_TAG -and -not ($args -contains "-LlamaTag")) { $LlamaTag = $env:TIERWISE_LLAMA_TAG }
+if ($env:TIERWISE_LLAMA_SOURCE -and -not ($args -contains "-LlamaSource")) { $LlamaSource = $env:TIERWISE_LLAMA_SOURCE }
 if ($env:TIERWISE_INCLUDE_Q5 -eq "1") { $IncludeQ5 = $true }
 
 $ErrorActionPreference = "Stop"
@@ -92,21 +96,16 @@ if (Test-Path "$Root\repo") { Remove-Item -Recurse -Force "$Root\repo" }
 Move-Item $unpacked.FullName "$Root\repo"
 & $uv pip install --python "$Root\venv\Scripts\python.exe" -e "$Root\repo"
 
-$llamaZipName = "llama-$LlamaTag-bin-win-cuda-$cuda-x64.zip"
-$cudartZipName = "cudart-llama-bin-win-cuda-$cuda-x64.zip"
-$base = "https://github.com/ggml-org/llama.cpp/releases/download/$LlamaTag"
-Write-Host "Downloading $llamaZipName and $cudartZipName"
-curl.exe -L --fail -o "$Root\llama\$llamaZipName" "$base/$llamaZipName"
-curl.exe -L --fail -o "$Root\llama\$cudartZipName" "$base/$cudartZipName"
-Expand-Archive "$Root\llama\$llamaZipName" -DestinationPath "$Root\llama\bin" -Force
-Expand-Archive "$Root\llama\$cudartZipName" -DestinationPath "$Root\llama\cudart" -Force
-# Some zips nest a single directory. CUDA runtime DLLs must sit next to the exe.
-$cli = Get-ChildItem "$Root\llama" -Filter llama-cli.exe -Recurse | Select-Object -First 1
-if (-not $cli) { throw "llama-cli.exe was not in the release zip." }
-$llamaBin = $cli.Directory.FullName
-Get-ChildItem "$Root\llama\cudart" -Filter *.dll -Recurse | ForEach-Object {
-    Copy-Item $_.FullName $llamaBin -Force
+$llamaBinScript = $null
+if ($PSScriptRoot) {
+    $beside = Join-Path $PSScriptRoot "llama-bin.ps1"
+    if (Test-Path $beside) { $llamaBinScript = $beside }
 }
+if (-not $llamaBinScript) { $llamaBinScript = Join-Path $Root "repo\scripts\windows\llama-bin.ps1" }
+if (-not (Test-Path $llamaBinScript)) { throw "Missing $llamaBinScript" }
+. $llamaBinScript
+$llamaResult = Resolve-LlamaCppPackage -Root $Root -Source $LlamaSource -Mode "setup" -UpstreamTag $LlamaTag -Cuda $cuda
+$llamaBin = $llamaResult.Bin
 
 $fetch = Join-Path $Root "repo\scripts\windows\fetch-models.ps1"
 if (-not (Test-Path $fetch)) { throw "Missing $fetch" }
@@ -123,18 +122,24 @@ if ($LASTEXITCODE -ne 0) { throw "A model file does not match the expected lengt
 `$env:VIRTUAL_ENV = "$Root\venv"
 `$env:TIERWISE_HOME = "$Root"
 `$env:LLAMA_CPP_TAG = "$LlamaTag"
-`$env:LLAMA_CPP_CUDA = "$cuda"
+`$env:LLAMA_CPP_CUDA = "$($llamaResult.Cuda)"
+`$env:LLAMA_CPP_SOURCE = "$($llamaResult.Kind)"
+`$env:LLAMA_CPP_ASSET = "$($llamaResult.Name)"
 `$env:UV_LINK_MODE = "copy"
 "@ | Out-File "$Root\env.ps1" -Encoding utf8
 
+$pinPath = Join-Path $Root "repo\patches\llama.cpp\UPSTREAM_REF"
+$pinText = "UPSTREAM_REF was not in the downloaded repo."
+if (Test-Path $pinPath) { $pinText = ([System.IO.File]::ReadAllText($pinPath)).Trim() }
 @"
-llama.cpp release tag: $LlamaTag
-llama.cpp release target commit: 60caf033b86575d49e4f8455c4f793d60fab9217
-TierWiseAI patch pin: 279ba5e94eafd82b0ef120dcfae8ba09af4ddc12
-The Windows zip is the official b13104 build, not a build of the patch pin.
-These binaries do not contain the TierWiseAI patches.
-CUDA package selected: $cuda
+llama.cpp source: $($llamaResult.Kind)
+asset: $($llamaResult.Name)
+release or upstream tag: $($llamaResult.Tag)
+upstream tag requested for official zips: $LlamaTag
+CUDA package: $($llamaResult.Cuda)
 Driver line: $driverLine
+patches/llama.cpp/UPSTREAM_REF:
+$pinText
 "@ | Out-File "$Root\llama-pin.txt" -Encoding utf8
 
 Write-Host ""

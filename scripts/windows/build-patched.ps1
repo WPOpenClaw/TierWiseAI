@@ -1,10 +1,9 @@
 # OPTIONAL. Not part of the laptop smoke test.
 #
-# The official llama.cpp Windows zip (tag b13101) does not contain the
-# TierWiseAI 0.2.0a1 patches. Those patches need a CUDA build of llama.cpp
-# commit 279ba5e94eafd82b0ef120dcfae8ba09af4ddc12. That build needs Visual
-# Studio Build Tools, the CUDA toolkit, CMake, and git. This script does not
-# download them and does not need to succeed for the stock comparison.
+# Building locally needs Visual Studio Build Tools, the CUDA toolkit, CMake,
+# and git. A laptop without those tools should use the patched zip from
+# GitHub Actions instead (setup.ps1 -LlamaSource auto). This script does not
+# download a compiler.
 #
 # Check only (default):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\build-patched.ps1
@@ -22,7 +21,13 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     }
 }
 $ErrorActionPreference = "Stop"
-$Pin = "279ba5e94eafd82b0ef120dcfae8ba09af4ddc12"
+$PinFile = Join-Path $PSScriptRoot "..\..\patches\llama.cpp\UPSTREAM_REF"
+if (-not (Test-Path $PinFile)) { throw "Missing $PinFile" }
+$Pin = ""
+foreach ($line in [System.IO.File]::ReadAllLines($PinFile)) {
+    if ($line.StartsWith("commit=")) { $Pin = $line.Substring(7).Trim() }
+}
+if (-not $Pin) { throw "UPSTREAM_REF has no commit= line" }
 
 function Find-Tool([string]$Name) {
     $cmd = Get-Command $Name -ErrorAction SilentlyContinue
@@ -36,7 +41,8 @@ foreach ($tool in @("git", "cmake", "cl", "nvcc")) {
 }
 
 Write-Host @"
-Patched llama.cpp is optional. The laptop test uses the stock CUDA zip.
+A compiler-free laptop should download the patched zip (setup.ps1 -LlamaSource auto).
+This script is only for building the pin yourself.
 Stock binaries cannot show these 0.2.0a1 behaviors:
   - pci= on llama-cli --list-devices
   - --moe-cache-seed

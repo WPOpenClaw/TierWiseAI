@@ -1,14 +1,30 @@
 import os
+import re
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCHES = ROOT / "patches" / "llama.cpp"
+UPSTREAM_COMMIT = "60caf033b86575d49e4f8455c4f793d60fab9217"
+UPSTREAM_TAG = "b13104"
+
+
+def upstream_fields() -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for line in (PATCHES / "UPSTREAM_REF").read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        fields[key.strip()] = value.strip()
+    return fields
 
 
 def test_pin_and_series_exist():
-    pin = (PATCHES / "PIN").read_text(encoding="utf-8").strip()
-    assert pin == "279ba5e94eafd82b0ef120dcfae8ba09af4ddc12"
+    fields = upstream_fields()
+    assert fields["commit"] == UPSTREAM_COMMIT
+    assert fields["tag"] == UPSTREAM_TAG
+    assert re.fullmatch(r"[0-9a-f]{40}", fields["commit"])
+    assert not (PATCHES / "PIN").exists()
     names = sorted(p.name for p in PATCHES.glob("*.patch"))
     assert names == [
         "0001-list-devices-pci-and-moe-cache-seed-flag.patch",
@@ -16,6 +32,37 @@ def test_pin_and_series_exist():
         "0003-qwen3moe-hot-cold-expert-tensors.patch",
         "0004-moe-cache-seed-and-runtime-reseed.patch",
     ]
+    # b13104 is 36 lines above the old hunk locations in llama-moe-cache.cpp.
+    seed = (PATCHES / "0004-moe-cache-seed-and-runtime-reseed.patch").read_text(encoding="utf-8")
+    assert "@@ -867,6 +869,24 @@ struct moe_cache_pins {" in seed
+    apply_script = (ROOT / "scripts" / "apply_llama_patches.sh").read_text(encoding="utf-8")
+    assert "UPSTREAM_REF" in apply_script
+    assert "offset|fuzz|rejected" in apply_script
+    workflow = (ROOT / ".github" / "workflows" / "build-patched-llama.yml").read_text(encoding="utf-8")
+    assert "workflow_dispatch" in workflow
+    assert "publish_release" in workflow
+    assert "release_tag" in workflow
+    assert "llama-patched-*" in workflow
+    assert "tierwise-llama-" in workflow
+    assert "win-cuda-x64" in workflow
+    assert "linux-x64" in workflow
+    assert "SHA256SUMS.txt" in workflow
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "verify-llama-patches.sh" in ci
+
+
+def test_windows_scripts_prefer_patched_llama_zip():
+    setup = (ROOT / "scripts" / "windows" / "setup.ps1").read_text(encoding="ascii")
+    update = (ROOT / "scripts" / "windows" / "update.ps1").read_text(encoding="ascii")
+    helper = (ROOT / "scripts" / "windows" / "llama-bin.ps1").read_text(encoding="ascii")
+    assert '$LlamaSource = "auto"' in setup
+    assert '$LlamaSource = "auto"' in update
+    assert "-LlamaSource" in setup
+    assert "-LlamaSource" in update
+    assert "tierwise-llama-*-win-cuda-x64.zip" in helper
+    assert "no TierWiseAI patched Windows asset published yet" in helper
+    assert "official ggml-org release" in helper
+    assert "WPOpenClaw/TierWiseAI" in helper
 
 
 def test_patches_apply_on_a_clean_pinned_tree():
@@ -24,9 +71,9 @@ def test_patches_apply_on_a_clean_pinned_tree():
         return
     tree = Path(src)
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree, text=True).strip()
-    pin = (PATCHES / "PIN").read_text(encoding="utf-8").strip()
+    pin = upstream_fields()["commit"]
     assert head == pin
     dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=tree, text=True)
     assert dirty == ""
-    for patch in sorted(PATCHES.glob("*.patch")):
-        subprocess.check_call(["git", "apply", "--check", str(patch)], cwd=tree)
+    script = ROOT / "scripts" / "apply_llama_patches.sh"
+    subprocess.check_call(["sh", str(script), str(tree), "--check"])

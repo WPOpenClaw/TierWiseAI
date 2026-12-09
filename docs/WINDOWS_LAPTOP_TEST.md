@@ -9,13 +9,13 @@ The laptop in the fixture is an RTX 3060 Laptop GPU, treated as 6 GiB until `nvi
 PowerShell. This changes execution policy for that process only.
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-setup.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/setup.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-setup.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/main/scripts/windows/setup.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
 ```
 
 The same script, still process-only, if you prefer `irm | iex`. Set `$env:TIERWISE_ROOT` first when the install should not use `E:\TierWise`.
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/setup.ps1 | iex
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/main/scripts/windows/setup.ps1 | iex
 ```
 
 Another drive, after the file is saved:
@@ -46,7 +46,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\win
 `scripts/windows/update.ps1` replaces `E:\TierWise\repo` from this branch and reinstalls the package into the existing venv. It does not download uv, Python, llama.cpp, or the GGUF files again.
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-update.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/update.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-update.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/main/scripts/windows/update.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
 ```
 
 Then run `bench.ps1` again as above. If a previous `llama-cli.exe` is still sitting on the GPU from a hung run, close it in Task Manager first so the 3060 is free.
@@ -67,17 +67,19 @@ All of it under the root (default `E:\TierWise`):
 | --- | --- | --- |
 | uv | `uv\uv.exe` | Official portable Windows zip from the uv latest release. The version is written to `uv-version.txt`. |
 | Python 3.12 | `python\` and `venv\` | Installed by that uv. `UV_PYTHON_INSTALL_DIR` and `UV_CACHE_DIR` stay under the root. |
-| TierWiseAI | `repo\` | GitHub zip of branch `cursor/tierwiseai-windows-kit`. Git is not required. |
-| llama.cpp | `llama\` | Official Windows CUDA release zip plus the matching CUDA runtime zip. See the pin below. |
+| TierWiseAI | `repo\` | GitHub zip of branch `main`. Git is not required. |
+| llama.cpp | `llama\` | TierWiseAI patched Windows CUDA zip when a release has one (`-LlamaSource auto`). Otherwise the official Windows CUDA release zip plus the matching CUDA runtime zip. |
 | Models | `models\` | The GGUF files in the next section. |
 
 `env.ps1` only prepends those folders to `PATH` in the current PowerShell session.
 
 ### llama.cpp pin
 
-Release tag **`b13104`** (published 2026-12-09). GitHub lists target commit `60caf033b86575d49e4f8455c4f793d60fab9217`.
+The patch series is pinned to release **`b13104`**, commit `60caf033b86575d49e4f8455c4f793d60fab9217` (`patches/llama.cpp/UPSTREAM_REF`).
 
-TierWiseAI's patch series stays pinned to `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. The Windows zip is the official b13104 build, not a build of that pin, so it still does not contain the TierWise patches. A laptop that already unpacked `b13101` can keep those binaries for this model repair. A fresh `setup.ps1` downloads `b13104`.
+`setup.ps1 -LlamaSource auto` (the default) downloads `tierwise-llama-*-win-cuda-x64.zip` from the latest TierWiseAI GitHub Release when that asset exists. That zip is a CUDA 12.4 build of the pinned commit with the patches applied, including the cudart and cublas DLLs. If no such asset is published, setup prints one line and downloads the official ggml-org `b13104` zip instead. `-LlamaSource patched` requires the TierWiseAI asset. `-LlamaSource upstream` always uses the official zip.
+
+A fresh `setup.ps1` uses that order. `update.ps1` takes the same `-LlamaSource`. An `auto` update that finds no patched asset leaves the binaries already on disk.
 
 Setup reads `nvidia-smi --query-gpu=driver_version`. Driver major **580 or newer** downloads the CUDA 13.5 zip. Anything older downloads CUDA 12.4. CUDA 13.x needs a 580+ driver. Asset names:
 
@@ -143,19 +145,24 @@ It can prove, on this laptop, with the stock binary:
 - A 17 GiB MoE does not stay inside a 6 GiB GPU: VRAM peak versus file size shows the spill into host memory.
 - You get measured prompt and generation tokens/s for stock offload versus the TierWiseAI placement, on the physics and code prompts, at 32 generated tokens.
 
-It cannot prove:
+With the official zip, it cannot prove:
 
-- `--moe-cache-seed`, runtime re-seed, or the MoE cache seed file. Those flags are in the 0.2.0a1 patches and are absent from release `b13101`.
+- `--moe-cache-seed`, runtime re-seed, or the MoE cache seed file. Those flags are in the 0.2.0a1 patches and are absent from the official release zip.
 - `pci=` on `--list-devices`. The stock line has no PCI id. The probe then pairs CUDA0 by vendor order. With one NVIDIA GPU that pairing is still the laptop GPU.
-- `GGML_GPU_HOST_FALLBACK` and `LLAMA_GPU_NO_HOST_FALLBACK`. The CUDA host-memory guard is a patch. This binary will not log it.
+- `GGML_GPU_HOST_FALLBACK` and `LLAMA_GPU_NO_HOST_FALLBACK`. The CUDA host-memory guard is a patch. The official binary will not log it.
 - Qwen3-MoE hot/cold split tensors (`blk.N.ffn_*_exps.weight.cold`). The stock loader does not know that layout. `tierwise repack` output is not part of this test.
+
+A TierWiseAI patched zip advertises `pci=` and `--moe-cache-seed`. `bench.ps1` records that from `--help` and `--list-devices`. It still does not invent tokens/s.
+
+The laptop still cannot prove:
+
 - ROCm, the R9700s, or the EPYC memory topology. None of that hardware is in the laptop.
 - That the cost model matches tokens/s. The results file keeps the two numbers side by side and does not convert one into the other.
 - A 12 Gbps 3060 Laptop SKU. The spec table uses 336 GB/s (192-bit times 14 Gbps) from NVIDIA's published 6 GB / 192-bit config plus the Notebookcheck 14 Gbps listing. A 12 Gbps SKU is 288 GB/s. `nvidia-smi` still supplies the real VRAM size. Laptop RAM channel count is unverified, so the planner uses its 100 GB/s DRAM fallback until a calibration file replaces it.
 
 ## Optional patched build
 
-`scripts/windows/build-patched.ps1` does not run as part of setup. Without Visual Studio Build Tools, the CUDA toolkit, CMake, and Git it prints those requirements and exits. With the tools on PATH, pass `-Build` to clone llama.cpp, check out `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`, apply `patches/llama.cpp/*.patch`, and configure CUDA for architecture **86** (Ampere, the 3060). Do this from the x64 Native Tools prompt so `cl.exe` is visible. The stock bench keeps using the release zip.
+`scripts/windows/build-patched.ps1` does not run as part of setup. A laptop without a compiler should use the patched release zip (`-LlamaSource auto` or `patched`). Without Visual Studio Build Tools, the CUDA toolkit, CMake, and Git, the script prints those requirements and exits. With the tools on PATH, pass `-Build` to clone llama.cpp, check out the commit in `patches/llama.cpp/UPSTREAM_REF`, apply `patches/llama.cpp/*.patch`, and configure CUDA for architecture **86** (Ampere, the 3060). Do this from the x64 Native Tools prompt so `cl.exe` is visible. The GitHub Actions Windows build targets sm_86 and sm_89.
 
 ## Troubleshooting
 
@@ -165,9 +172,9 @@ It cannot prove:
 
 **Download stops part way.** Delete the partial file under `E:\TierWise\models` or `E:\TierWise\llama` and run setup again. Files that already exist are left in place.
 
-**`llama-cli.exe` starts and immediately closes with a missing DLL.** The cudart zip did not land next to the exe. Re-run setup. It copies every `cudart` DLL into the folder that contains `llama-cli.exe`.
+**`llama-cli.exe` starts and immediately closes with a missing DLL.** Re-run setup. It copies cudart and cublas DLLs next to `llama-cli.exe`. A patched zip already contains those DLLs; an official zip gets them from the matching cudart archive.
 
-**CUDA 13.5 fails to load.** The driver is older than 580. Delete `E:\TierWise\llama` and run setup again; a driver major below 580 selects the CUDA 12.4 zip.
+**CUDA 13.5 fails to load.** That asset is the official zip for a driver major of 580 or newer. The TierWiseAI patched zip is CUDA 12.4. A driver older than 580 cannot load an official CUDA 13.5 build. Delete `E:\TierWise\llama` and run setup again.
 
 **The Q4 run is extremely slow or Windows warns about memory.** That is the spill. Close browsers and other large apps. Skip Q5. The smoke GGUF is the path that should still finish.
 
