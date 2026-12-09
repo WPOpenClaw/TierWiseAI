@@ -150,6 +150,13 @@ driver branch R620 with CUDA 13.5 (a 580+ driver can run CUDA 13.x), ROCm
 ```bash
 tierwise probe -o hardware.json          # degrades if a tool is missing
 tierwise calibrate --hardware hardware.json --seconds 5 --nvme-file /models/x.gguf
+# Optional measured flag sweep. --ctx on plan must match --ctx-size here.
+tierwise calibrate --hardware hardware.json --model model.gguf \
+  --runner ./build/bin/llama-completion --ctx-size 2048 --n-predict 128 \
+  --out ~/.tierwiseai/profiles.json
+tierwise plan --hardware hardware.json --model model.gguf --ctx 2048 \
+  --use-calibrated ~/.tierwiseai/profiles.json
+# --no-calibrated ignores that store and prints the cost-model command.
 tierwise inspect model.gguf
 tierwise profile task --prompts physics --model model.gguf --llama-imatrix ./build/bin/llama-imatrix
 # run the printed llama-imatrix command, then:
