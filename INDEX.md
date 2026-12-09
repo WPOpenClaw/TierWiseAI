@@ -99,7 +99,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`docs/architecture.md`](docs/architecture.md) — tiers, `-ot`, cost model, profiles.
 - [`docs/concentration.md`](docs/concentration.md) — skew metrics and whole-tensor waste.
 - [`docs/HEATMAPS.md`](docs/HEATMAPS.md) — heatmap JSON, traces, tier packing, cache seed.
-- [`docs/discrepancies.md`](docs/discrepancies.md) — where the design follows llama.cpp `PIN`.
+- [`docs/discrepancies.md`](docs/discrepancies.md) — where the design follows llama.cpp. The patch pin is `patches/llama.cpp/UPSTREAM_REF`.
 - [`docs/WINDOWS_LAPTOP_TEST.md`](docs/WINDOWS_LAPTOP_TEST.md) — Windows install and what the laptop bench can prove.
 - [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — what is verified in source.
 - [`docs/REPORT.md`](docs/REPORT.md) — full design write-up.
@@ -107,7 +107,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`docs/results/2026-12-09-laptop-3060.md`](docs/results/2026-12-09-laptop-3060.md) — first owner paste; not a planner input.
 - [`docs/results/2026-12-09-laptop-3060-3way.md`](docs/results/2026-12-09-laptop-3060-3way.md) — pre-fix 512-token 3-way paste.
 - [`docs/results/2026-12-09-laptop-3060-3way-fixed.md`](docs/results/2026-12-09-laptop-3060-3way-fixed.md) — verified post-fix laptop numbers.
-- [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) — how those laptop numbers were produced.
+- [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) — how those laptop numbers were produced, and how to build the patched llama.cpp binaries.
 - [`CHANGELOG.md`](CHANGELOG.md) — release notes.
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — ideas and licenses, no copied GPL.
 

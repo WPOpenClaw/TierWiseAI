@@ -1,0 +1,287 @@
+name: patched llama.cpp
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Create or update a GitHub Release with the archives and SHA256SUMS.txt
+        type: boolean
+        default: false
+      release_tag:
+        description: Release tag to create or update. Empty uses llama-patched-<upstream tag>, or the pushed tag.
+        type: string
+        default: ""
+  push:
+    tags:
+      - "v*"
+      - "llama-patched-*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: patched-llama-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.pin.outputs.commit }}
+      tag: ${{ steps.pin.outputs.tag }}
+      asset_ref: ${{ steps.pin.outputs.asset_ref }}
+      release_tag: ${{ steps.pin.outputs.release_tag }}
+      publish: ${{ steps.pin.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pin
+        shell: bash
+        run: |
+          set -eu
+          commit=$(awk -F= '$1=="commit" { print $2 }' patches/llama.cpp/UPSTREAM_REF | tr -d '[:space:]')
+          tag=$(awk -F= '$1=="tag" { print $2 }' patches/llama.cpp/UPSTREAM_REF | tr -d '[:space:]')
+          test -n "$commit"
+          test -n "$tag"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "asset_ref=$tag" >> "$GITHUB_OUTPUT"
+          publish=false
+          if [ "${{ github.event_name }}" = "push" ]; then
+            publish=true
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish_release }}" = "true" ]; then
+            publish=true
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          release_tag="${{ inputs.release_tag }}"
+          if [ -z "$release_tag" ]; then
+            if [ "${{ github.event_name }}" = "push" ]; then
+              release_tag="${{ github.ref_name }}"
+            else
+              release_tag="llama-patched-${tag}"
+            fi
+          fi
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
+          echo "upstream $tag $commit"
+          echo "publish=$publish release_tag=$release_tag"
+
+  linux:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tierwise
+      - name: Disable autocrlf before the llama.cpp checkout
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ needs.resolve.outputs.commit }}
+          path: llama.cpp
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Confirm pin and apply patches
+        run: |
+          set -eu
+          head=$(git -C llama.cpp rev-parse HEAD)
+          test "$head" = "${{ needs.resolve.outputs.commit }}"
+          bash tierwise/scripts/apply_llama_patches.sh "$PWD/llama.cpp"
+      - name: Build CPU binaries
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake
+          bash tierwise/scripts/ci/build-linux-cpu.sh "$PWD/llama.cpp"
+      - name: Package and check --moe-cache-seed
+        run: |
+          set -eu
+          set -o pipefail
+          ref="${{ needs.resolve.outputs.asset_ref }}"
+          stage="tierwise-llama-${ref}-linux-x64"
+          mkdir -p "$stage"
+          cp llama.cpp/build/bin/llama-cli llama.cpp/build/bin/llama-server llama.cpp/build/bin/llama-completion "$stage/"
+          cp -a llama.cpp/build/bin/lib*.so* "$stage/"
+          printf '%s\n' \
+            "TierWiseAI patched llama.cpp" \
+            "upstream tag: ${{ needs.resolve.outputs.tag }}" \
+            "upstream commit: ${{ needs.resolve.outputs.commit }}" \
+            "build: Linux x64 CPU, GGML_NATIVE=OFF. CUDA and HIP are not in this archive." \
+            "Patches: pci= on --list-devices, --moe-cache-seed, Qwen3-MoE hot/cold tensors, and the MoE cache reseed route." \
+            "GGML_GPU_HOST_FALLBACK is compiled only into the Windows CUDA archive." \
+            "Shared libraries use an ORIGIN rpath. Run the binaries from this directory." \
+            > "$stage/README.txt"
+          tar -czf "tierwise-llama-${ref}-linux-x64.tar.gz" "$stage"
+          ./llama.cpp/build/bin/llama-cli --help | grep -F -- '--moe-cache-seed'
+          ./llama.cpp/build/bin/llama-server --help | grep -F -- '--moe-cache-seed'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tierwise-llama-${{ needs.resolve.outputs.asset_ref }}-linux-x64
+          path: tierwise-llama-${{ needs.resolve.outputs.asset_ref }}-linux-x64.tar.gz
+          if-no-files-found: error
+
+  windows:
+    needs: resolve
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tierwise
+      - name: Disable autocrlf before the llama.cpp checkout
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ needs.resolve.outputs.commit }}
+          path: llama.cpp
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Cache CUDA 12.4 redistributable
+        uses: actions/cache@v4
+        with:
+          path: C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.4
+          key: cuda-12.4.131-win-x64-redist-v1
+      - name: Install unzip and Ninja
+        shell: pwsh
+        run: choco install unzip ninja -y
+      - name: Install CUDA 12.4
+        shell: pwsh
+        run: pwsh -NoProfile -File tierwise/scripts/ci/install-cuda-12.4.ps1
+      - name: Apply TierWiseAI patches
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $head = (git -C llama.cpp rev-parse HEAD).Trim()
+          if ($head -ne "${{ needs.resolve.outputs.commit }}") { throw "pin mismatch: $head" }
+          $patches = Get-ChildItem tierwise\patches\llama.cpp\*.patch | Sort-Object Name
+          if ($patches.Count -lt 1) { throw "no patches" }
+          foreach ($patch in $patches) {
+            Write-Host "apply $($patch.Name)"
+            $log = Join-Path $env:RUNNER_TEMP ("apply-" + $patch.Name + ".txt")
+            git -C llama.cpp apply --check --verbose $patch.FullName > $log 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              Get-Content $log
+              throw "git apply --check failed for $($patch.Name)"
+            }
+            $out = Get-Content $log -Raw
+            Write-Host $out
+            if ($out -match "offset|fuzz|rejected") { throw "stale hunk in $($patch.Name)" }
+            git -C llama.cpp apply $patch.FullName
+            if ($LASTEXITCODE -ne 0) { throw "git apply failed for $($patch.Name)" }
+          }
+      - name: Build Windows CUDA binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          ninja --version
+          if ($LASTEXITCODE -ne 0) { throw "ninja is not on PATH" }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw "Visual Studio C++ tools were not found" }
+          $vcvars = Join-Path $install "VC\Auxiliary\Build\vcvarsall.bat"
+          if (-not (Test-Path $vcvars)) { throw "Missing $vcvars" }
+          $env:LLAMA_SRC = Join-Path $env:GITHUB_WORKSPACE "llama.cpp"
+          $env:VCVARS = $vcvars
+          & cmd.exe /c tierwise\scripts\ci\build-windows-cuda.cmd
+          if ($LASTEXITCODE -ne 0) { throw "Windows CUDA build failed with exit $LASTEXITCODE" }
+      - name: Package Windows CUDA zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
+            $PSNativeCommandUseErrorActionPreference = $false
+          }
+          $ref = "${{ needs.resolve.outputs.asset_ref }}"
+          $stageName = "tierwise-llama-$ref-win-cuda-x64"
+          $stage = Join-Path $env:GITHUB_WORKSPACE $stageName
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $cli = Get-ChildItem llama.cpp\build -Filter llama-cli.exe -Recurse |
+            Where-Object { $_.FullName -match '\\Release\\' } |
+            Select-Object -First 1
+          if ($null -eq $cli) {
+            $cli = Get-ChildItem llama.cpp\build -Filter llama-cli.exe -Recurse | Select-Object -First 1
+          }
+          if ($null -eq $cli) { throw "llama-cli.exe was not built" }
+          $exeDir = $cli.Directory.FullName
+          foreach ($name in @("llama-cli.exe", "llama-server.exe", "llama-completion.exe")) {
+            $found = Join-Path $exeDir $name
+            if (-not (Test-Path $found)) { throw "Build did not produce $name" }
+            Copy-Item $found $stage -Force
+          }
+          Get-ChildItem $exeDir -Filter *.dll | ForEach-Object { Copy-Item $_.FullName $stage -Force }
+          $names = @{}
+          Get-ChildItem -Path $env:CUDA_PATH -Recurse -Filter *.dll | Where-Object {
+            $_.Name -like "cudart64_*.dll" -or $_.Name -like "cublas64_*.dll" -or $_.Name -like "cublasLt64_*.dll"
+          } | ForEach-Object { $names[$_.Name] = $_.FullName }
+          foreach ($path in $names.Values) { Copy-Item $path $stage -Force }
+          foreach ($name in @("llama-cli.exe", "llama-server.exe", "llama-completion.exe", "ggml-cuda.dll")) {
+            if (-not (Test-Path (Join-Path $stage $name))) { throw "Package is missing $name" }
+          }
+          if (-not (Get-ChildItem $stage -Filter "cudart64_*.dll")) { throw "Package is missing cudart64 DLL" }
+          if (-not (Get-ChildItem $stage -Filter "cublas64_*.dll")) { throw "Package is missing cublas64 DLL" }
+          if (-not (Get-ChildItem $stage -Filter "cublasLt64_*.dll")) { throw "Package is missing cublasLt64 DLL" }
+          $cudaBytes = [System.IO.File]::ReadAllBytes((Join-Path $stage "ggml-cuda.dll"))
+          $cudaText = [System.Text.Encoding]::ASCII.GetString($cudaBytes)
+          if ($cudaText -notlike "*GGML_GPU_HOST_FALLBACK*") { throw "ggml-cuda.dll does not contain GGML_GPU_HOST_FALLBACK" }
+          $help = & (Join-Path $stage "llama-cli.exe") --help 2>&1 | Out-String
+          if ($help -notmatch "--moe-cache-seed") { throw "llama-cli --help does not list --moe-cache-seed" }
+          @(
+            "TierWiseAI patched llama.cpp",
+            "upstream tag: ${{ needs.resolve.outputs.tag }}",
+            "upstream commit: ${{ needs.resolve.outputs.commit }}",
+            "build: Windows x64, CUDA 12.4, architectures 86-real and 89-real.",
+            "86 is the RTX 3060 laptop. 89 is the RTX 4080 Super.",
+            "The zip includes llama-cli.exe, llama-server.exe, llama-completion.exe, ggml and llama DLLs, and cudart/cublas DLLs.",
+            "CUDA 12.4 runs on drivers that support CUDA 12.4, including 580 and newer."
+          ) | Set-Content -Path (Join-Path $stage "README.txt") -Encoding ascii
+          $zip = Join-Path $env:GITHUB_WORKSPACE "tierwise-llama-$ref-win-cuda-x64.zip"
+          if (Test-Path $zip) { Remove-Item -Force $zip }
+          & tar.exe -a -c -f $zip -C $stage .
+          if ($LASTEXITCODE -ne 0) { throw "tar failed to create the zip" }
+          if (-not (Test-Path $zip)) { throw "zip was not written" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tierwise-llama-${{ needs.resolve.outputs.asset_ref }}-win-cuda-x64
+          path: tierwise-llama-${{ needs.resolve.outputs.asset_ref }}-win-cuda-x64.zip
+          if-no-files-found: error
+
+  release:
+    needs: [resolve, linux, windows]
+    if: needs.resolve.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Publish or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: |
+          set -eu
+          mkdir -p publish
+          find dist -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} publish/ \;
+          cd publish
+          sha256sum *.zip *.tar.gz | tee SHA256SUMS.txt
+          printf '%s\n' \
+            "Patched llama.cpp binaries for TierWiseAI." \
+            "" \
+            "Upstream tag: ${{ needs.resolve.outputs.tag }}" \
+            "Upstream commit: ${{ needs.resolve.outputs.commit }}" \
+            "" \
+            "Windows: CUDA 12.4 x64, device code for sm_86 and sm_89, with cudart and cublas DLLs in the zip." \
+            "Linux: x64 CPU build. GGML_GPU_HOST_FALLBACK is in the Windows CUDA binary." \
+            "" \
+            "Patches: pci= on --list-devices, --moe-cache-seed, GGML_GPU_HOST_FALLBACK, Qwen3-MoE hot/cold tensors, and MoE cache reseed." \
+            "SHA256SUMS.txt covers the archives. No benchmark numbers are included." \
+            > notes.md
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "${{ github.repository }}" --clobber *.zip *.tar.gz SHA256SUMS.txt
+            gh release edit "$TAG" --repo "${{ github.repository }}" --notes-file notes.md
+          else
+            gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "$TAG" --notes-file notes.md *.zip *.tar.gz SHA256SUMS.txt
+          fi

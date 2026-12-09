@@ -1180,7 +1180,7 @@ remaining gain, and it is smaller.
 
 - llama.cpp: https://github.com/ggml-org/llama.cpp
 - MoE cache doc: https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cache.md
-- Pinned commit used by the patches: `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`
+- Pinned commit used by the patches: llama.cpp `b13104` `60caf033b86575d49e4f8455c4f793d60fab9217` (`patches/llama.cpp/UPSTREAM_REF`). Design notes above were checked against `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`.
 - vLLM: https://github.com/vllm-project/vllm
 - SGLang: https://github.com/sgl-project/sglang
 - nvdriver: https://github.com/WPOpenClaw/nvdriver

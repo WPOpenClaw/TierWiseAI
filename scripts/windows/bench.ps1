@@ -446,7 +446,17 @@ foreach ($job in $planned) {
 }
 
 $notes += "expert_us_estimate is a cost-model sum in microseconds per token. tok/s columns are llama measurements. Do not treat one as a prediction of the other. wall_s is the measured process time."
-$notes += "A stock release binary does not print GGML_GPU_HOST_FALLBACK. spill_inferred means the GGUF is larger than the sampled VRAM peak, so the weights were not all resident on the GPU."
+$patchInfo = Read-JsonFile $patchPath
+$advertisesSeed = $false
+$advertisesPci = $false
+if ($null -ne $patchInfo.moe_cache_seed) { $advertisesSeed = [bool]$patchInfo.moe_cache_seed }
+if ($null -ne $patchInfo.pci_in_list_devices) { $advertisesPci = [bool]$patchInfo.pci_in_list_devices }
+if ($advertisesSeed -or $advertisesPci) {
+    $notes += "This runner advertises TierWiseAI patch features (pci= $advertisesPci, --moe-cache-seed $advertisesSeed)."
+} else {
+    $notes += "This runner does not advertise pci= or --moe-cache-seed. Official llama.cpp release binaries do not include those 0.2.0a1 patches."
+}
+$notes += "spill_inferred means the GGUF is larger than the sampled VRAM peak, so the weights were not all resident on the GPU. It is not the GGML_GPU_HOST_FALLBACK log line."
 $notes += "Completed runs are skipped on the next bench unless -Force. A timeout is not completed and will be tried again."
 $notes += "Each reported tok/s, wall time, and VRAM peak is the median of $Repeat repeats. samples[] keeps every repeat. command is the argv that was run."
 $notes += "baseline-moe is -ngl 99 with --n-cpu-moe N when this binary lists that flag. N is the smallest count of leading expert layers kept on CPU so the rest fit in free VRAM after the planner margin. If --n-cpu-moe is absent, experts are pinned with -ot."

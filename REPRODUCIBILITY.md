@@ -1,3 +1,7 @@
+# Reproducing TierWiseAI runs
+
+Two procedures live here. The laptop measurements below are the verified 9 Dec 2026 bench. The patched llama.cpp binaries are a separate build of release `b13104` plus `patches/llama.cpp/`. Those binaries did not produce the tok/s in the results file.
+
 # Reproducing the laptop measurements
 
 This is the procedure behind the verified 9 Dec 2026 bench on commit `a5bcbf3`. The numbers are in [docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md). The Windows install details are in [docs/WINDOWS_LAPTOP_TEST.md](docs/WINDOWS_LAPTOP_TEST.md).
@@ -28,9 +32,9 @@ On Windows, `scripts/windows/bench.ps1` runs that probe for you and writes `E:\T
 
 | Build | Commit | What it is |
 | --- | --- | --- |
-| Tag `b13101`, the binary this bench ran | GitHub release `target_commitish` `882eca0e008e73a3f475e86416c10d59c6c0ca90` (published 2026-12-09) | Official Windows CUDA zip already unpacked on the laptop. `CHANGELOG.md` records it as 43 commits behind the patch pin. |
+| Tag `b13101`, the binary this bench ran | GitHub release `target_commitish` `882eca0e008e73a3f475e86416c10d59c6c0ca90` (published 2026-12-09) | Official Windows CUDA zip already unpacked on the laptop. `CHANGELOG.md` records `b13101` as 43 commits behind the earlier pin `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. |
 | Tag `b13104`, what a fresh `setup.ps1` downloads | GitHub release `target_commitish` `60caf033b86575d49e4f8455c4f793d60fab9217` (published 2026-12-09) | Official Windows CUDA zip. A laptop that already has b13101 can keep it. |
-| TierWiseAI patch pin | `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12` | Source pin for `patches/llama.cpp/`. Not the binary that produced these tok/s. |
+| TierWiseAI patch pin | `60caf033b86575d49e4f8455c4f793d60fab9217` (release `b13104`, `patches/llama.cpp/UPSTREAM_REF`) | Same upstream commit as the official b13104 zip, plus the four TierWiseAI patches. Not the binary that produced these tok/s. The earlier design notes used `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. |
 
 Driver major 580 or newer selects the CUDA 13.5 zip. Anything older selects CUDA 12.4. Zip names and the 9 Dec 2026 byte sizes are in [docs/WINDOWS_LAPTOP_TEST.md](docs/WINDOWS_LAPTOP_TEST.md).
 
@@ -42,6 +46,8 @@ The official zip does **not** contain the TierWise patches. On b13101 / b13104 t
 - Qwen3-MoE hot/cold tensors (`blk.N.ffn_*_exps.weight.cold`)
 
 `scripts/windows/build-patched.ps1` can build the pin with those patches when Visual Studio, the CUDA toolkit, CMake, and Git are already installed. It is not part of setup, and this bench did not use it.
+
+`setup.ps1 -LlamaSource auto` (the default) downloads a published TierWiseAI patched Windows zip when one exists, and otherwise uses the official zip. The verified numbers in this section were produced by the official b13101 zip. Building and publishing that patched zip is the next section.
 
 ## Models
 
@@ -113,13 +119,13 @@ t = k * (expert_bytes / n_expert) / bandwidth + hops * t_hop
 Process-only execution policy. No administrator, no system PATH edit. Fresh machine (downloads uv, Python 3.12, this branch, the b13104 CUDA zip, and the GGUFs under `E:\TierWise`):
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-setup.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/setup.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-setup.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/main/scripts/windows/setup.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
 ```
 
 Already installed, and you only need this commit's planner (does not re-download uv, Python, llama.cpp, or the GGUFs):
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-update.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/cursor/tierwiseai-windows-kit/scripts/windows/update.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Path $env:TEMP 'tierwise-update.ps1'; irm https://raw.githubusercontent.com/WPOpenClaw/TierWiseAI/main/scripts/windows/update.ps1 -OutFile $p; powershell -NoProfile -ExecutionPolicy Bypass -File $p
 ```
 
 Then:
@@ -177,3 +183,66 @@ There is no PowerShell VRAM poller on Linux. Sample GPU memory yourself (`nvidia
 **OLMoE is the control.** At 4.21 GB it fits. All three modes land near 250 tok/s and 4477 MiB. The Qwen gap is the spill, not the harness.
 
 **What this still does not show.** Patched-binary features listed above, ROCm, the R9700s, EPYC NUMA bandwidth, `llama-bench` JSON attached to `tierwise bench`, or any claim that the cost model predicts these tok/s.
+
+
+## Patched llama.cpp binaries
+
+The patch pin is `patches/llama.cpp/UPSTREAM_REF`:
+
+```
+commit=60caf033b86575d49e4f8455c4f793d60fab9217
+tag=b13104
+```
+
+`b13104` is the ggml-org release tag for that commit. Every patch under `patches/llama.cpp/` applies to that tree with `git apply --check` and no offset. Pull requests run `scripts/ci/verify-llama-patches.sh`, which fetches that commit and runs the same check.
+
+### Check the patches
+
+```bash
+bash scripts/ci/verify-llama-patches.sh
+```
+
+That clones only the pinned commit. To check a tree you already have:
+
+```bash
+git -C /path/to/llama.cpp checkout 60caf033b86575d49e4f8455c4f793d60fab9217
+bash scripts/apply_llama_patches.sh /path/to/llama.cpp --check
+```
+
+### Build in GitHub Actions
+
+Workflow: `.github/workflows/build-patched-llama.yml`.
+
+1. Open Actions, choose "patched llama.cpp", and run the workflow.
+2. Leave `publish_release` off to upload the archives as workflow artifacts only.
+3. Set `publish_release` to create or update a GitHub Release. `release_tag` defaults to `llama-patched-b13104` on a manual run. A pushed tag matching `v*` or `llama-patched-*` publishes that tag.
+
+Archives:
+
+| File | What it is |
+| --- | --- |
+| `tierwise-llama-b13104-win-cuda-x64.zip` | Windows x64, CUDA 12.4, `llama-cli.exe`, `llama-server.exe`, `llama-completion.exe`, ggml and llama DLLs, and `cudart64` / `cublas64` / `cublasLt64` DLLs. Device code is sm_86 and sm_89. |
+| `tierwise-llama-b13104-linux-x64.tar.gz` | Linux x64 CPU build. Shared libraries use `$ORIGIN`. This archive does not contain the CUDA host-fallback check. |
+| `SHA256SUMS.txt` | Checksums for those archives, attached to the release. |
+
+CUDA 12.4 is the build the Windows laptop kit can run without a compiler, including on drivers older than 580. A 580+ driver can still load it.
+
+The Windows job compiles `GGML_GPU_HOST_FALLBACK` into `ggml-cuda.dll` and checks that `llama-cli.exe --help` lists `--moe-cache-seed`. No tokens/s are recorded by the workflow.
+
+### Use the Windows zip
+
+`scripts/windows/setup.ps1` and `scripts/windows/update.ps1`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\setup.ps1 -LlamaSource auto
+```
+
+`-LlamaSource` is `auto`, `patched`, or `upstream`. The default is `auto`.
+
+- `auto` uses the newest TierWiseAI release asset matching `tierwise-llama-*-win-cuda-x64.zip`. If none is published, it prints `no TierWiseAI patched Windows asset published yet` and downloads the official `ggml-org/llama.cpp` zip for `-LlamaTag` (default `b13104`).
+- `patched` stops if that TierWiseAI asset is missing.
+- `upstream` always uses the official zip. Driver major 580 or newer selects the CUDA 13.5 official asset. Older drivers select CUDA 12.4.
+
+When `SHA256SUMS.txt` is on the TierWiseAI release, the download is checked. The official zip path does not have a checksum file in this repo.
+
+`bench.ps1` reads `--help` and `--list-devices` and records whether `pci=` and `--moe-cache-seed` are present. It does not invent timings.

@@ -3,7 +3,8 @@
 **Alpha** (`0.3.0a1`). Hardware-aware autotuner, test harness, and scheduler
 for Mixture-of-Experts inference on [llama.cpp](https://github.com/ggml-org/llama.cpp).
 It is a planner and a wrapper. It is not a fork of llama.cpp. `0.2.0a1` adds a
-patch series, pinned to llama.cpp `279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`,
+patch series, pinned to llama.cpp release `b13104`
+(`60caf033b86575d49e4f8455c4f793d60fab9217`),
 that the planner can use. The full write-up is [docs/REPORT.md](docs/REPORT.md).
 Where things stand is [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md),
@@ -41,7 +42,29 @@ What the patches change:
 - `--moe-cache-seed FILE` and `LLAMA_MOE_CACHE_SEED` preload hot experts into the MoE cache at startup. `POST /moe-cache/seed` and `SIGUSR1` re-read the file on the next batch. `-ot` tensors do not move until the process reloads the model.
 - A device allocation whose free VRAM barely changes is logged as `GGML_GPU_HOST_FALLBACK`. `LLAMA_GPU_NO_HOST_FALLBACK=1` makes that allocation fail instead of continuing from host or GTT memory.
 
-The CPU build of this patch series was compiled in the development environment (`llama-cli` and `llama-server`). CUDA and HIP were not compiled here. That CPU build produced no tokens/s. The laptop measurements use the official Windows CUDA zip, not this patched build.
+The CPU build of this patch series was compiled against `b13104` in the development environment (`llama-cli`, `llama-server`, and `llama-completion`). `--help` lists `--moe-cache-seed`. CUDA and HIP were not compiled here, so `GGML_GPU_HOST_FALLBACK` was apply-checked and is compiled by the Windows CUDA workflow. That CPU build produced no tokens/s. The published laptop measurements use the official Windows CUDA zip, not this patched build.
+
+## Prebuilt patched binaries
+
+`.github/workflows/build-patched-llama.yml` checks out the commit in
+[`patches/llama.cpp/UPSTREAM_REF`](patches/llama.cpp/UPSTREAM_REF), applies
+`patches/llama.cpp/`, and builds:
+
+- `tierwise-llama-<tag>-win-cuda-x64.zip` on `windows-2022` with CUDA 12.4 (sm_86 and sm_89, plus cudart and cublas DLLs)
+- `tierwise-llama-<tag>-linux-x64.tar.gz` on `ubuntu-latest` (CPU, `$ORIGIN` shared libraries)
+
+Run it from the Actions tab (`workflow_dispatch`). Set `publish_release` to
+create or update a GitHub Release, and set `release_tag` when the default
+`llama-patched-<upstream tag>` is not the tag you want. A push of `v*` or
+`llama-patched-*` publishes as well. The release includes `SHA256SUMS.txt`.
+
+`scripts/windows/setup.ps1 -LlamaSource auto` (the default) downloads the
+newest TierWiseAI release asset named `tierwise-llama-*-win-cuda-x64.zip`
+when one exists. Otherwise it prints one line and uses the official
+`ggml-org/llama.cpp` Windows CUDA zip for `-LlamaTag` (default `b13104`).
+`-LlamaSource patched` requires the TierWiseAI asset. `-LlamaSource upstream`
+keeps the official zip. `update.ps1` takes the same switch. Details are in
+[REPRODUCIBILITY.md](REPRODUCIBILITY.md).
 
 ## What is untested on real hardware
 
@@ -110,8 +133,8 @@ three-device split, and the concentration plan) and
 
 ## Building llama.cpp (CUDA + HIP, one binary)
 
-Not run in this workspace. Flags below exist on llama.cpp commit
-`279ba5e94eafd82b0ef120dcfae8ba09af4ddc12`. `GGML_HIP_ROCWMMA_FATTN` does
+Not run in this workspace. Flags below exist on llama.cpp `b13104`
+(`60caf033b86575d49e4f8455c4f793d60fab9217`). `GGML_HIP_ROCWMMA_FATTN` does
 **not** exist on that revision, so it is not in this recipe. See
 [docs/discrepancies.md](docs/discrepancies.md).
 
