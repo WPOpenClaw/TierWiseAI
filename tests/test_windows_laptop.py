@@ -16,11 +16,15 @@ from tierwiseai.textio import decode_tool_output, read_json, read_text
 from tierwiseai.profile import empty_profile
 from tierwiseai.specs import load_specs, match_gpu
 from tierwiseai.windows_bench import (
+    baseline_moe_argv,
     bench_commands,
+    cpu_moe_n,
     detect_patches,
     filter_argv_for_binary,
+    format_command,
     is_completed_run,
     main as bench_main,
+    median,
     noninteractive_flags,
     parse_llama_timings,
     render_summary,
@@ -394,6 +398,55 @@ def test_completion_binary_and_help_flags_and_resume():
     assert is_completed_run({"exit_code": 0, "gen_tokens_per_second": 12.0})
     assert not is_completed_run({"exit_code": 0})
     assert not is_completed_run({"status": "error", "exit_code": 1})
+
+
+def test_baseline_moe_uses_n_cpu_moe_on_b13101_and_reports_the_command():
+    layers = [{"layer": i, "expert_bytes": 1000} for i in range(4)]
+    # Dense+KV is 200. One expert layer is 1000. Budget 1200 keeps only the last layer on GPU.
+    assert cpu_moe_n(layers, dense_bytes=100, kv_bytes=100, vram_bytes=1200) == 3
+    assert cpu_moe_n(layers, dense_bytes=100, kv_bytes=100, vram_bytes=10_000) == 0
+    assert cpu_moe_n(layers, dense_bytes=5000, kv_bytes=0, vram_bytes=100) == 4
+    help_text = "usage: --fit -ot --n-cpu-moe --no-conversation --single-turn"
+    argv, method = baseline_moe_argv(
+        "llama-completion",
+        "model.gguf",
+        prompt_file="physics.txt",
+        n_predict=512,
+        help_text=help_text,
+        n_cpu_moe=3,
+    )
+    assert method == "n-cpu-moe"
+    assert argv[argv.index("--n-cpu-moe") + 1] == "3"
+    assert "-ngl" in argv and "99" in argv
+    assert "--fit" in argv and argv[argv.index("--fit") + 1] == "off"
+    fallback, fallback_method = baseline_moe_argv(
+        "llama-completion",
+        "model.gguf",
+        help_text="usage: -ot --override-tensor",
+        n_cpu_moe=48,
+    )
+    assert fallback_method == "ot"
+    assert r"\.ffn_.*_exps\.=CPU" in fallback
+    built = bench_commands(
+        {
+            "argv": ["llama-server", "-m", "model.gguf", "--host", "127.0.0.1", "--port", "8080", "--fit", "off"],
+            "layers": layers,
+            "kv_bytes": 100,
+            "model": {"dense_bytes": 100},
+        },
+        "llama-completion",
+        hardware={"gpus": [{"vram_free_mib": 3, "vram_total_mib": 6}]},
+        prompt_file="physics.txt",
+        help_text=help_text,
+        n_predict=512,
+    )
+    assert "baseline-moe" in built
+    assert "--n-cpu-moe" in built["baseline-moe"]
+    assert built["commands"]["baseline-moe"] == format_command(built["baseline-moe"])
+    assert built["commands"]["stock"].startswith("llama-completion")
+    assert median([4.69, 11.82]) == (4.69 + 11.82) / 2
+    assert median([1.0, 3.0, 9.0]) == 3.0
+    assert median([None, None]) is None
 
 
 def test_one_gpu_pairing_is_not_a_warning():

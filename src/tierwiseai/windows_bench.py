@@ -166,6 +166,97 @@ def is_completed_run(row: dict) -> bool:
     return exit_code in (0, "0") and measured
 
 
+def median(values: Iterable[float | int | None]) -> float | None:
+    """Median. An even count averages the two middle values (the usual median)."""
+    nums = sorted(float(value) for value in values if value is not None)
+    if not nums:
+        return None
+    mid = len(nums) // 2
+    if len(nums) % 2 == 1:
+        return nums[mid]
+    return (nums[mid - 1] + nums[mid]) / 2.0
+
+
+def format_command(argv: Iterable[str]) -> str:
+    import shlex
+
+    return shlex.join(str(part) for part in argv)
+
+
+def vram_budget_bytes(hardware: dict) -> int:
+    """Free VRAM minus the planner margin (at least 1024 MiB, or 8% of total)."""
+    gpus = hardware.get("gpus") or []
+    if not gpus:
+        return 0
+    gpu = gpus[0]
+    free = int(gpu.get("vram_free_mib") or 0)
+    total = int(gpu.get("vram_total_mib") or 0)
+    if free <= 0:
+        free = total
+    margin = max(1024, int(total * 0.08))
+    usable = max(0, free - margin)
+    return usable * 1024 * 1024
+
+
+def cpu_moe_n(layers: list[dict], *, dense_bytes: int, kv_bytes: int, vram_bytes: int) -> int:
+    """Smallest N whose first N expert layers stay on CPU and the rest fit.
+
+    ``--n-cpu-moe N`` keeps the experts of the first N layers on the CPU.
+    Attention and other dense tensors stay on the GPU with ``-ngl 99``.
+    N is 0 when every expert layer fits. N is the layer count when even the
+    dense tensors and KV do not fit; the experts are all on CPU then.
+    """
+    ordered = sorted(
+        layers,
+        key=lambda layer: int(layer.get("layer", layer.get("index", 0))),
+    )
+    expert = [int(layer.get("expert_bytes") or 0) for layer in ordered]
+    count = len(expert)
+    suffix = [0] * (count + 1)
+    for index in range(count - 1, -1, -1):
+        suffix[index] = suffix[index + 1] + expert[index]
+    fixed = max(0, int(dense_bytes)) + max(0, int(kv_bytes))
+    for n_cpu in range(count + 1):
+        if fixed + suffix[n_cpu] <= max(0, int(vram_bytes)):
+            return n_cpu
+    return count
+
+
+def baseline_moe_argv(
+    llama_cli: str,
+    model: str,
+    *,
+    prompt_file: str | None = None,
+    prompt: str | None = None,
+    n_predict: int = 512,
+    n_ctx: int = 2048,
+    help_text: str = "",
+    n_cpu_moe: int = 0,
+) -> tuple[list[str], str]:
+    """Community default: ``-ngl 99`` and experts of the first N layers on CPU.
+
+    b13101 advertises ``--n-cpu-moe``. The ``-ot`` regex is the fallback when
+    that flag is absent, and it puts every expert tensor on CPU.
+    """
+    argv = [llama_cli, "-m", model, "-ngl", "99", "-c", str(n_ctx), "-n", str(n_predict)]
+    if "--fit" in (help_text or ""):
+        argv += ["--fit", "off"]
+    if prompt_file:
+        argv += ["-f", prompt_file]
+    elif prompt is not None:
+        argv += ["-p", prompt]
+    text = help_text or ""
+    if "--n-cpu-moe" in text:
+        argv += ["--n-cpu-moe", str(int(n_cpu_moe))]
+        method = "n-cpu-moe"
+    elif "-ot" in text or "--override-tensor" in text:
+        argv += ["-ot", r"\.ffn_.*_exps\.=CPU"]
+        method = "ot"
+    else:
+        method = "ngl-only"
+    return argv, method
+
+
 def stock_argv(
     llama_cli: str,
     model: str,
@@ -234,10 +325,11 @@ def bench_commands(
     plan: dict,
     llama_cli: str,
     *,
+    hardware: dict | None = None,
     prompt_file: str | None = None,
     prompt: str | None = None,
     help_text: str = "",
-    n_predict: int = 32,
+    n_predict: int = 512,
     n_ctx: int = 2048,
 ) -> dict:
     """Stock --fit command and the plan command, both filtered for this binary."""
@@ -266,9 +358,38 @@ def bench_commands(
             stock.append(flag)
         if flag not in tuned:
             tuned.append(flag)
+    model_info = plan.get("model") or {}
+    n_cpu = cpu_moe_n(
+        list(plan.get("layers") or []),
+        dense_bytes=int(model_info.get("dense_bytes") or 0),
+        kv_bytes=int(plan.get("kv_bytes") or 0),
+        vram_bytes=vram_budget_bytes(hardware or {}),
+    )
+    baseline, baseline_method = baseline_moe_argv(
+        llama_cli,
+        model,
+        prompt_file=prompt_file,
+        prompt=prompt,
+        n_predict=n_predict,
+        n_ctx=n_ctx,
+        help_text=help_text,
+        n_cpu_moe=n_cpu,
+    )
+    for flag in extra:
+        if flag not in baseline:
+            baseline.append(flag)
+    commands = {
+        "stock": format_command(stock),
+        "baseline-moe": format_command(baseline),
+        "tuned": format_command(tuned),
+    }
     return {
         "stock": stock,
+        "baseline-moe": baseline,
         "tuned": tuned,
+        "commands": commands,
+        "n_cpu_moe": n_cpu,
+        "baseline_method": baseline_method,
         "dropped": dropped,
         "noninteractive": extra,
         "expert_us_estimate": expert_us_estimate(plan),
@@ -371,9 +492,10 @@ def main(argv: list[str] | None = None) -> int:
     commands = sub.add_parser("commands")
     commands.add_argument("--plan", required=True)
     commands.add_argument("--llama-cli", required=True)
+    commands.add_argument("--hardware")
     commands.add_argument("--prompt-file")
     commands.add_argument("--help-file")
-    commands.add_argument("--n-predict", type=int, default=32)
+    commands.add_argument("--n-predict", type=int, default=512)
     commands.add_argument("--out", required=True)
     parse_log = sub.add_parser("parse-log")
     parse_log.add_argument("--log", required=True)
@@ -397,9 +519,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "commands":
         plan = read_json(args.plan)
         help_text = read_text(args.help_file) if args.help_file else ""
+        hardware = read_json(args.hardware) if args.hardware else None
         payload = bench_commands(
             plan,
             args.llama_cli,
+            hardware=hardware,
             prompt_file=args.prompt_file,
             help_text=help_text,
             n_predict=args.n_predict,

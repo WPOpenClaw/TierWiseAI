@@ -1,0 +1,84 @@
+{
+  "date": "2026-12-09",
+  "source": "owner report from the laptop bench",
+  "machine": {
+    "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU",
+    "vram_gb": 6,
+    "ram_gb": 32,
+    "os": "Windows",
+    "llama_cpp": "b13101",
+    "runner": "llama-completion.exe"
+  },
+  "modes_run": ["stock", "tuned"],
+  "modes_not_run": ["baseline-moe"],
+  "notes": [
+    "All reported runs finished with status ok.",
+    "OLMoE stock and tuned were not different in any way the owner called out. Generation was about 239-252 tok/s and VRAM peak was 4.47 GB for both.",
+    "Qwen VRAM peaks 5955 MiB (stock) and 5209 MiB (tuned) were not split by prompt.",
+    "Qwen runs generated about 207-236 tokens. That count was not split by row.",
+    "Prompt and wall pairs are in the same order as the generation pairs: physics, then code.",
+    "baseline-moe was added after this run."
+  ],
+  "runs": [
+    {
+      "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+      "prompt_name": null,
+      "mode": "stock",
+      "status": "ok",
+      "gen_tokens_per_second_low": 239,
+      "gen_tokens_per_second_high": 252,
+      "vram_peak_gb": 4.47,
+      "fits_in_vram": true
+    },
+    {
+      "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+      "prompt_name": null,
+      "mode": "tuned",
+      "status": "ok",
+      "gen_tokens_per_second_low": 239,
+      "gen_tokens_per_second_high": 252,
+      "vram_peak_gb": 4.47,
+      "fits_in_vram": true
+    },
+    {
+      "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+      "prompt_name": "physics",
+      "mode": "stock",
+      "status": "ok",
+      "prompt_tokens_per_second": 58.69,
+      "gen_tokens_per_second": 4.69,
+      "wall_s": 62.5,
+      "vram_peak_mib": 5955
+    },
+    {
+      "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+      "prompt_name": "physics",
+      "mode": "tuned",
+      "status": "ok",
+      "prompt_tokens_per_second": 126.10,
+      "gen_tokens_per_second": 11.82,
+      "wall_s": 15.5,
+      "vram_peak_mib": 5209
+    },
+    {
+      "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+      "prompt_name": "code",
+      "mode": "stock",
+      "status": "ok",
+      "prompt_tokens_per_second": 53.76,
+      "gen_tokens_per_second": 4.69,
+      "wall_s": 51.9,
+      "vram_peak_mib": 5955
+    },
+    {
+      "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+      "prompt_name": "code",
+      "mode": "tuned",
+      "status": "ok",
+      "prompt_tokens_per_second": 105.47,
+      "gen_tokens_per_second": 11.53,
+      "wall_s": 13.8,
+      "vram_peak_mib": 5209
+    }
+  ]
+}
