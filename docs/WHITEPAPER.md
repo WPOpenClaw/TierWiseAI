@@ -1,6 +1,6 @@
 # TierWiseAI: thin orchestration of a four-tier MoE hierarchy on upstream llama.cpp
 
-**[Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).** Live view of the five-domain RTX 3060 Laptop bench in section 3.3.
+**[Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).** Live view of the five-domain RTX 3060 Laptop bench in section 3.3. Offline copy, opened directly from the repo with no network: [benchmark-report.html](benchmark-report.html).
 
 **Status.** Technical note for TierWiseAI `0.3.0a1`, written against the tree at `8f4be358d83a9be06d5e1a20d2a77ab126f5d5b7` (9 Dec 2026). Sections 3.1 and 3.2 copy tokens/s from `docs/results/` or compute **arithmetic** from those copies. Section 3.3 records a later five-domain bench on `main` after PR #15. The same run is the report linked above.
 
@@ -71,7 +71,7 @@ Lookup tensors (`per_layer_token_embd`, `ple_*`, `engram_*`) are pinned to CPU. 
 
 **Machine (measured).** Windows laptop, Windows PowerShell 5.1, NVIDIA GeForce RTX 3060 Laptop GPU (6 GB), 32 GB system RAM, install root `E:\TierWise` on NVMe. Runner: `llama-completion.exe` from the official llama.cpp CUDA zip for tag **`b13101`**. The GitHub release `target_commitish` is `882eca0e008e73a3f475e86416c10d59c6c0ca90`, published 2026-12-09.
 
-**Method (measured).** Context `-c 2048`. Generated length `-n 512` except where a row says otherwise. Each reported cell in the post-fix table is the median of 2 repeats. With two samples the median is the mean of the pair. Stdin is closed. `--no-conversation` and `--single-turn` are appended because that binary's `--help` lists them. Prompt and generation tokens/s are parsed from the llama.cpp log (`prompt eval time`, `eval time`). Wall time is process start to exit, including weight load, rounded to 0.1 s by the script. VRAM is the peak of `nvidia-smi --query-gpu=memory.used` sampled about every 500 ms. It is GPU memory, not host RSS. Sections 3.1 and 3.2 use the short files `src/tierwiseai/prompts/physics.txt` and `src/tierwiseai/prompts/code.txt`, not a public corpus. Section 3.3 adds three more packs on a later run. The full procedure is `REPRODUCIBILITY.md`. The five-domain cells are also the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).
+**Method (measured).** Context `-c 2048`. Generated length `-n 512` except where a row says otherwise. Each reported cell in the post-fix table is the median of 2 repeats. With two samples the median is the mean of the pair. Stdin is closed. `--no-conversation` and `--single-turn` are appended because that binary's `--help` lists them. Prompt and generation tokens/s are parsed from the llama.cpp log (`prompt eval time`, `eval time`). Wall time is process start to exit, including weight load, rounded to 0.1 s by the script. VRAM is the peak of `nvidia-smi --query-gpu=memory.used` sampled about every 500 ms. It is GPU memory, not host RSS. Sections 3.1 and 3.2 use the short files `src/tierwiseai/prompts/physics.txt` and `src/tierwiseai/prompts/code.txt`, not a public corpus. Section 3.3 adds three more packs on a later run. The full procedure is `REPRODUCIBILITY.md`. The five-domain cells are also the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/) ([offline copy](benchmark-report.html)).
 
 Two generation lengths exist. They are not comparable on wall time.
 
@@ -165,7 +165,7 @@ tuned:         --device CUDA0 --split-mode none --main-gpu 0 -ngl all --fit off
 
 ### 3.3 Five domains after PR #15, mmap left on
 
-**Measured.** Same laptop class: NVIDIA GeForce RTX 3060 Laptop GPU (6 GB), 32 GB system RAM. Tree: `main` with PR #15 (RAM-gated `--load-mode auto`). Runner: `llama-completion.exe`, the official upstream binary. Context `-c 2048`. Generated length `-n 512`. Each cell is the median of 2 repeats. The live table is the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).
+**Measured.** Same laptop class: NVIDIA GeForce RTX 3060 Laptop GPU (6 GB), 32 GB system RAM. Tree: `main` with PR #15 (RAM-gated `--load-mode auto`). Runner: `llama-completion.exe`, the official upstream binary. Context `-c 2048`. Generated length `-n 512`. Each cell is the median of 2 repeats. The live table is the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/) ([offline copy](benchmark-report.html)).
 
 Five packs finished: `physics`, `code`, `agentic_tools`, `sysadmin_devops`, and `writing_general`. `long_context_rag` is not in this table. On that run the pack plus 512 generated tokens did not fit in context 2048, and the process exited 1.
 
@@ -358,7 +358,7 @@ A community figure of about 145–152 tok/s on a 3090 with Qwen 4 packs does not
 - `--n-cpu-moe 38` decodes at 25.71 / 25.19 tok/s.
 - After `a5bcbf3`, the TierWise command matches that decode (25.55 / 26.19), evaluates the prompt at 1.91× and 1.81× the `baseline-moe` rate on the two prompts, and peaks 86 MiB lower in VRAM, at the cost of a longer cold-start wall from `--load-mode none`.
 - The same three commands on a model that fits (OLMoE Q4, 4.21 GB) stay near 250 tok/s in section 3.1. The gap is the spill, not the harness.
-- Later, on the official upstream `llama-completion.exe` rather than the `b13101` cells above: section 3.3, also the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/). RAM-gated `--load-mode auto` kept mmap on. Tuned Qwen3-30B-A3B wall time is 29.0–29.5 s, ahead of `baseline-moe` on wall time in 4 of 5 domains and on prompt tok/s in all 5, at 86 MiB less VRAM from placement order and single-slot flags, not from fewer GPU experts (section 3.3). OLMoE full 512-token runs stayed at 242–250 tok/s and about 4,477–4,483 MiB. The `agentic_tools` tuned cell (229.94 tok/s, 4.0 s) stopped on EOS; later benches pass `--ignore-eos` when `--help` lists it.
+- Later, on the official upstream `llama-completion.exe` rather than the `b13101` cells above: section 3.3, also the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/) ([offline copy](benchmark-report.html)). RAM-gated `--load-mode auto` kept mmap on. Tuned Qwen3-30B-A3B wall time is 29.0–29.5 s, ahead of `baseline-moe` on wall time in 4 of 5 domains and on prompt tok/s in all 5, at 86 MiB less VRAM from placement order and single-slot flags, not from fewer GPU experts (section 3.3). OLMoE full 512-token runs stayed at 242–250 tok/s and about 4,477–4,483 MiB. The `agentic_tools` tuned cell (229.94 tok/s, 4.0 s) stopped on EOS; later benches pass `--ignore-eos` when `--help` lists it.
 
 **Next work, in order.** Item 2 shipped in PR #15; section 3.3 timed the 32 GB path. The rest has not been timed.
 
@@ -373,7 +373,7 @@ A community figure of about 145–152 tok/s on a 3090 with Qwen 4 packs does not
 - `docs/results/2026-12-09-laptop-3060.md` — `156bc99`, short generation.
 - `docs/results/2026-12-09-laptop-3060-3way.md` — pre-fix 512-token three-way and the cache ablation.
 - `docs/results/2026-12-09-laptop-3060-3way-fixed.md` — `a5bcbf3`, the verified three-way.
-- [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/) — five-domain laptop bench after PR #15, the cells in section 3.3.
+- [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/) — five-domain laptop bench after PR #15, the cells in section 3.3. Offline copy: [benchmark-report.html](benchmark-report.html) (open the file directly from the repo; no network).
 - `REPRODUCIBILITY.md` — machine, binary, byte lengths, and the meaning of each column.
 - `docs/REPORT.md` sections 2, 7, and 8 — planned hardware, cost-model simulation, Qwen 4 field notes marked unverified where they come from a video.
 - `docs/architecture.md`, `docs/concentration.md`, `src/tierwiseai/planner.py`, `src/tierwiseai/profile.py`, `src/tierwiseai/repack.py`, `src/tierwiseai/gguf_model.py`, `src/tierwiseai/data/specs.yaml`.
