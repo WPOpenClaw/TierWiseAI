@@ -384,6 +384,9 @@ def test_completion_binary_and_help_flags_and_resume():
     assert noninteractive_flags(help_text) == ["--no-conversation", "--single-turn"]
     assert noninteractive_flags("usage: --fit -ot") == []
     assert noninteractive_flags("usage: -no-cnv\n") == ["-no-cnv"]
+    assert "--ignore-eos" not in noninteractive_flags(help_text)
+    with_eos = help_text + "--ignore-eos ignore end of stream and continue generating\n"
+    assert noninteractive_flags(with_eos) == ["--no-conversation", "--single-turn", "--ignore-eos"]
     built = bench_commands(
         {"argv": ["llama-server", "-m", "m.gguf", "--host", "127.0.0.1", "--port", "8080", "--fit", "off"], "layers": []},
         r"E:\TierWise\llama\bin\llama-completion.exe",
@@ -393,6 +396,17 @@ def test_completion_binary_and_help_flags_and_resume():
     assert built["stock"][0].endswith("llama-completion.exe")
     assert built["stock"][-2:] == ["--no-conversation", "--single-turn"]
     assert built["tuned"][-2:] == ["--no-conversation", "--single-turn"]
+    assert "--ignore-eos" not in built["stock"]
+    eos_help = help_text + "--ignore-eos ignore end of stream and continue generating\n"
+    eos_built = bench_commands(
+        {"argv": ["llama-server", "-m", "m.gguf", "--host", "127.0.0.1", "--port", "8080", "--fit", "off"], "layers": []},
+        r"E:\TierWise\llama\bin\llama-completion.exe",
+        prompt_file="physics.txt",
+        help_text=eos_help,
+    )
+    assert eos_built["stock"][-3:] == ["--no-conversation", "--single-turn", "--ignore-eos"]
+    assert eos_built["baseline-moe"][-3:] == ["--no-conversation", "--single-turn", "--ignore-eos"]
+    assert eos_built["tuned"][-3:] == ["--no-conversation", "--single-turn", "--ignore-eos"]
     assert is_completed_run({"status": "ok", "exit_code": 0})
     assert not is_completed_run({"status": "timeout", "exit_code": 1, "wall_s": 600})
     assert is_completed_run({"exit_code": 0, "gen_tokens_per_second": 12.0})

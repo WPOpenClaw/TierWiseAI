@@ -177,6 +177,8 @@ def noninteractive_flags(help_text: str) -> list[str]:
 
     On b13101, ``--no-conversation`` / ``-no-cnv`` is a completion flag.
     ``--single-turn`` / ``-st`` is on both completion and llama-cli.
+    ``--ignore-eos`` is added only when this binary's help lists it, so a
+    short answer cannot stop the run before ``-n`` tokens.
     A flag that is not in the help text is not added.
     """
     text = help_text or ""
@@ -189,6 +191,8 @@ def noninteractive_flags(help_text: str) -> list[str]:
         flags.append("--single-turn")
     elif re.search(r"(?:^|\s)-st(?:\s|,|$)", text):
         flags.append("-st")
+    if "--ignore-eos" in text:
+        flags.append("--ignore-eos")
     return flags
 
 

@@ -86,3 +86,4 @@ def test_powershell_catalog_matches_python_packs():
     assert "Resolve-TierwisePromptSet" in bench
     assert "function Get-StderrTail" in bench
     assert "stderr_tail" in bench
+    assert "--ignore-eos" in bench

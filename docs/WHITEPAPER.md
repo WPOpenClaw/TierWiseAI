@@ -193,9 +193,13 @@ Five packs finished: `physics`, `code`, `agentic_tools`, `sysadmin_devops`, and 
 
 PR #15's RAM-gated `--load-mode auto` kept mmap enabled on 32 GB RAM. That cut tuned Qwen3-30B-A3B wall time from about 39.4 s in section 3.2.3 (39.70 s on physics, 39.10 s on code) down to 29.0–29.5 s. Tuned beats `baseline-moe` on wall time in 4 of 5 domains and on prompt tok/s in all 5 domains, and uses 86 MiB less VRAM (5,113 vs 5,027 on physics and code, 5,117 vs 5,031 on `agentic_tools`, 5,115 vs 5,029 on `sysadmin_devops` and `writing_general`).
 
+**Where the −86 MiB comes from.** Both commands keep the same 10 GPU / 38 CPU expert-layer count. `baseline-moe` is `--n-cpu-moe 38`: CPU on layers 0–37, GPU on layers 38–47. Tuned is one `-ot`: layers 0–9 on `CUDA0`, layers 10–47 on `CPU`, plus `--device CUDA0 --split-mode none --main-gpu 0 --parallel 1`. The peak VRAM gap is deterministic across the five domains (tuned 5,027–5,031 MiB, `baseline-moe` 5,113–5,117 MiB). It is the CUDA buffer and graph allocation that follows from placement order and those explicit single-slot flags, not a smaller set of resident GPU experts.
+
 #### OLMoE-1B-7B-0924 Q4_K_M
 
-**Measured, control.** The file fits in VRAM. Generation was 242–250 tok/s across all five passing domains (`physics`, `code`, `agentic_tools`, `sysadmin_devops`, `writing_general`), and VRAM was about 4,477–4,483 MiB. The three command shapes agree when nothing spills: the harness adds no overhead on a model that fits.
+**Measured, control.** The file fits in VRAM. VRAM was about 4,477–4,483 MiB on `physics`, `code`, `agentic_tools`, `sysadmin_devops`, and `writing_general`. Full 512-token generations were 242–250 tok/s. The three command shapes agree when nothing spills and the run is allowed to finish: the harness adds no overhead on a model that fits.
+
+**OLMoE `agentic_tools` stopped on EOS.** The tuned cell printed 229.94 gen tok/s against 242.46 for stock. That dip is early end-of-stream, not a slower decode of 512 tokens. Tuned wall time was 4.0 s, against about 5.7 s for a full 512-token run. `baseline-moe` repeat 1 was 3.5 s with a null decode rate. Tuned prompt prefill was faster than stock on that pair: 3,448 tok/s versus 2,968 tok/s. `bench.ps1` now appends `--ignore-eos` when that binary's `--help` lists it, the same gate as `--no-conversation` and `--single-turn`, so a later run generates the full `-n 512` instead of stopping on a short answer.
 
 ## 4. Three findings from that machine
 
@@ -354,7 +358,7 @@ A community figure of about 145–152 tok/s on a 3090 with Qwen 4 packs does not
 - `--n-cpu-moe 38` decodes at 25.71 / 25.19 tok/s.
 - After `a5bcbf3`, the TierWise command matches that decode (25.55 / 26.19), evaluates the prompt at 1.91× and 1.81× the `baseline-moe` rate on the two prompts, and peaks 86 MiB lower in VRAM, at the cost of a longer cold-start wall from `--load-mode none`.
 - The same three commands on a model that fits (OLMoE Q4, 4.21 GB) stay near 250 tok/s in section 3.1. The gap is the spill, not the harness.
-- Later, on the official upstream `llama-completion.exe` rather than the `b13101` cells above: section 3.3, also the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/). RAM-gated `--load-mode auto` kept mmap on. Tuned Qwen3-30B-A3B wall time is 29.0–29.5 s, ahead of `baseline-moe` on wall time in 4 of 5 domains and on prompt tok/s in all 5, at 86 MiB less VRAM. OLMoE stayed at 242–250 tok/s and about 4,477–4,483 MiB.
+- Later, on the official upstream `llama-completion.exe` rather than the `b13101` cells above: section 3.3, also the [Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/). RAM-gated `--load-mode auto` kept mmap on. Tuned Qwen3-30B-A3B wall time is 29.0–29.5 s, ahead of `baseline-moe` on wall time in 4 of 5 domains and on prompt tok/s in all 5, at 86 MiB less VRAM from placement order and single-slot flags, not from fewer GPU experts (section 3.3). OLMoE full 512-token runs stayed at 242–250 tok/s and about 4,477–4,483 MiB. The `agentic_tools` tuned cell (229.94 tok/s, 4.0 s) stopped on EOS; later benches pass `--ignore-eos` when `--help` lists it.
 
 **Next work, in order.** Item 2 shipped in PR #15; section 3.3 timed the 32 GB path. The rest has not been timed.
 
