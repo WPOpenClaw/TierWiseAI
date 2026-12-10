@@ -235,7 +235,8 @@ smaller probed machine. `tierwise plan` accepts `--heatmap`, `--domain`, and
 `--moe-cache-seed`. Leaving them off keeps the existing layer plan, including
 its single comma-separated `-ot` list. `scripts/windows/bench.ps1` captures
 one heatmap per model and prompt after the timed runs. Schema, commands, and
-the seed file are in [docs/HEATMAPS.md](docs/HEATMAPS.md).
+the seed file are in [docs/HEATMAPS.md](docs/HEATMAPS.md). The same bench logs
+GPU power and temperature at 1 Hz and reports average watts and tokens per watt.
 
 ## Layout
 

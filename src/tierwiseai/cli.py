@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -322,6 +323,17 @@ def main(argv: list[str] | None = None) -> int:
     heat_plan.add_argument("--force", action="store_true", help="recapture even when a fragment exists")
     heat_plan.add_argument("-o", "--output", type=Path, help="write the plan JSON here")
     heat_plan.set_defaults(func=_cmd_heatmap_capture_plan)
+
+    tel = sub.add_parser("telemetry", help="GPU power, thermal, and efficiency telemetry")
+    tel_sub = tel.add_subparsers(dest="telemetry_cmd", required=True)
+    tel_sum = tel_sub.add_parser("summarize", help="attach 1 Hz efficiency to bench rows")
+    tel_sum.add_argument("--csv", help="nvidia-smi or amd-smi telemetry file")
+    tel_sum.add_argument("--rows", type=Path, required=True)
+    tel_sum.add_argument("--out", type=Path, required=True)
+    tel_sum.add_argument("--meta-out", type=Path)
+    tel_sum.add_argument("--csv-label", default="")
+    tel_sum.add_argument("--disabled", action="store_true")
+    tel_sum.set_defaults(func=_cmd_telemetry_summarize)
 
     args = parser.parse_args(argv)
     try:
@@ -918,6 +930,27 @@ def _resolve_prompts(name: str, extra_dirs: list[Path] | None = None) -> Path:
     from tierwiseai.prompt_packs import resolve_prompt_name
 
     return resolve_prompt_name(name, extra_dirs=extra_dirs)
+
+
+def _cmd_telemetry_summarize(args: argparse.Namespace) -> int:
+    from tierwiseai.telemetry import summarize_files
+
+    if not args.disabled and not args.csv:
+        print("error: --csv is required unless --disabled", file=sys.stderr)
+        return 2
+    try:
+        summarize_files(
+            rows_path=args.rows,
+            out_path=args.out,
+            csv_path=args.csv,
+            meta_out=args.meta_out,
+            csv_label=args.csv_label,
+            enabled=not args.disabled,
+        )
+    except (OSError, ValueError, json.JSONDecodeError, TypeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def _cmd_prompts(args: argparse.Namespace) -> int:

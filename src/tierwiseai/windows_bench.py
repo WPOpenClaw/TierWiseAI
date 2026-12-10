@@ -31,6 +31,7 @@ from tierwiseai.prompt_packs import (
     domain_aa_category,
     public_suite_catalog,
 )
+from tierwiseai.telemetry import normalize_telemetry_meta
 from tierwiseai.textio import read_json, read_text
 from tierwiseai.trace import TraceError, read_trace
 
@@ -69,6 +70,7 @@ _DOMAIN_ROW_FIELDS = (
     "n_hot_total",
     "n_experts_total",
     "exit_code",
+    "efficiency",
 )
 # Patch 0003 implements the hot/cold expert split for this architecture only.
 REPACK_ARCHITECTURES = frozenset({"qwen3moe"})
@@ -1262,6 +1264,7 @@ def build_results(
     trace_dir: str | None = None,
     plans: list[dict] | None = None,
     generated_at: str | None = None,
+    telemetry: dict | None = None,
 ) -> tuple[str, dict]:
     """Markdown for a person, and the JSON document for an agent.
 
@@ -1294,6 +1297,7 @@ def build_results(
         "domain_catalog": public_suite_catalog(),
         "domain_catalog_note": DOMAIN_CATALOG_NOTE,
         "heatmap": heatmap,
+        "telemetry": normalize_telemetry_meta(telemetry),
     }
     text = render_summary(rows, patches=patches, notes=notes, heatmap=heatmap)
     payload = {
@@ -1321,6 +1325,8 @@ def render_summary(
         "The cost-model column is expert-read microseconds per token from TierWiseAI.",
         "Those are different units. A smaller microsecond estimate is not a tok/s prediction.",
         "A repacked row notes the hot-coverage percent that fit with zero host fallback.",
+        "Avg W, peak temperature, and tok/W are 1 Hz GPU telemetry over that row's sample windows. "
+        "An em dash means the logger was off or that window had no reading.",
         "",
         patches.get("note", ""),
         "",
@@ -1331,12 +1337,12 @@ def render_summary(
         lines.append("")
     lines.extend(_heatmap_section(heatmap))
     lines.append(
-        "| model | prompt | mode | status | wall s | load (s) | compute (s) | prompt tok/s | gen tok/s | VRAM peak MiB | host-fallback log | expert µs estimate |"
+        "| model | prompt | mode | status | wall s | load (s) | compute (s) | prompt tok/s | gen tok/s | VRAM peak MiB | host-fallback log | expert µs estimate | Avg W | Peak °C | Tok/W |"
     )
-    lines.append("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |")
+    lines.append("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |")
     for row in rows:
         lines.append(
-            "| {model} | {prompt_name} | {mode} | {status} | {wall} | {load_s} | {compute_s} | {prompt_tps} | {gen_tps} | {vram} | {fallback} | {estimate} |".format(
+            "| {model} | {prompt_name} | {mode} | {status} | {wall} | {load_s} | {compute_s} | {prompt_tps} | {gen_tps} | {vram} | {fallback} | {estimate} | {avg_w} | {peak_c} | {tok_w} |".format(
                 model=row.get("model", ""),
                 prompt_name=row.get("prompt_name", ""),
                 mode=_mode_label(row),
@@ -1349,6 +1355,9 @@ def render_summary(
                 vram=_cell(row.get("vram_peak_mib")),
                 fallback="yes" if row.get("host_fallback_seen") else "no",
                 estimate=_cell(row.get("expert_us_estimate")),
+                avg_w=_efficiency_cell(row, "avg_power_w"),
+                peak_c=_efficiency_cell(row, "peak_temp_c"),
+                tok_w=_efficiency_cell(row, "tok_per_watt"),
             )
         )
     if notes:
@@ -1363,6 +1372,23 @@ def _cell(value) -> str:
         return ""
     if isinstance(value, float):
         return f"{value:.2f}"
+    return str(value)
+
+
+def _efficiency_value(row: dict, key: str):
+    block = row.get("efficiency")
+    if isinstance(block, dict) and key in block:
+        return block.get(key)
+    return row.get(key)
+
+
+def _efficiency_cell(row: dict, key: str) -> str:
+    """Avg W, peak temperature, and tok/W. A dash means the reading is absent."""
+    value = _efficiency_value(row, key)
+    if value is None or isinstance(value, bool):
+        return "\u2014"
+    if isinstance(value, (int, float)):
+        return f"{float(value):.2f}"
     return str(value)
 
 
@@ -1437,6 +1463,7 @@ def main(argv: list[str] | None = None) -> int:
     timings.add_argument("--trace-dir")
     timings.add_argument("--plan", action="append")
     timings.add_argument("--generated-at", default="")
+    timings.add_argument("--telemetry", help="meta.telemetry JSON from tierwiseai.telemetry summarize")
     timings.add_argument("--out-md", required=True)
     timings.add_argument("--out-json", required=True)
     args = parser.parse_args(argv)
@@ -1512,6 +1539,7 @@ def main(argv: list[str] | None = None) -> int:
     version_text = read_text(args.version_file) if args.version_file else ""
     help_text = read_text(args.help_file) if args.help_file else ""
     list_devices = read_text(args.list_file) if args.list_file else ""
+    telemetry = read_json(args.telemetry) if args.telemetry else None
     plans = []
     for plan_path in args.plan or []:
         plan = read_json(plan_path)
@@ -1535,6 +1563,7 @@ def main(argv: list[str] | None = None) -> int:
             trace_dir=args.trace_dir,
             plans=plans,
             generated_at=args.generated_at or None,
+            telemetry=telemetry,
         )
     except HeatmapError as exc:
         import sys

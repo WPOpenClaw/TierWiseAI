@@ -104,6 +104,7 @@ llama-completion -m <gguf> -ngl 99 -c 2048 -n 512 --fit off --n-cpu-moe 38 -f <p
 | Prompt and gen tok/s | Parsed from the llama.cpp log (`prompt eval time` and `eval time`). |
 | Wall time | Process start to exit, including weight load. Rounded to 0.1 s by the script. |
 | VRAM peak | `nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits` about every 500 ms while the process is alive. The peak of those samples. This is GPU memory, not host RSS. |
+| GPU efficiency | One `nvidia-smi -l 1` process for the whole `bench.ps1` run (`power.draw`, `temperature.gpu`, `fan.speed`, `clocks.sm`, `utilization.gpu`, `memory.used`) into `results/gpu-telemetry.csv`, unless `-NoTelemetry`. Each repeat stores `started_local` and `ended_local`. Avg W, peak °C, and tok/W in `RESULTS.md` are that slice. tok/W is gen tok/s divided by average watts. J/token is the inverse. Fan `[N/A]` stays empty. |
 | Spill flag | `spill_inferred` when the GGUF is larger than 1.2 times the sampled VRAM peak. It means the weights were not all resident on the GPU. It is not the patch's `GGML_GPU_HOST_FALLBACK` log line. |
 
 `expert_us_estimate` in `RESULTS.json` is the sum of per-layer `time_us` from the planner. Per token, per layer, that model is:

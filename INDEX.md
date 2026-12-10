@@ -24,6 +24,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/prompt_packs.py`](src/tierwiseai/prompt_packs.py) — `PROMPT_PACKS`, `resolve_prompt_name`, custom prompt folders.
 - [`src/tierwiseai/repack.py`](src/tierwiseai/repack.py) — `repack_gguf`, `write_cache_seed`, `expert_order`.
 - [`src/tierwiseai/specs.py`](src/tierwiseai/specs.py) — `load_specs`, `match_gpu`, `match_hardware`, `match_memory`.
+- [`src/tierwiseai/telemetry.py`](src/tierwiseai/telemetry.py) — `parse_nvidia_smi`, `parse_amd_smi`, `summarize_window`, `annotate_rows`. 1 Hz power, thermals, fan, SM clock, tok/W, and J/token.
 - [`src/tierwiseai/textio.py`](src/tierwiseai/textio.py) — `decode_tool_output`, `read_text`, `read_json` (UTF-16 and UTF-8 BOM).
 - [`src/tierwiseai/trace.py`](src/tierwiseai/trace.py) — `read_trace`, `write_trace`, `counts_from_trace` (MCT1).
 - [`src/tierwiseai/units.py`](src/tierwiseai/units.py) — `MIB`, `GIB`, `pcie_peak_gbps`, `margin_mib`.
@@ -72,6 +73,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - `heatmap import` — MCT1 or imatrix GGUF into a per-layer heatmap (`cli._cmd_heatmap_import`).
 - `heatmap assemble` — rebuild `heatmap.json` from capture fragments (`cli._cmd_heatmap_assemble`).
 - `heatmap capture-plan` — lightweight capture argv, not a timed run (`cli._cmd_heatmap_capture_plan`).
+- `telemetry summarize` — attach 1 Hz GPU efficiency to bench rows (`cli._cmd_telemetry_summarize`).
 
 ## `python -m tierwiseai.windows_bench`
 
@@ -80,7 +82,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - `parse-log` — prompt and generation tok/s from a llama log (`parse_llama_timings`).
 - `select-runner` — prefer `llama-completion` (`select_runner`).
 - `patches` — which patch flags `--help` lists (`detect_patches`).
-- `summary` — `RESULTS.md` plus `RESULTS.json` `meta` (`build_results`).
+- `summary` — `RESULTS.md` plus `RESULTS.json` `meta` (`build_results`). `--telemetry` fills `meta.telemetry`.
 
 ## Windows scripts
 
@@ -88,7 +90,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`scripts/windows/update.ps1`](scripts/windows/update.ps1) — refresh only the repo checkout.
 - [`scripts/windows/fetch-models.ps1`](scripts/windows/fetch-models.ps1) — resume GGUF downloads and check byte lengths in `models.json`.
 - [`scripts/windows/models.json`](scripts/windows/models.json) — OLMoE Q4 and Qwen3-30B-A3B Q4/Q5 lengths and hashes.
-- [`scripts/windows/bench.ps1`](scripts/windows/bench.ps1) — stock vs baseline-moe vs tuned; `-Prompts`, `-Heatmap`, `-SkipHeatmap`, resumable `-Force`, per-domain heatmap capture.
+- [`scripts/windows/bench.ps1`](scripts/windows/bench.ps1) — stock vs baseline-moe vs tuned; `-Prompts`, `-Heatmap`, `-SkipHeatmap`, resumable `-Force`, per-domain heatmap capture, 1 Hz GPU telemetry (`-NoTelemetry` to skip).
 - [`scripts/windows/prompts.ps1`](scripts/windows/prompts.ps1) — `Get-TierwisePromptCatalog`, `Resolve-TierwisePromptSet` (`all` or a comma list).
 - [`scripts/windows/calibrate.ps1`](scripts/windows/calibrate.ps1) — flag sweep into `results\profiles.json`.
 - [`scripts/windows/build-patched.ps1`](scripts/windows/build-patched.ps1) — optional CUDA build of the pinned llama.cpp; refuses to download a compiler.
