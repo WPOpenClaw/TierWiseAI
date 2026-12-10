@@ -274,3 +274,31 @@ largest model that captured it. Another model's map for the same domain is
 kept as `<model>__<domain>`. `RESULTS.md` then lists, per domain, the hottest
 expert, the top layers, Gini, and how many layers look skewed. Those shares
 are activation mass, not tokens/s.
+
+## Planned: learn export and a shareable profile
+
+**Planned (next up).** Not a command in this tree. The full write-up is
+[ROADMAP.md](../ROADMAP.md#next-up-planned-not-shipped).
+
+`tierwise heatmap` and the bench capture above record a domain from a prompt
+pack or from a trace you already have. `tierwise profile learn` folds one
+`MCT1` window into an EMA and an idle replan proposal. `tierwise repack
+--vram-budget-mib` packs a local `tierwiseai.profile.v1` hit-count file.
+None of those three steps is the loop below.
+
+The planned loop is opt-in `--learn` during real sessions of an agentic
+harness (Hermes, or a custom coding and tool workflow). The EMA learns which
+experts that workload actually fires. An export of the converged map would
+then feed the caller's own `--vram-budget-mib`, and default inference would
+load the repacked GGUF with tracking off. `--learn` is not a flag today.
+
+A second planned file, tens of kilobytes, would be safe to pass to someone
+else who has the same base GGUF. It would hold a model fingerprint
+(architecture, layer count, expert count, base-model identifier), a workflow
+or domain label (`hermes-python`, `rust-systems`, `science`, `writing`), and
+normalized per-layer expert activation frequencies. It would contain zero
+model weights and zero prompt text. The receiver could pack it for their own
+VRAM budget without a calibration pass, or use it as the warm start of their
+own `--learn` pass and export the adapted profile. This page's JSON shape is
+not that file. The published `profile-*.json` and `heatmap.json` artifacts
+are not that file either.

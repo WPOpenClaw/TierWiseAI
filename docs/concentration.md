@@ -77,6 +77,14 @@ The MoE cache remains the mechanism for an unsplit tensor that lives in host
 RAM. `tierwise cache-seed` and `--moe-cache-seed` preload that cache.
 `scripts/moe-cache-tune.py` still sizes it from a trace.
 
+The profile those commands read is a local `tierwiseai.profile.v1` hit-count
+file. A planned export would take an opt-in `--learn` EMA from a real harness
+and pack it with `--vram-budget-mib`. A second planned file would carry only
+a model fingerprint, a workflow label, and normalized per-layer frequencies,
+with no weights and no prompt text. Both are specified in
+[ROADMAP.md](../ROADMAP.md#next-up-planned-not-shipped). `--learn` is not a
+flag, and this tree has no reader for that portable file.
+
 The cold tail is a CPU-RAM tier: llama.cpp runs `.weight.cold` from system
 memory, with no PCIe weight transfer. That is preferred over GPU host
 fallback, which streams the same bytes across the bus on every token.

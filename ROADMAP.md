@@ -20,6 +20,7 @@ The sourced write-up is [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md).
 | **Arithmetic** | A ratio or difference of those cells. Not a new run. |
 | **In source** | Implemented in this tree and covered by tests. Not timed on a GPU in the run above. |
 | **In progress** | The next hardware check. The code may already exist. The run does not. |
+| **Planned (next up)** | Specified in [Next up](#next-up-planned-not-shipped). Not a flag, a schema, or a measurement in this tree. |
 | **Planned (unbenchmarked target)** | The EPYC rig in `sim/fixtures/`. `verified` is false. No tokens/s. |
 | **Research** | A direction. No implementation claim and no measurement. |
 | **Upstream report** | A llama.cpp issue, a vendor page, or a publisher shape. Not reproduced here. |
@@ -58,7 +59,7 @@ That comparison is a **cost-model** until the rig in section 4 is probed.
 
 1. **Default inference.** `tierwise plan` prints a `llama-server` command. With no heatmap and no learn pass, nothing in TierWiseAI sits on the token path.
 2. **Offline heatmap profiling.** A separate capture (`LLAMA_MOE_CACHE_TRACE`, or `llama-imatrix` when that binary is installed) over the seven packs plus any custom prompt folder. `bench.ps1` runs this pass after the timed rows. It is not included in the tok/s table.
-3. **Opt-in learn.** `tierwise profile learn` keeps an EMA (default half-life 50,000 tokens). `-ot` is fixed at load, so a new placement is a proposal applied by restarting when the server is idle. The command does not run unless you invoke it.
+3. **Opt-in learn.** `tierwise profile learn` keeps an EMA (default half-life 50,000 tokens) over one `MCT1` trace. `-ot` is fixed at load, so a new placement is a proposal applied by restarting when the server is idle. The command does not run unless you invoke it, and it does not repack. A later loop that tracks a live harness and exports into `tierwise repack` is **planned (next up)**. It is a different item.
 
 ## 2. Phase 1 — shipped and verified on hardware
 
@@ -155,11 +156,50 @@ The planner pins `per_layer_token_embd`, `ple_*`, and `engram_*` to CPU, and emi
 
 Three pieces, none of them in the laptop tok/s table:
 
-- **Draft VRAM reservation.** `--draft-model` and `--draft-vram-mib` are not CLI flags. The planner's MTP switch is `--spec-draft-n-max`, capped at 2, default off.
+- **Draft VRAM reservation.** `tierwise repack` accepts `--draft-model` or `--draft-vram-mib` and subtracts that reservation before the hot pack. That code is **in source**. The planner's MTP switch is `--spec-draft-n-max`, capped at 2, default off.
 - **CPU-cold compute.** The cost-model already bills an expert read from host bandwidth. A measured model of cold-expert CPU time, separate from that estimate, is still open. The laptop evidence for "run it on the CPU" is the host-fallback column and the decode means in section 2, not a CPU-kernel profile.
 - **Batched verification.** llama.cpp MTP is `--spec-type draft-mtp` and `--spec-draft-n-max`. The laptop bench did not pass them. Issue 33673 reports crashes at draft depth ≥ 1 on some CUDA and HIP builds. That report is **unverified** here. The planner warns and stays off until a run on this hardware survives.
 
 The aim is to reserve a slice of L1 for a draft model, keep cold experts on L3, and verify several drafted tokens per CPU read. That sentence is the work item. It is not a measured speedup.
+
+## Next up — planned, not shipped
+
+**Planned (next up).** This is the software work after the hardware checks in section 3. The two subsections below are not a flag, a schema, or a file in the tree. No tokens/s.
+
+These commands already exist, and they are not this loop:
+
+- `tierwise profile learn` reads one `MCT1` trace (`LLAMA_MOE_CACHE_TRACE`), updates an EMA (default half-life 50,000 tokens), and writes an idle replan proposal (`tierwiseai.learning.v1`). `-ot` still changes only when llama-server restarts. The command does not export a heatmap and it does not call `tierwise repack`.
+- `tierwise repack --vram-budget-mib` packs a local `tierwiseai.profile.v1` hit-count file into a VRAM budget. Non-expert GPU tensors and `--vram-reserve-mib` are reserved first. The published science profile under `benchmarks/runs/2026-12-10_1604_rtx3060-laptop-6gb/` is that schema, pretty-printed, 68,871 bytes, from a prompt-pack trace. It has no weights and no prompt text. It also has no model fingerprint and no workflow id, and nothing in the tree turns a learn EMA into it.
+- `tierwise heatmap` and `bench.ps1` build per-domain activation maps from prompt packs or a trace you already captured. Those maps are bench artifacts. They are not a shareable profile.
+
+### Workflow-tuned `--learn`, then a repack
+
+**Planned (next up).** Opt-in `--learn` is not a CLI flag. The name is the session loop below.
+
+An agentic harness such as Hermes, or a custom coding and tool workflow that already talks to `llama-server`, runs its real day-to-day sessions with routing tracking turned on. The workload is the teacher. The experts that fire on that user's tools, repositories, and prompts are the ones the EMA keeps. The seven prompt packs stay the offline capture in mode 2 above. A harness session is a separate source of counts.
+
+When the EMA has settled, the planned export writes the converged per-layer activation map and hands it to the packer that already exists. `tierwise repack --vram-budget-mib` builds a hot prefix and a `.weight.cold` tail for the caller's budget. Default inference then loads that GGUF with tracking left off. That is the zero-overhead claim: after the export, TierWiseAI is not on the token path. The claim is the design. It is not a measured speedup, and this tree cannot run the loop.
+
+A later change to which experts are hot is a new file and a reload. `-ot` does not move on a live process. That limit is the same one `tierwise profile learn` already documents.
+
+### Shareable expert-routing profiles
+
+**Planned (next up).** A second file, separate from `tierwiseai.profile.v1` and from `tierwiseai.learning.v1`. The target size is tens of kilobytes. The tree has no writer and no reader for it.
+
+The planned contents are only:
+
+- A model fingerprint: architecture, layer count, expert count, and a base-model identifier. The identifier names the GGUF family, for example the Qwen3-30B-A3B base the laptop bench used. It is not a hash of the weight bytes and it does not include those bytes.
+- Workflow or domain metadata. A short label such as `hermes-python`, `rust-systems`, `science`, or `writing`. `science` and `writing` are already prompt-pack ids. `hermes-python` and `rust-systems` are examples of harness-specific labels. None of these labels is a quality score.
+- Normalized per-layer expert activation frequencies. One share per expert per MoE layer.
+
+The file contains zero model weights and zero prompt text. A profile under `benchmarks/runs/` is not this format. Those JSON files are local hit counts from a bench trace.
+
+Two uses, both planned:
+
+1. Someone with the same base GGUF applies the shared profile straight to their own `--vram-budget-mib`. The profile does not carry a VRAM number. The packer on their machine, which already exists, decides the hot prefix for their card. They do not run a calibration pass first. The missing piece is the reader that accepts this file.
+2. Someone else uses the shared profile as the EMA's starting point, keeps `--learn` on for their own sessions, and exports the adapted profile back. The adapted file is the same kind of document: fingerprint, label, frequencies. Still no weights and no prompt text. Today's EMA starts unseen experts at zero. A warm start is part of this plan, not part of `tierwise profile learn`.
+
+A profile applies only when the fingerprint matches the GGUF: same architecture, layer count, and expert count. A mismatch is a refusal. Nothing in this subsection is implemented.
 
 ## 4. Phase 3 — heterogeneous multi-GPU rig
 
@@ -185,7 +225,7 @@ Bring-up, in order, before any large-model number is quoted:
 
 **Research.** None of this is implemented or measured in this repository.
 
-- **Agentic / runtime integration.** Hermes Agent as a local client of the multi-tier llama.cpp server, with tool-use domain profiles (`agentic` is already a prompt pack and a taxonomy label, not an agent runtime).
+- **Agentic / runtime integration.** Hermes Agent as a local client of the multi-tier llama.cpp server stays **research**. The narrower loop, learn from that harness's own sessions and then repack, is the **planned (next up)** item above. `agentic` is already a prompt pack and a taxonomy label, not an agent runtime.
 - **NPU low-power tier (L0 / Aux).** A research target is to park a small draft (on the order of 0.5B–1.5B), the router gate, or an embedding on a desktop or laptop NPU in a low single-digit to about 10 W band, and leave GPU VRAM and CPU bandwidth for MoE experts. Those sizes and watts are the target band. They are not a measurement.
 - **Other quants and backends.** Fast-unpack trellis quants (FITQ-style integer-math unpack) and a second engine such as TensorFold, where the license allows. llama.cpp remains the engine this repo patches.
 - **Bounded-softmax routing.** BRT / `btorch` (`bmax`) as a way to concentrate expert selection. Not in the planner. The Gini figures in section 2 are activation statistics of the current Qwen3 router, not a bounded-softmax experiment.

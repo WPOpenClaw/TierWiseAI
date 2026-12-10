@@ -80,6 +80,8 @@ Tests on this tree: 57 `def test_` functions. They do not run a GPU.
 | nvdriver on Ada, and the 4080 Super specifically, is unverified. No cross-vendor dma-buf path is implemented. | Medium, Phase 2 | Do not put nvdriver on the Phase 1 boot path. |
 | Learning mode cannot apply a new `-ot` map live. | Low | Reload at idle. The endpoint only re-seeds. |
 | `LLAMA_MOE_CACHE_TRACE` records only layers whose experts already sit in RAM. | Low | Use `llama-imatrix` when every layer must be counted. |
+| `tierwise profile learn` does not export a heatmap or drive `tierwise repack`. | Low | **Planned (next up)** in [ROADMAP.md](../ROADMAP.md#next-up-planned-not-shipped). Opt-in `--learn` on a live harness, then a `--vram-budget-mib` repack, is not a command. |
+| No portable routing profile. `tierwiseai.profile.v1` is a local hit-count file. | Low | **Planned (next up).** Fingerprint, workflow label, normalized per-layer frequencies. No weights and no prompt text. Same-base-GGUF apply, or a warm start for `--learn`. |
 
 ## 4. What we used, and what we rewrote
 

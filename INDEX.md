@@ -62,7 +62,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - `prompts` — list the AA suite and custom prompt files (`cli._cmd_prompts`).
 - `cache-seed` — MoE cache seed from a profile (`cli._cmd_seed`).
 - `profile task` — imatrix command, imatrix import, or MCT1 import (`cli._cmd_profile_task`).
-- `profile learn` — EMA window and idle replan proposal (`cli._cmd_learn`).
+- `profile learn` — EMA window and idle replan proposal (`cli._cmd_learn`). A live `--learn` export into `repack`, and a portable routing profile, are planned in [`ROADMAP.md`](ROADMAP.md#next-up-planned-not-shipped). They are not this command.
 - `plan` — llama-server argv; optional `--heatmap` / `--domain` (`cli._cmd_plan`).
 - `serve` — dry-run supervision of one server (`cli._cmd_serve`).
 - `bench` — three cost-model commands (`cli._cmd_bench`).
@@ -105,7 +105,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 
 ## llama.cpp patches
 
-- [`patches/llama.cpp/PIN`](patches/llama.cpp/PIN) — pinned llama.cpp commit.
+- [`patches/llama.cpp/UPSTREAM_REF`](patches/llama.cpp/UPSTREAM_REF) — pinned llama.cpp commit (`b13104`).
 - [`patches/llama.cpp/0001-list-devices-pci-and-moe-cache-seed-flag.patch`](patches/llama.cpp/0001-list-devices-pci-and-moe-cache-seed-flag.patch) — `pci=` on `--list-devices`, `--moe-cache-seed`.
 - [`patches/llama.cpp/0002-fail-loud-on-gpu-host-or-gtt-fallback.patch`](patches/llama.cpp/0002-fail-loud-on-gpu-host-or-gtt-fallback.patch) — `GGML_GPU_HOST_FALLBACK`, `LLAMA_GPU_NO_HOST_FALLBACK`.
 - [`patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch`](patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch) — Qwen3-MoE hot prefix and `.weight.cold`.
@@ -118,13 +118,13 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 
 - [`docs/architecture.md`](docs/architecture.md) — tiers, `-ot`, cost model, profiles.
 - [`docs/concentration.md`](docs/concentration.md) — skew metrics and whole-tensor waste.
-- [`docs/HEATMAPS.md`](docs/HEATMAPS.md) — heatmap JSON, traces, tier packing, cache seed.
+- [`docs/HEATMAPS.md`](docs/HEATMAPS.md) — heatmap JSON, traces, tier packing, cache seed. The learn-export and shareable profile at the end are planned.
 - [`docs/discrepancies.md`](docs/discrepancies.md) — where the design follows llama.cpp. The patch pin is `patches/llama.cpp/UPSTREAM_REF`.
 - [`docs/WINDOWS_LAPTOP_TEST.md`](docs/WINDOWS_LAPTOP_TEST.md) — Windows install and what the laptop bench can prove.
 - [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — what is verified in source.
 - [`docs/REPORT.md`](docs/REPORT.md) — full design write-up.
 - [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) — sourced technical whitepaper.
-- [`ROADMAP.md`](ROADMAP.md) — public roadmap. Measured laptop numbers, in-progress work, the unbenchmarked EPYC target, and research are separate labels.
+- [`ROADMAP.md`](ROADMAP.md) — public roadmap. Measured laptop numbers, in-progress hardware checks, the planned learn-to-repack loop and shareable routing profiles, the unbenchmarked EPYC target, and research are separate labels.
 - [`docs/benchmark-report.html`](docs/benchmark-report.html) — offline interactive report for the 2026-12-10 seven-domain run. Open the file directly; it does not need a network.
 - [`docs/results/2026-12-09-laptop-3060.md`](docs/results/2026-12-09-laptop-3060.md) — first owner paste; not a planner input.
 - [`docs/results/2026-12-09-laptop-3060-3way.md`](docs/results/2026-12-09-laptop-3060-3way.md) — pre-fix 512-token 3-way paste.
