@@ -16,6 +16,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/heatmap.py`](src/tierwiseai/heatmap.py) — `load_heatmap`, `build_heatmap`, `merge_heatmaps`, `heatmap_from_layer_counts`, `import_routing_capture`, `place_experts`, `write_heatmap_seed`, `tiers_from_hardware`.
 - [`src/tierwiseai/imatrix.py`](src/tierwiseai/imatrix.py) — `imatrix_command`, `profile_from_imatrix`, `profile_from_trace`.
 - [`src/tierwiseai/io_util.py`](src/tierwiseai/io_util.py) — `dump_json`, `load_json`, `package_data`, `package_text`.
+- [`src/tierwiseai/learner.py`](src/tierwiseai/learner.py) — learning mode: `ingest_paths`, `recommend`, `status`, `format_table`. Tuning on/off per (model, domain, VRAM) from RESULTS.json. See [docs/LEARNING_MODE.md](docs/LEARNING_MODE.md).
 - [`src/tierwiseai/learning.py`](src/tierwiseai/learning.py) — `new_state`, `ema_update`, `advance_streak`, `disposition`, `ingest_window`.
 - [`src/tierwiseai/orchestrate.py`](src/tierwiseai/orchestrate.py) — `dry_run`, `spill_reasons`, `host_fallback_detected`, `supervise_once`.
 - [`src/tierwiseai/pipeline.py`](src/tierwiseai/pipeline.py) — `run_mock`, `run_live_plan`.
@@ -63,6 +64,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - `cache-seed` — MoE cache seed from a profile (`cli._cmd_seed`).
 - `profile task` — imatrix command, imatrix import, or MCT1 import (`cli._cmd_profile_task`).
 - `profile learn` — EMA window and idle replan proposal (`cli._cmd_learn`). A live `--learn` export into `repack`, and a portable routing profile, are planned in [`ROADMAP.md`](ROADMAP.md#next-up-planned-not-shipped). They are not this command.
+- `learn ingest|recommend|status` — learning mode: tuning/repacking on or off per domain from bench rows (`cli._cmd_learn_ingest`, `_cmd_learn_recommend`, `_cmd_learn_status`).
 - `plan` — llama-server argv; optional `--heatmap` / `--domain` (`cli._cmd_plan`).
 - `serve` — dry-run supervision of one server (`cli._cmd_serve`).
 - `bench` — three cost-model commands (`cli._cmd_bench`).

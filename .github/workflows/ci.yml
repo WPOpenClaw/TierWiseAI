@@ -222,6 +222,9 @@ jobs:
       - name: Exercise prompt selection on Windows PowerShell 5.1
         shell: powershell
         run: powershell -NoProfile -File scripts/windows/test-prompts.ps1
+      - name: Exercise repeat-stability retry on Windows PowerShell 5.1
+        shell: powershell
+        run: powershell -NoProfile -File scripts/windows/test-bench-retry.ps1
       - name: Install PSScriptAnalyzer for PowerShell 7
         shell: pwsh
         run: |
@@ -237,3 +240,6 @@ jobs:
       - name: Exercise prompt selection on PowerShell 7
         shell: pwsh
         run: pwsh -NoProfile -File scripts/windows/test-prompts.ps1
+      - name: Exercise repeat-stability retry on PowerShell 7
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/windows/test-bench-retry.ps1

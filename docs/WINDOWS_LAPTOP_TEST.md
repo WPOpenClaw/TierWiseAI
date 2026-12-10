@@ -197,6 +197,8 @@ The laptop still cannot prove:
 
 **`UnicodeDecodeError` on `llama-help.txt`, or byte `0xff`.** Windows PowerShell 5.1 `*>` writes UTF-16LE. Update the repo with the command above and run `bench.ps1` from the new tree. Help and device lists are captured with `cmd.exe` redirection, and Python sniffs UTF-16 and UTF-8 BOMs before it reads flags or JSON.
 
+**`repacked` repeat 2 exits `-1073740791` (`0xC0000409`) in `ggml_cuda_kernel_can_use_pdl`, or fails to allocate a `CUDA_Host` buffer.** Back-to-back 35 GB loads on 32 GB RAM can leave pinned host memory held or the CUDA driver still tearing down. `bench.ps1` waits `-RepeatDelaySec` (default 5) before each repacked load after the first, and retries one of those transient failures once after `-RetryBackoffSec` (default 10). Every retry is in `retry_count` / `retry_reasons` / `retried_attempts` and in the RESULTS.md retry table. If it still fails, try `-RepeatDelaySec 15`, close other GPU apps, or lower `-RepackVramBudgetMiB` to 4800-5100. `-TransientRetries 0` turns the retry off.
+
 **`no NVMe device recorded` while `E:` is NVMe.** The probe asks `Get-Disk` / `Get-PhysicalDisk` for `BusType` (17 or the name `NVMe`) and `Get-Partition` for the drive letter, with a `Win32_LogicalDiskToPartition` fallback. No administrator rights. `MediaType SSD` by itself is a SATA SSD, not NVMe. Update the repo and run the probe again; the warning should go away when `E:` is joined to that bus.
 
 **Plan flags rejected.** `bench.ps1` is supposed to drop flags missing from `llama-cli --help`. If a run still fails, the log is `results\log-*.err.txt`. The patch-only flags are the ones listed above; their absence is expected on this zip.

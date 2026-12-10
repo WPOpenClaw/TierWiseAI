@@ -20,6 +20,13 @@
 #   -NoTelemetry   do not start the 1 Hz nvidia-smi logger
 #   -PublishResults   copy the run into the git repo and push a results branch
 #   -NoPublishPrompt  do not ask to publish (non-interactive / CI)
+#   -RepeatDelaySec 5   settle pause before each repacked / repacked-draft load after the first (default 5)
+#   -LightRepeatDelaySec 0   settle pause between stock / baseline-moe / tuned repeats (default 0)
+#   -TransientRetries 1   retries for a transient Windows CUDA start-up failure (default 1; 0 turns it off)
+#   -RetryBackoffSec 10   pause before that retry (default 10)
+#   -AutoLearn   feed RESULTS.json into the learned policy and print the tuning on/off table
+#   -PolicyPath E:\TierWise\learned_policy.json   learned policy file (default <Root>\learned_policy.json)
+#   -LearnWorkload interactive   workload for that table: interactive, long_context, short_oneshot, decode_heavy
 param(
     [string[]]$ForceModes = @()
 )
@@ -45,6 +52,13 @@ $DraftMaxSet = $false
 $NoTelemetry = $false
 $PublishResults = $false
 $NoPublishPrompt = $false
+$RepeatDelaySec = 5
+$LightRepeatDelaySec = 0
+$TransientRetries = 1
+$RetryBackoffSec = 10
+$AutoLearn = $false
+$PolicyPath = ""
+$LearnWorkload = "interactive"
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" { $Root = [string]$args[++$i] }
@@ -68,10 +82,24 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-NoTelemetry" { $NoTelemetry = $true }
         "-PublishResults" { $PublishResults = $true }
         "-NoPublishPrompt" { $NoPublishPrompt = $true }
+        "-RepeatDelaySec" { $RepeatDelaySec = [int]$args[++$i] }
+        "-LightRepeatDelaySec" { $LightRepeatDelaySec = [int]$args[++$i] }
+        "-TransientRetries" { $TransientRetries = [int]$args[++$i] }
+        "-RetryBackoffSec" { $RetryBackoffSec = [int]$args[++$i] }
+        "-AutoLearn" { $AutoLearn = $true }
+        "-PolicyPath" { $PolicyPath = [string]$args[++$i] }
+        "-LearnWorkload" { $LearnWorkload = [string]$args[++$i] }
     }
 }
 if ($Repeat -lt 1) { $Repeat = 1 }
+if ($RepeatDelaySec -lt 0) { $RepeatDelaySec = 0 }
+if ($LightRepeatDelaySec -lt 0) { $LightRepeatDelaySec = 0 }
+if ($TransientRetries -lt 0) { $TransientRetries = 0 }
+if ($RetryBackoffSec -lt 0) { $RetryBackoffSec = 0 }
+if ([string]::IsNullOrWhiteSpace($PolicyPath)) { $PolicyPath = Join-Path $Root "learned_policy.json" }
+$repackRunsDone = 0
 . (Join-Path $PSScriptRoot "bench-cache.ps1")
+. (Join-Path $PSScriptRoot "bench-retry.ps1")
 $ForceModeList = @(ConvertTo-ForceModeList -Values $ForceModes)
 if ($DumpForceModes) {
     Write-Output ("FORCEMODES=" + ($ForceModeList -join ","))
@@ -487,7 +515,11 @@ function Read-LlamaSample {
     if (Test-Path -LiteralPath $LogOut) { $combinedText += [System.IO.File]::ReadAllText($LogOut) }
     if (Test-Path -LiteralPath $LogErr) { $combinedText += [System.IO.File]::ReadAllText($LogErr) }
     Write-Utf8NoBom $Combined $combinedText
-    & $py -m tierwiseai.windows_bench parse-log --log $Combined --out $ParsedPath
+    $parseArgs = @("-m", "tierwiseai.windows_bench", "parse-log", "--log", $Combined, "--out", $ParsedPath)
+    if ($null -ne $Measured.Exit -and -not $Measured.TimedOut) {
+        $parseArgs += ("--exit-code=" + [string]$Measured.Exit)
+    }
+    & $py @parseArgs
     if ($LASTEXITCODE -ne 0) { return $null }
     $parsed = Read-JsonFile $ParsedPath
     $sample = [pscustomobject]@{
@@ -511,8 +543,16 @@ function Read-LlamaSample {
         $tailLines = Get-StderrTail -Text ([string]$Measured.ErrText)
         $sample | Add-Member -NotePropertyName stderr_tail -NotePropertyValue $tailLines
     }
+    $transientReason = ""
+    if ($null -ne $parsed.PSObject.Properties["transient_failure"] -and $null -ne $parsed.transient_failure) {
+        $transientReason = [string]$parsed.transient_failure
+    }
+    if (-not [string]::IsNullOrWhiteSpace($transientReason)) {
+        $sample | Add-Member -NotePropertyName transient_failure -NotePropertyValue $transientReason
+    }
     return $sample
 }
+
 
 $rowsPath = Join-Path $results "rows.json"
 $previous = @{}
@@ -724,45 +764,48 @@ foreach ($job in $planned) {
     $anyTimeout = $false
     $anyError = $false
     $anyFallback = $false
+    $retryCount = 0
+    $retryReasons = @()
+    $retriedAttempts = @()
     for ($rep = 1; $rep -le $Repeat; $rep++) {
         $logOut = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".r" + $rep + ".out.txt")
         $logErr = Join-Path $results ("log-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".r" + $rep + ".err.txt")
         $repLabel = "{0} repeat {1}/{2}" -f $label, $rep, $Repeat
-        $measured = Invoke-Llama $job.Argv $logOut $logErr $index $total $repLabel $overallStart $finishedWalls
         $parsedPath = Join-Path $results ("parsed-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".r" + $rep + ".json")
         $combined = Join-Path $results ("combined-" + $job.Mode + "-" + $job.Model + "-" + $job.Prompt + ".r" + $rep + ".txt")
-        $combinedText = ""
-        if (Test-Path $logOut) { $combinedText += [System.IO.File]::ReadAllText($logOut) }
-        if (Test-Path $logErr) { $combinedText += [System.IO.File]::ReadAllText($logErr) }
-        Write-Utf8NoBom $combined $combinedText
-        & $py -m tierwiseai.windows_bench parse-log --log $combined --out $parsedPath
-        $parsed = Read-JsonFile $parsedPath
+        if ($rep -gt 1) { Wait-RepeatSettle $LightRepeatDelaySec $repLabel }
+        $run = Invoke-LlamaWithRetry -Argv $job.Argv -LogOut $logOut -LogErr $logErr -Combined $combined -ParsedPath $parsedPath -Rep $rep -Index $index -Total $total -Label $repLabel -Retries $TransientRetries -BackoffSec $RetryBackoffSec -OverallStart $overallStart -FinishedWalls $finishedWalls
+        $measured = $run.Measured
+        foreach ($failedAttempt in @($run.Retried)) {
+            $retryCount += 1
+            $retryReasons += [string]$failedAttempt.retry_reason
+            $retriedAttempts += $failedAttempt
+        }
+        $sample = $run.Sample
+        if ($null -eq $sample) {
+            $sample = [pscustomobject]@{
+                repeat = $rep
+                wall_s = $measured.Wall
+                load_s = $null
+                compute_s = $null
+                prompt_tokens_per_second = $null
+                gen_tokens_per_second = $null
+                vram_peak_mib = $measured.Peak
+                exit_code = $measured.Exit
+                host_fallback_seen = $false
+                started_local = $measured.StartedLocal
+                ended_local = $measured.EndedLocal
+            }
+        }
         if ($measured.TimedOut) { $anyTimeout = $true }
         elseif ($measured.Exit -ne 0) { $anyError = $true }
-        if ([bool]$parsed.host_fallback_seen) { $anyFallback = $true }
-        $sample = [pscustomobject]@{
-            repeat = $rep
-            wall_s = $measured.Wall
-            load_s = $parsed.load_s
-            compute_s = $parsed.compute_s
-            prompt_tokens_per_second = $parsed.prompt_tokens_per_second
-            gen_tokens_per_second = $parsed.gen_tokens_per_second
-            vram_peak_mib = $measured.Peak
-            exit_code = $measured.Exit
-            host_fallback_seen = [bool]$parsed.host_fallback_seen
-            started_local = $measured.StartedLocal
-            ended_local = $measured.EndedLocal
-        }
-        # Non-zero exit only. A missing exit code is not recorded as a tail.
-        if ($null -ne $measured.Exit -and [string]$measured.Exit -ne "0") {
-            $tailLines = Get-StderrTail -Text ([string]$measured.ErrText)
-            $sample | Add-Member -NotePropertyName stderr_tail -NotePropertyValue $tailLines
-        }
+        if ([bool]$sample.host_fallback_seen) { $anyFallback = $true }
         $samples += $sample
     }
     $spill = $false
-    $medianWall = Get-Median @($samples | ForEach-Object { $_.wall_s })
-    $medianVram = Get-Median @($samples | ForEach-Object { $_.vram_peak_mib })
+    $medianSource = @(Select-CleanSample $samples)
+    $medianWall = Get-Median @($medianSource | ForEach-Object { $_.wall_s })
+    $medianVram = Get-Median @($medianSource | ForEach-Object { $_.vram_peak_mib })
     if ($null -ne $medianVram -and $medianVram -gt 0 -and $job.FileBytes -gt ($medianVram * 1MB * 1.2)) { $spill = $true }
     $status = "ok"
     if ($anyTimeout) { $status = "timeout" }
@@ -773,10 +816,10 @@ foreach ($job in $planned) {
         mode = $job.Mode
         status = $status
         wall_s = $medianWall
-        load_s = Get-Median @($samples | ForEach-Object { $_.load_s })
-        compute_s = Get-Median @($samples | ForEach-Object { $_.compute_s })
-        prompt_tokens_per_second = Get-Median @($samples | ForEach-Object { $_.prompt_tokens_per_second })
-        gen_tokens_per_second = Get-Median @($samples | ForEach-Object { $_.gen_tokens_per_second })
+        load_s = Get-Median @($medianSource | ForEach-Object { $_.load_s })
+        compute_s = Get-Median @($medianSource | ForEach-Object { $_.compute_s })
+        prompt_tokens_per_second = Get-Median @($medianSource | ForEach-Object { $_.prompt_tokens_per_second })
+        gen_tokens_per_second = Get-Median @($medianSource | ForEach-Object { $_.gen_tokens_per_second })
         vram_peak_mib = $medianVram
         host_fallback_seen = $anyFallback
         spill_inferred = $spill
@@ -792,6 +835,10 @@ foreach ($job in $planned) {
         n_predict = $NPredict
         repeats = $Repeat
         samples = @($samples)
+        retry_count = $retryCount
+        retry_reasons = @($retryReasons)
+        retried_attempts = @($retriedAttempts)
+        repeat_delay_s = $LightRepeatDelaySec
     }
     if ($status -eq "ok" -and $null -ne $medianWall) { [void]$finishedWalls.Add([double]$medianWall) }
     if ($status -eq "timeout") {
@@ -1214,6 +1261,9 @@ if ($SkipRepack) {
                 $tmpGguf = Join-Path $results ("repack-" + $modelName + "-" + $prompt.Name + ".gguf")
                 $reportPath = Join-Path $results ("repack-" + $modelName + "-" + $prompt.Name + ".json")
                 $samples = @()
+                $retryCount = 0
+                $retryReasons = @()
+                $retriedAttempts = @()
                 $fit = $false
                 $hardError = $false
                 $anyTimeout = $false
@@ -1225,6 +1275,9 @@ if ($SkipRepack) {
                 $argvKept = @()
                 $measured = $null
                 $draftSamples = @()
+                $draftRetryCount = 0
+                $draftRetryReasons = @()
+                $draftRetriedAttempts = @()
                 $draftRan = $false
                 $draftCommandText = ""
                 $draftArgvKept = @()
@@ -1311,13 +1364,16 @@ if ($SkipRepack) {
                         $combined = Join-Path $results ("combined-repacked-" + $modelName + "-" + $prompt.Name + ".r1.txt")
                         $parsedPath = Join-Path $results ("parsed-repacked-" + $modelName + "-" + $prompt.Name + ".r1.json")
                         $repLabel = "repacked {0} {1} coverage {2} repeat 1/{3}" -f $modelName, $prompt.Name, $covText, $Repeat
-                        $env:LLAMA_GPU_NO_HOST_FALLBACK = "1"
-                        try {
-                            $measured = Invoke-Llama $argvKept $logOut $logErr $repackIndex $repackTotal $repLabel $overallStart $finishedWalls
-                        } finally {
-                            Remove-Item Env:\LLAMA_GPU_NO_HOST_FALLBACK -ErrorAction SilentlyContinue
+                        if ($repackRunsDone -gt 0) { Wait-RepeatSettle $RepeatDelaySec $repLabel }
+                        $run = Invoke-LlamaWithRetry -Argv $argvKept -LogOut $logOut -LogErr $logErr -Combined $combined -ParsedPath $parsedPath -Rep 1 -Index $repackIndex -Total $repackTotal -Label $repLabel -Retries $TransientRetries -BackoffSec $RetryBackoffSec -OverallStart $overallStart -FinishedWalls $finishedWalls -NoHostFallback
+                        $repackRunsDone += 1
+                        $measured = $run.Measured
+                        $sample = $run.Sample
+                        foreach ($failedAttempt in @($run.Retried)) {
+                            $retryCount += 1
+                            $retryReasons += [string]$failedAttempt.retry_reason
+                            $retriedAttempts += $failedAttempt
                         }
-                        $sample = Read-LlamaSample $measured $logOut $logErr $combined $parsedPath 1
                         if ($null -eq $sample) {
                             $hardError = $true
                             $notes += ("{0} {1} repacked log parse failed." -f $modelName, $prompt.Name)
@@ -1361,13 +1417,16 @@ if ($SkipRepack) {
                             $combined = Join-Path $results ("combined-repacked-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".txt")
                             $parsedPath = Join-Path $results ("parsed-repacked-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".json")
                             $repLabel = "repacked {0} {1} repeat {2}/{3}" -f $modelName, $prompt.Name, $rep, $Repeat
-                            $env:LLAMA_GPU_NO_HOST_FALLBACK = "1"
-                            try {
-                                $measured = Invoke-Llama $argvKept $logOut $logErr $repackIndex $repackTotal $repLabel $overallStart $finishedWalls
-                            } finally {
-                                Remove-Item Env:\LLAMA_GPU_NO_HOST_FALLBACK -ErrorAction SilentlyContinue
+                            Wait-RepeatSettle $RepeatDelaySec $repLabel
+                            $run = Invoke-LlamaWithRetry -Argv $argvKept -LogOut $logOut -LogErr $logErr -Combined $combined -ParsedPath $parsedPath -Rep $rep -Index $repackIndex -Total $repackTotal -Label $repLabel -Retries $TransientRetries -BackoffSec $RetryBackoffSec -OverallStart $overallStart -FinishedWalls $finishedWalls -NoHostFallback
+                            $repackRunsDone += 1
+                            $measured = $run.Measured
+                            $sample = $run.Sample
+                            foreach ($failedAttempt in @($run.Retried)) {
+                                $retryCount += 1
+                                $retryReasons += [string]$failedAttempt.retry_reason
+                                $retriedAttempts += $failedAttempt
                             }
-                            $sample = Read-LlamaSample $measured $logOut $logErr $combined $parsedPath $rep
                             if ($null -eq $sample) {
                                 $hardError = $true
                                 continue
@@ -1393,13 +1452,16 @@ if ($SkipRepack) {
                             $combined = Join-Path $results ("combined-repacked-draft-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".txt")
                             $parsedPath = Join-Path $results ("parsed-repacked-draft-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".json")
                             $repLabel = "repacked-draft {0} {1} repeat {2}/{3}" -f $modelName, $prompt.Name, $rep, $Repeat
-                            $env:LLAMA_GPU_NO_HOST_FALLBACK = "1"
-                            try {
-                                $measured = Invoke-Llama $draftArgvKept $logOut $logErr $repackIndex $repackTotal $repLabel $overallStart $finishedWalls
-                            } finally {
-                                Remove-Item Env:\LLAMA_GPU_NO_HOST_FALLBACK -ErrorAction SilentlyContinue
+                            Wait-RepeatSettle $RepeatDelaySec $repLabel
+                            $run = Invoke-LlamaWithRetry -Argv $draftArgvKept -LogOut $logOut -LogErr $logErr -Combined $combined -ParsedPath $parsedPath -Rep $rep -Index $repackIndex -Total $repackTotal -Label $repLabel -Retries $TransientRetries -BackoffSec $RetryBackoffSec -OverallStart $overallStart -FinishedWalls $finishedWalls -NoHostFallback
+                            $repackRunsDone += 1
+                            $measured = $run.Measured
+                            $sample = $run.Sample
+                            foreach ($failedAttempt in @($run.Retried)) {
+                                $draftRetryCount += 1
+                                $draftRetryReasons += [string]$failedAttempt.retry_reason
+                                $draftRetriedAttempts += $failedAttempt
                             }
-                            $sample = Read-LlamaSample $measured $logOut $logErr $combined $parsedPath $rep
                             if ($null -eq $sample) {
                                 $draftHard = $true
                                 continue
@@ -1437,12 +1499,13 @@ if ($SkipRepack) {
                 $medianGen = $null
                 $exitCode = $null
                 if ($samples.Count -gt 0) {
-                    $medianWall = Get-Median @($samples | ForEach-Object { $_.wall_s })
-                    $medianVram = Get-Median @($samples | ForEach-Object { $_.vram_peak_mib })
-                    $medianLoad = Get-Median @($samples | ForEach-Object { $_.load_s })
-                    $medianCompute = Get-Median @($samples | ForEach-Object { $_.compute_s })
-                    $medianPrompt = Get-Median @($samples | ForEach-Object { $_.prompt_tokens_per_second })
-                    $medianGen = Get-Median @($samples | ForEach-Object { $_.gen_tokens_per_second })
+                    $medianSource = @(Select-CleanSample $samples)
+                    $medianWall = Get-Median @($medianSource | ForEach-Object { $_.wall_s })
+                    $medianVram = Get-Median @($medianSource | ForEach-Object { $_.vram_peak_mib })
+                    $medianLoad = Get-Median @($medianSource | ForEach-Object { $_.load_s })
+                    $medianCompute = Get-Median @($medianSource | ForEach-Object { $_.compute_s })
+                    $medianPrompt = Get-Median @($medianSource | ForEach-Object { $_.prompt_tokens_per_second })
+                    $medianGen = Get-Median @($medianSource | ForEach-Object { $_.gen_tokens_per_second })
                     $exitCode = $samples[-1].exit_code
                 }
                 $spill = $false
@@ -1471,6 +1534,10 @@ if ($SkipRepack) {
                     argv = @($argvKept)
                     samples = @($samples)
                 }
+                $row | Add-Member -NotePropertyName retry_count -NotePropertyValue $retryCount
+                $row | Add-Member -NotePropertyName retry_reasons -NotePropertyValue @($retryReasons)
+                $row | Add-Member -NotePropertyName retried_attempts -NotePropertyValue @($retriedAttempts)
+                $row | Add-Member -NotePropertyName repeat_delay_s -NotePropertyValue $RepeatDelaySec
                 if ($fit) {
                     $row | Add-Member -NotePropertyName n_predict -NotePropertyValue $NPredict
                     $row | Add-Member -NotePropertyName repeats -NotePropertyValue $Repeat
@@ -1503,15 +1570,16 @@ if ($SkipRepack) {
                     $dAccepted = $null
                     $dRate = $null
                     if ($draftSamples.Count -gt 0) {
-                        $dWall = Get-Median @($draftSamples | ForEach-Object { $_.wall_s })
-                        $dVram = Get-Median @($draftSamples | ForEach-Object { $_.vram_peak_mib })
-                        $dLoad = Get-Median @($draftSamples | ForEach-Object { $_.load_s })
-                        $dCompute = Get-Median @($draftSamples | ForEach-Object { $_.compute_s })
-                        $dPrompt = Get-Median @($draftSamples | ForEach-Object { $_.prompt_tokens_per_second })
-                        $dGen = Get-Median @($draftSamples | ForEach-Object { $_.gen_tokens_per_second })
-                        $dDrafted = Get-Median @($draftSamples | ForEach-Object { $_.drafted })
-                        $dAccepted = Get-Median @($draftSamples | ForEach-Object { $_.accepted })
-                        $dRate = Get-Median @($draftSamples | ForEach-Object { $_.acceptance_rate })
+                        $draftSource = @(Select-CleanSample $draftSamples)
+                        $dWall = Get-Median @($draftSource | ForEach-Object { $_.wall_s })
+                        $dVram = Get-Median @($draftSource | ForEach-Object { $_.vram_peak_mib })
+                        $dLoad = Get-Median @($draftSource | ForEach-Object { $_.load_s })
+                        $dCompute = Get-Median @($draftSource | ForEach-Object { $_.compute_s })
+                        $dPrompt = Get-Median @($draftSource | ForEach-Object { $_.prompt_tokens_per_second })
+                        $dGen = Get-Median @($draftSource | ForEach-Object { $_.gen_tokens_per_second })
+                        $dDrafted = Get-Median @($draftSource | ForEach-Object { $_.drafted })
+                        $dAccepted = Get-Median @($draftSource | ForEach-Object { $_.accepted })
+                        $dRate = Get-Median @($draftSource | ForEach-Object { $_.acceptance_rate })
                         if ($null -ne $dDrafted -and $null -ne $dAccepted -and [double]$dDrafted -gt 0) {
                             $dRate = [double]$dAccepted / [double]$dDrafted
                         }
@@ -1547,6 +1615,10 @@ if ($SkipRepack) {
                         accepted = $dAccepted
                         acceptance_rate = $dRate
                     }
+                    $draftRow | Add-Member -NotePropertyName retry_count -NotePropertyValue $draftRetryCount
+                    $draftRow | Add-Member -NotePropertyName retry_reasons -NotePropertyValue @($draftRetryReasons)
+                    $draftRow | Add-Member -NotePropertyName retried_attempts -NotePropertyValue @($draftRetriedAttempts)
+                    $draftRow | Add-Member -NotePropertyName repeat_delay_s -NotePropertyValue $RepeatDelaySec
                     if ($draftStatus -eq "ok") {
                         $draftRow | Add-Member -NotePropertyName n_predict -NotePropertyValue $NPredict
                         $draftRow | Add-Member -NotePropertyName repeats -NotePropertyValue $Repeat
@@ -1575,6 +1647,7 @@ if ($advertisesSeed -or $advertisesPci) {
 $notes += "spill_inferred means the GGUF is larger than the sampled VRAM peak, so the weights were not all resident on the GPU. It is not the GGML_GPU_HOST_FALLBACK log line."
 $notes += "Completed runs are skipped on the next bench unless -Force or -ForceModes names that mode. repacked is redone when -RepackVramBudgetMiB or -RepackHotCoverage changes. repacked-draft is also redone when -DraftModel or -DraftMax changes. A kept repacked GGUF is rebuilt when its budget, coverage, or draft model differs. A timeout is not completed and will be tried again. stock passes --fit on without -ngl, and a cached stock row whose recorded argv still has -ngl (the old -ngl 99 --fit on command), or records no argv, is rerun."
 $notes += "Each reported tok/s, wall time, and VRAM peak is the median of $Repeat repeats. samples[] keeps every repeat. command is the argv that was run."
+$notes += "Repeat stability: each repeat is a fresh llama process. repacked and repacked-draft loads after the first wait $RepeatDelaySec s (-RepeatDelaySec); stock, baseline-moe, and tuned repeats wait $LightRepeatDelaySec s (-LightRepeatDelaySec). A transient Windows CUDA start-up failure (0xC0000409 in ggml_cuda_kernel_can_use_pdl, shared object initialization failed, or a CUDA_Host pinned-buffer allocation error) is retried up to $TransientRetries time(s) after $RetryBackoffSec s. retry_count, retry_reasons, and retried_attempts[] record every retry. Retried attempts are not in samples[], medians, or telemetry. Medians and telemetry use exit-0 samples when a row has any."
 $notes += "baseline-moe is -ngl 99 with --n-cpu-moe N when this binary lists that flag. N is the smallest count of leading expert layers kept on CPU so the rest fit in free VRAM after the planner margin. If --n-cpu-moe is absent, experts are pinned with -ot."
 if ($telemetryEnabled) {
     $notes += "GPU telemetry is one nvidia-smi process at 1 Hz (power, temperature, fan, SM clock, utilization, memory). Fan is often [N/A] on laptop GPUs. tok/W is gen tok/s divided by average watts. J/token is average watts divided by gen tok/s. An em dash in RESULTS.md means that window had no reading."
@@ -1643,6 +1716,19 @@ if ($LASTEXITCODE -ne 0) { throw "summary failed with exit $LASTEXITCODE" }
 Get-Content -Raw -Encoding UTF8 $mdPath
 Write-Host ""
 Write-Host "Paste back $mdPath and $jsonPath"
+if ($AutoLearn) {
+    # Learning mode: fold this run into the learned policy, then print the
+    # per-domain tuning on/off table. A failure here never fails the bench.
+    Write-Host ""
+    Write-Host ("Learning mode: ingesting {0} into {1}" -f $jsonPath, $PolicyPath)
+    & $py -m tierwiseai learn ingest $jsonPath --policy-path $PolicyPath
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ("learn ingest failed with exit {0}. RESULTS.json is unchanged." -f $LASTEXITCODE)
+    } else {
+        & $py -m tierwiseai learn status --policy-path $PolicyPath --workload $LearnWorkload
+        if ($LASTEXITCODE -ne 0) { Write-Host ("learn status failed with exit {0}." -f $LASTEXITCODE) }
+    }
+}
 $publishScript = Join-Path $PSScriptRoot "publish-results.ps1"
 if ($PublishResults) {
     if (-not (Test-Path -LiteralPath $publishScript)) { throw "Missing $publishScript" }
