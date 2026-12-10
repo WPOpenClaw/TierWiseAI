@@ -496,6 +496,43 @@ def repack_settings_match(
     return recorded_model == requested_model and recorded_max == requested_max
 
 
+_GPU_LAYER_FLAGS = frozenset({"-ngl", "--ngl", "--gpu-layers", "--n-gpu-layers"})
+
+
+def _recorded_argv_tokens(row: dict) -> list[str]:
+    """The argv a stored row ran, from ``argv`` or, failing that, ``command``."""
+    argv = row.get("argv")
+    if isinstance(argv, (list, tuple)) and argv:
+        return [str(part) for part in argv]
+    command = row.get("command")
+    if isinstance(command, str) and command.strip():
+        import shlex
+
+        try:
+            tokens = shlex.split(command, posix=True)
+        except ValueError:
+            tokens = command.split()
+        return [token.strip('\'"') for token in tokens]
+    return []
+
+
+def stock_row_pins_gpu_layers(row: dict) -> bool | None:
+    """Whether a stored ``stock`` row passed ``-ngl``.
+
+    ``True``: the recorded argv sets the GPU layer count (the old
+    ``-ngl 99 --fit on`` stock command, where ``--fit`` aborts).
+    ``False``: the recorded argv leaves ``-ngl`` unset, so ``--fit on`` fits.
+    ``None``: the row recorded no argv or command, so it cannot be checked.
+    """
+    tokens = _recorded_argv_tokens(row)
+    if not tokens:
+        return None
+    for token in tokens:
+        if token.split("=", 1)[0] in _GPU_LAYER_FLAGS:
+            return True
+    return False
+
+
 def resume_row_reusable(
     row: dict,
     *,
@@ -510,8 +547,10 @@ def resume_row_reusable(
 ) -> bool:
     """Whether bench.ps1 may copy this completed row instead of running it.
 
-    ``stock``, ``baseline-moe``, and ``tuned`` stay reusable unless ``-Force``
-    or ``-ForceModes`` names them. ``repacked`` is redone when the VRAM budget
+    ``baseline-moe`` and ``tuned`` stay reusable unless ``-Force`` or
+    ``-ForceModes`` names them. ``stock`` is also redone when its recorded argv
+    still passes ``-ngl`` (the old ``-ngl 99 --fit on`` command) or records no
+    argv at all. ``repacked`` is redone when the VRAM budget
     or, in coverage mode, the hot coverage differs. ``repacked-draft`` is also
     redone when the draft model or draft max differs.
     """
@@ -538,6 +577,10 @@ def resume_row_reusable(
             draft_max=draft_max,
             compare_draft=True,
         )
+    if mode == "stock":
+        # Stock dropped -ngl 99 so --fit on can auto-fit. A stock row recorded
+        # with -ngl, or with no recorded argv, is not the same measurement.
+        return stock_row_pins_gpu_layers(row) is False
     return True
 
 
@@ -740,12 +783,15 @@ def stock_argv(
     n_predict: int = 32,
     n_ctx: int = 2048,
 ) -> list[str]:
+    # No -ngl on purpose. llama.cpp b13104 --fit only adjusts arguments the user
+    # left unset. With -ngl 99 the fitter prints "n_gpu_layers already set by
+    # user to 99, abort" and then tries to put every layer on the GPU, which
+    # OOMs a 6 GiB card on Qwen4-35B-A3B. Omitting -ngl lets --fit on choose
+    # the layer split itself. The default n_gpu_layers is already "auto".
     argv = [
         llama_cli,
         "-m",
         model,
-        "-ngl",
-        "99",
         "--fit",
         "on",
         "-c",
