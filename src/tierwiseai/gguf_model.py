@@ -25,6 +25,9 @@ _EXPERT = re.compile(
 )
 _LAYER = re.compile(r"^blk\.(\d+)\.")
 _SKIP = re.compile(r"\.(counts|in_sum2|in_sum)$")
+# llama.cpp gguf-split naming: "<prefix>-%05d-of-%05d.gguf", 1-based.
+_SHARD = re.compile(r"^(?P<prefix>.+)-(?P<idx>\d{5})-of-(?P<count>\d{5})\.gguf$", re.IGNORECASE)
+PLE_TENSOR = "per_layer_token_embd.weight"
 # Qwen 4's n-gram table is per_layer_token_embd (PLE). Other graphs use blk.N.engram_*.
 _LOOKUP = re.compile(
     r"^(?:per_layer_token_embd|token_embd_per_layer)(?:\.weight)?$"
@@ -40,6 +43,48 @@ def is_lookup_tensor(name: str) -> bool:
 
 def is_expert_tensor(name: str) -> bool:
     return _EXPERT.match(name) is not None
+
+
+def split_shard_name(name: str) -> dict | None:
+    """``{"prefix", "index", "count"}`` for a numbered split file name, else ``None``.
+
+    ``index`` is 1-based, as in the file name. ``-00002-of-00002.gguf`` is a
+    secondary shard: llama.cpp loads it through shard 1 and never takes it
+    as ``-m``.
+    """
+    match = _SHARD.match(Path(str(name)).name)
+    if not match:
+        return None
+    index = int(match.group("idx"))
+    count = int(match.group("count"))
+    if index < 1 or count < 1 or index > count:
+        return None
+    return {"prefix": match.group("prefix"), "index": index, "count": count}
+
+
+def is_secondary_shard(name: str) -> bool:
+    info = split_shard_name(name)
+    return info is not None and info["index"] > 1
+
+
+def split_shard_paths(path: str | Path) -> list[Path]:
+    """Every numbered sibling of ``path``, shard 1 first. Existence is not checked.
+
+    A file that is not named ``<prefix>-NNNNN-of-MMMMM.gguf`` returns only itself.
+    """
+    src = Path(path)
+    info = split_shard_name(src.name)
+    if info is None:
+        return [src]
+    return [
+        src.with_name(f"{info['prefix']}-{n:05d}-of-{info['count']:05d}.gguf")
+        for n in range(1, info["count"] + 1)
+    ]
+
+
+def is_ple_only(tensor_names: list[str]) -> bool:
+    """Same test as llama.cpp ``is_ple_only``: one tensor, the PLE table."""
+    return len(tensor_names) == 1 and tensor_names[0] == PLE_TENSOR
 
 
 def layer_of(name: str) -> int | None:
@@ -91,6 +136,15 @@ class ModelShape:
     # (10 of 40 when the interval is 4).
     kv_layers: int | None = None
     warnings: list[str] = field(default_factory=list)
+    # Numbered split GGUFs: every shard that was read, shard 1 first.
+    shards: list[str] = field(default_factory=list)
+    # Sibling shards that hold only per_layer_token_embd (llama.cpp is_ple_only).
+    ple_shards: list[str] = field(default_factory=list)
+    missing_shards: list[str] = field(default_factory=list)
+    # NextN / MTP blocks (blk.N with N >= block_count - nextn_predict_layers).
+    # llama-completion loads them with TENSOR_SKIP, so they are not resident.
+    mtp_layers: list[int] = field(default_factory=list)
+    mtp_bytes: int = 0
 
     @property
     def expert_bytes(self) -> int:
@@ -126,6 +180,11 @@ class ModelShape:
             "dense_bytes": self.dense_bytes,
             "total_bytes": self.total_bytes,
             "layers": {str(i): layer.to_dict() for i, layer in sorted(self.layers.items())},
+            "shards": list(self.shards),
+            "ple_shards": list(self.ple_shards),
+            "missing_shards": list(self.missing_shards),
+            "mtp_layers": list(self.mtp_layers),
+            "mtp_bytes": self.mtp_bytes,
             "warnings": list(self.warnings),
         }
 
@@ -233,6 +292,53 @@ def mock_model() -> ModelShape:
     return synthetic_moe()
 
 
+def read_split_headers(src: Path, header: dict, warnings: list[str]) -> dict:
+    """Tensor lists of every numbered shard beside ``src``.
+
+    llama.cpp opens ``<prefix>-00002-of-NNNNN.gguf`` and later siblings when
+    shard 1 has ``split.count > 1``. Reading only shard 1 misses their
+    tensors (for Qwen4-35B-A3B UD files, shard 2 is the PLE table).
+    """
+    fields = header["fields"]
+    count = _as_int(fields.get("split.count")) or 0
+    split_no = _as_int(fields.get("split.no"))
+    out = {"tensors": list(header["tensors"]), "shards": [], "ple_shards": [], "missing": []}
+    named = split_shard_name(src.name)
+    if split_no is not None and split_no > 0:
+        raise UserFacingError(
+            f"{src.name} is split {split_no + 1} of {count}. Pass the first shard "
+            "(-00001-of-...) and llama.cpp opens the others."
+        )
+    if count <= 1:
+        return out
+    if named is None or named["count"] != count:
+        warnings.append(
+            f"split.count is {count} but {src.name} is not named <prefix>-00001-of-{count:05d}.gguf. "
+            "Sibling shards were not read; layer and lookup sizes cover this file only."
+        )
+        return out
+    out["shards"].append(str(src))
+    for sibling in split_shard_paths(src)[1:]:
+        if not sibling.is_file():
+            out["missing"].append(str(sibling))
+            warnings.append(
+                f"Split shard {sibling.name} is missing. llama.cpp cannot load this model until it is beside shard 1."
+            )
+            continue
+        sub = _read_gguf_header(sibling)
+        names = [str(t.name) for t in sub["tensors"]]
+        out["shards"].append(str(sibling))
+        if is_ple_only(names):
+            out["ple_shards"].append(str(sibling))
+        out["tensors"].extend(sub["tensors"])
+    declared = _as_int(fields.get("split.tensors.count"))
+    if declared is not None and not out["missing"] and declared != len(out["tensors"]):
+        warnings.append(
+            f"split.tensors.count is {declared} but the shards hold {len(out['tensors'])} tensors."
+        )
+    return out
+
+
 def read_gguf(path: str | Path) -> ModelShape:
     src = Path(path)
     if not src.is_file():
@@ -241,6 +347,7 @@ def read_gguf(path: str | Path) -> ModelShape:
     fields = header["fields"]
     arch = fields.get("general.architecture") or "unknown"
     warnings: list[str] = []
+    split = read_split_headers(src, header, warnings)
 
     def meta(suffix: str):
         return fields.get(f"{arch}.{suffix}")
@@ -253,6 +360,12 @@ def read_gguf(path: str | Path) -> ModelShape:
     n_head_kv = _as_int(meta("attention.head_count_kv"))
     head_dim = _as_int(meta("attention.key_length"))
     ctx = _as_int(meta("context_length"))
+    n_nextn = _as_int(meta("nextn_predict_layers")) or 0
+    n_trunk = None
+    if n_layer_meta and 0 < n_nextn < n_layer_meta:
+        n_trunk = n_layer_meta - n_nextn
+    mtp_layer_set: set[int] = set()
+    mtp_bytes = 0
 
     expert_bytes: dict[int, int] = {}
     expert_names: dict[int, list[str]] = {}
@@ -264,11 +377,16 @@ def read_gguf(path: str | Path) -> ModelShape:
     lookup_names: list[str] = []
     inferred_experts: list[int] = []
 
-    for tensor in header["tensors"]:
+    for tensor in split["tensors"]:
         name = str(tensor.name)
         if _SKIP.search(name):
             continue
         nbytes = int(tensor.n_bytes)
+        tensor_layer = layer_of(name)
+        if n_trunk is not None and tensor_layer is not None and tensor_layer >= n_trunk:
+            mtp_layer_set.add(tensor_layer)
+            mtp_bytes += nbytes
+            continue
         if is_lookup_tensor(name):
             lookup_bytes += nbytes
             lookup_names.append(name)
@@ -316,7 +434,12 @@ def read_gguf(path: str | Path) -> ModelShape:
         warnings.append("No merged expert tensors (blk.N.ffn_*_exps) were found. The file is not a routed MoE, or the names differ.")
 
     indexes = set(expert_bytes) | set(dense_bytes)
-    n_layer = n_layer_meta or (max(indexes) + 1 if indexes else 0)
+    n_layer = n_trunk or n_layer_meta or (max(indexes) + 1 if indexes else 0)
+    if mtp_layer_set:
+        warnings.append(
+            f"NextN/MTP block(s) {sorted(mtp_layer_set)} ({mtp_bytes} bytes) are not counted as resident. "
+            "llama-completion loads them with TENSOR_SKIP unless an MTP draft is requested."
+        )
     recurrent = meta("attention.recurrent_layers")
     if recurrent is not None and not isinstance(recurrent, list):
         recurrent = None
@@ -355,6 +478,11 @@ def read_gguf(path: str | Path) -> ModelShape:
         lookup_tensors=lookup_names,
         kv_layers=kv_layers,
         warnings=warnings,
+        shards=split["shards"],
+        ple_shards=split["ple_shards"],
+        missing_shards=split["missing"],
+        mtp_layers=sorted(mtp_layer_set),
+        mtp_bytes=mtp_bytes,
     )
 
 
