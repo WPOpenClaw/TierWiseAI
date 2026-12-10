@@ -8,6 +8,7 @@ from tierwiseai.cli import main as cli_main
 from tierwiseai.publish import (
     MAX_PUBLISH_BYTES,
     PublishError,
+    _records_from_disk,
     gpu_slug,
     main,
     publish_run,
@@ -234,9 +235,11 @@ def test_cli_dry_run_and_missing_results(tmp_path: Path, capsys):
     assert main(["--results", str(empty), "--repo", str(repo)]) == 2
 
 
-def test_checked_in_index_matches_the_empty_renderer():
-    text = (ROOT / "benchmarks" / "runs" / "README.md").read_text(encoding="utf-8")
-    assert text == render_runs_index([])
+def test_checked_in_index_matches_the_renderer():
+    assert "No runs published yet." in render_runs_index([])
+    runs = ROOT / "benchmarks" / "runs"
+    text = (runs / "README.md").read_text(encoding="utf-8")
+    assert text == render_runs_index(_records_from_disk(runs))
 
 
 def test_publish_scripts_are_opt_in_and_powershell_51():
