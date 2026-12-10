@@ -176,6 +176,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
+            $PSNativeCommandUseErrorActionPreference = $false
+          }
           ninja --version
           if ($LASTEXITCODE -ne 0) { throw "ninja is not on PATH" }
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -185,8 +188,11 @@ jobs:
           if (-not (Test-Path $vcvars)) { throw "Missing $vcvars" }
           $env:LLAMA_SRC = Join-Path $env:GITHUB_WORKSPACE "llama.cpp"
           $env:VCVARS = $vcvars
-          & cmd.exe /c tierwise\scripts\ci\build-windows-cuda.cmd
-          if ($LASTEXITCODE -ne 0) { throw "Windows CUDA build failed with exit $LASTEXITCODE" }
+          # if errorlevel runs after the script, so it sees cmake's code. %ERRORLEVEL% on that line would expand too early.
+          & cmd.exe /c "call tierwise\scripts\ci\build-windows-cuda.cmd configure & if errorlevel 1 (exit /b 1) else (exit /b 0)"
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed with exit $LASTEXITCODE" }
+          & cmd.exe /c "call tierwise\scripts\ci\build-windows-cuda.cmd build & if errorlevel 1 (exit /b 1) else (exit /b 0)"
+          if ($LASTEXITCODE -ne 0) { throw "cmake --build failed with exit $LASTEXITCODE" }
       - name: Package Windows CUDA zip
         shell: pwsh
         run: |

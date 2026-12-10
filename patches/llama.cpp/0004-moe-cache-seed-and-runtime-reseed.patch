@@ -232,7 +232,7 @@ index f409514..93cf34d 100644
      return res;
  }
 +
-+bool llama_moe_cache_request_reseed(const char * path) {
++LLAMA_API bool llama_moe_cache_request_reseed(const char * path) {
 +    if (path == nullptr || path[0] == '\0') {
 +        return false;
 +    }
@@ -247,15 +247,24 @@ diff --git a/src/llama-moe-cache.h b/src/llama-moe-cache.h
 index e600a81..69dfa9b 100644
 --- a/src/llama-moe-cache.h
 +++ b/src/llama-moe-cache.h
-@@ -85,3 +85,8 @@ private:
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "ggml-backend.h"
++#include "llama.h"
+ 
+ #include <map>
+ #include <memory>
+@@ -85,3 +86,9 @@ private:
  };
  
  using llama_moe_cache_ptr = std::unique_ptr<llama_moe_cache>;
 +
 +// TierWiseAI: ask the live cache to re-read a "layer expert score" file on the
 +// next batch. Returns false when no cache has been constructed yet.
-+// This does not move tensors placed with -ot.
-+bool llama_moe_cache_request_reseed(const char * path);
++// This does not move tensors placed with -ot. LLAMA_API exports it from
++// llama.dll; llama-server-impl.dll calls it on Windows shared builds.
++LLAMA_API bool llama_moe_cache_request_reseed(const char * path);
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
 index 322e7d3..2033c0b 100644
 --- a/tools/server/server-context.cpp
