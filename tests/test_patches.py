@@ -35,10 +35,22 @@ def test_pin_and_series_exist():
     # b13104 is 36 lines above the old hunk locations in llama-moe-cache.cpp.
     seed = (PATCHES / "0004-moe-cache-seed-and-runtime-reseed.patch").read_text(encoding="utf-8")
     assert "@@ -867,6 +869,24 @@ struct moe_cache_pins {" in seed
+    assert '+#include "llama.h"' in seed
+    assert "+LLAMA_API bool llama_moe_cache_request_reseed(const char * path);" in seed
+    assert "+LLAMA_API bool llama_moe_cache_request_reseed(const char * path) {" in seed
+    windows_build = (ROOT / "scripts" / "ci" / "build-windows-cuda.cmd").read_text(encoding="utf-8")
+    assert "setlocal" not in windows_build
+    assert 'if /I "%~1"=="build" goto build' in windows_build
+    assert "cmake configure failed" in windows_build
+    assert "cmake --build failed" in windows_build
     apply_script = (ROOT / "scripts" / "apply_llama_patches.sh").read_text(encoding="utf-8")
     assert "UPSTREAM_REF" in apply_script
     assert "offset|fuzz|rejected" in apply_script
+    attrs = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert "*.cmd text eol=crlf" in attrs
     workflow = (ROOT / ".github" / "workflows" / "build-patched-llama.yml").read_text(encoding="utf-8")
+    assert 'throw "cmake configure failed with exit $LASTEXITCODE"' in workflow
+    assert 'throw "cmake --build failed with exit $LASTEXITCODE"' in workflow
     assert "workflow_dispatch" in workflow
     assert "publish_release" in workflow
     assert "release_tag" in workflow
