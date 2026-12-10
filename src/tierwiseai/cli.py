@@ -132,8 +132,8 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=None,
         help=(
-            "pack the hottest experts into this many MiB, including --vram-reserve-mib. "
-            "Overrides a fixed --hot-coverage."
+            "pack the hottest experts into this many MiB, after --vram-reserve-mib "
+            "and any draft reservation. Mutually exclusive with --hot-coverage."
         ),
     )
     repack.add_argument(
@@ -144,6 +144,24 @@ def main(argv: list[str] | None = None) -> int:
             "MiB held back for the KV cache and CUDA graph scratch (default 768). "
             "Counted in the VRAM budget and in estimated_gpu_mib."
         ),
+    )
+    repack.add_argument(
+        "--draft-model",
+        type=Path,
+        default=None,
+        help="draft GGUF. Header tensor bytes plus a KV/scratch margin are reserved",
+    )
+    repack.add_argument(
+        "--draft-vram-mib",
+        type=float,
+        default=None,
+        help="reserve this many MiB for a draft model instead of measuring --draft-model",
+    )
+    repack.add_argument(
+        "--draft-max",
+        type=int,
+        default=1,
+        help="speculative batch size for the cold-expert estimate only. Default 1 does not draft",
     )
     repack.add_argument("--report", type=Path, help="write the repack JSON summary to this path")
     repack.set_defaults(func=_cmd_repack)
@@ -584,8 +602,10 @@ def _apply_calibrated_args(plan: dict, hardware: dict, model, args: argparse.Nam
 
 
 def _cmd_repack(args: argparse.Namespace) -> int:
-    from tierwiseai.repack import repack_gguf
+    from tierwiseai.repack import _DRAFT_EXCLUSIVE, repack_gguf
 
+    if args.draft_model is not None and args.draft_vram_mib is not None:
+        raise UserFacingError(_DRAFT_EXCLUSIVE)
     if args.vram_budget_mib is not None and args.hot_coverage is not None:
         raise UserFacingError(
             "--vram-budget-mib and --hot-coverage are mutually exclusive. "
@@ -600,6 +620,9 @@ def _cmd_repack(args: argparse.Namespace) -> int:
         hot_coverage=hot_coverage,
         vram_budget_mib=args.vram_budget_mib,
         vram_reserve_mib=args.vram_reserve_mib,
+        draft_model=args.draft_model,
+        draft_vram_mib=args.draft_vram_mib,
+        draft_max=args.draft_max,
     )
     text = json_summary(report)
     if args.report:

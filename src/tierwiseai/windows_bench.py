@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+from tierwiseai.bench_summary import draft_invocation, draft_mode_label, parse_draft_acceptance
 from tierwiseai.heatmap import (
     HeatmapError,
     build_heatmap,
@@ -71,13 +72,17 @@ _DOMAIN_ROW_FIELDS = (
     "n_experts_total",
     "exit_code",
     "efficiency",
+    "draft_max",
+    "drafted",
+    "accepted",
+    "acceptance_rate",
 )
 # Patch 0003 loads hot/cold experts for qwen3moe. Patch 0005 does the same
 # for qwen4exp. build_moe_ffn already splits separate gate/up/down tensors.
 REPACK_ARCHITECTURES = frozenset({"qwen3moe", "qwen4exp"})
 # Highest zero-fallback coverage is tried first. bench.ps1 steps down this list.
 REPACK_COVERAGE_STEPS = (0.80, 0.75, 0.70, 0.65)
-_MODE_ORDER = {"stock": 0, "baseline-moe": 1, "tuned": 2, "repacked": 3}
+_MODE_ORDER = {"stock": 0, "baseline-moe": 1, "tuned": 2, "repacked": 3, "repacked-draft": 4}
 
 _PROMPT_TPS = re.compile(
     r"prompt eval time =.*?([\d.]+)\s+tokens per second",
@@ -509,6 +514,7 @@ def parse_llama_timings(text: str) -> dict:
         "host_fallback_seen": bool(_FALLBACK.search(body)),
         "allocation_failed": bool(_FIT_FAILURE.search(body)),
         "source": "llama-cli log",
+        **parse_draft_acceptance(body),
     }
 
 
@@ -596,6 +602,9 @@ def order_bench_rows(rows: list[dict]) -> list[dict]:
 
 
 def _mode_label(row: dict) -> str:
+    drafted = draft_mode_label(row)
+    if drafted:
+        return drafted
     mode = str(row.get("mode") or "")
     if mode != "repacked" or row.get("hot_coverage") is None:
         return mode
@@ -1328,6 +1337,9 @@ def render_summary(
         "The cost-model column is expert-read microseconds per token from TierWiseAI.",
         "Those are different units. A smaller microsecond estimate is not a tok/s prediction.",
         "A repacked row notes the hot-coverage percent that fit with zero host fallback.",
+        "A repacked-draft row is that same hot/cold GGUF plus a VRAM-resident draft model. "
+        "drafted, accepted, and acceptance_rate are copied from the llama-completion log when it prints them. "
+        "GPU telemetry uses the same 1 Hz sample windows as repacked.",
         "Avg W, peak temperature, and tok/W are 1 Hz GPU telemetry over that row's sample windows. "
         "An em dash means the logger was off or that window had no reading.",
         "",
@@ -1451,6 +1463,12 @@ def main(argv: list[str] | None = None) -> int:
     mct1.add_argument("--capture-root", required=True)
     mct1.add_argument("--model", required=True)
     mct1.add_argument("--domain", required=True)
+    draft = sub.add_parser("draft-invocation")
+    draft.add_argument("--help-file", required=True)
+    draft.add_argument("--draft-model", required=True)
+    draft.add_argument("--draft-max", type=int, required=True)
+    draft.add_argument("--gpu-layers", type=int, default=99)
+    draft.add_argument("--out", required=True)
     timings = sub.add_parser("summary")
     timings.add_argument("--rows", required=True)
     timings.add_argument("--patches", required=True)
@@ -1530,6 +1548,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "mct1-path":
         print(mct1_trace_path(args.capture_root, args.model, args.domain))
+        return 0
+    if args.cmd == "draft-invocation":
+        try:
+            payload = draft_invocation(
+                read_text(args.help_file),
+                args.draft_model,
+                args.draft_max,
+                gpu_layers=args.gpu_layers,
+            )
+        except ValueError as exc:
+            import sys
+
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        Path(args.out).write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return 0
     rows = read_json(args.rows)
     patches_doc = read_json(args.patches)

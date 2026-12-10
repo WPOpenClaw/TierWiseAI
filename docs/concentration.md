@@ -76,3 +76,12 @@ would pay by pinning the merged tensor.
 The MoE cache remains the mechanism for an unsplit tensor that lives in host
 RAM. `tierwise cache-seed` and `--moe-cache-seed` preload that cache.
 `scripts/moe-cache-tune.py` still sizes it from a trace.
+
+The cold tail is a CPU-RAM tier: llama.cpp runs `.weight.cold` from system
+memory, with no PCIe weight transfer. That is preferred over GPU host
+fallback, which streams the same bytes across the bus on every token.
+`tierwise plan` prints that comparison as a bandwidth estimate. A speculative
+verify of K tokens reads each participating expert once, so the CPU read per
+output token is 1/K. Drafting stays off unless you pass a draft model or MTP.
+The reservation of drafter bytes, and the batched verify, follow the shape of
+TensorFold's FITQ / DFlash2 path. That source is not copied.

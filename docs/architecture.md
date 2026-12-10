@@ -84,6 +84,14 @@ after static placement. `--moe-cache-cpu-share` is 0.5 when effective DRAM
 bandwidth exceeds the PCIe copy, otherwise 0. Both numbers are estimates.
 `scripts/moe-cache-tune.py` in llama.cpp is the measurement.
 
+Cold experts that `tierwise repack` splits into `.weight.cold` stay in CPU
+RAM. The plan compares that in-place DRAM read with a GPU host-fallback copy
+over PCIe. Neither number is a measured tok/s, and the comparison does not
+turn drafting on. With `--vram-budget-mib`, the draft model's header bytes
+(or `--draft-vram-mib`) are reserved before hot experts are packed. A
+speculative batch of K tokens amortizes the CPU read by K, because one verify
+reads each participating expert once.
+
 ## Profiles
 
 Task profile: `llama-imatrix -m model.gguf -f prompts.txt -o profile.gguf --output-format gguf --no-ppl`.

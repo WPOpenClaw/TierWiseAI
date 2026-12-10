@@ -12,6 +12,8 @@
 #   -RepackHotCoverage 0.80   first coverage; steps down 0.80, 0.75, 0.70, 0.65
 #   -RepackVramBudgetMiB 6144   pack experts into this VRAM budget; overrides -RepackHotCoverage
 #   -KeepRepacked  leave the temporary repacked GGUF on disk
+#   -DraftModel D:\draft.gguf   extra repacked-draft mode; reserved inside -RepackVramBudgetMiB
+#   -DraftMax 4   speculative tokens verified per batch. Default 4 when -DraftModel is set
 #   -NoTelemetry   do not start the 1 Hz nvidia-smi logger
 #   -PublishResults   copy the run into the git repo and push a results branch
 #   -NoPublishPrompt  do not ask to publish (non-interactive / CI)
@@ -30,6 +32,9 @@ $SkipRepack = $false
 $KeepRepacked = $false
 $RepackHotCoverage = "0.80"
 $RepackVramBudgetMiB = ""
+$DraftModel = ""
+$DraftMax = 0
+$DraftMaxSet = $false
 $NoTelemetry = $false
 $PublishResults = $false
 $NoPublishPrompt = $false
@@ -49,12 +54,18 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-KeepRepacked" { $KeepRepacked = $true }
         "-RepackHotCoverage" { $RepackHotCoverage = [string]$args[++$i] }
         "-RepackVramBudgetMiB" { $RepackVramBudgetMiB = [string]$args[++$i] }
+        "-DraftModel" { $DraftModel = [string]$args[++$i] }
+        "-DraftMax" { $DraftMax = [int]$args[++$i]; $DraftMaxSet = $true }
         "-NoTelemetry" { $NoTelemetry = $true }
         "-PublishResults" { $PublishResults = $true }
         "-NoPublishPrompt" { $NoPublishPrompt = $true }
     }
 }
 if ($Repeat -lt 1) { $Repeat = 1 }
+if (-not [string]::IsNullOrWhiteSpace($DraftModel)) {
+    if (-not $DraftMaxSet) { $DraftMax = 4 }
+    if ($DraftMax -lt 1) { throw "-DraftMax must be at least 1." }
+}
 $ErrorActionPreference = "Stop"
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 . (Join-Path $PSScriptRoot "json.ps1")
@@ -404,6 +415,23 @@ function Get-RepackArgv {
     return ,$argv.ToArray()
 }
 
+function Get-DraftInvocation {
+    param([string]$HelpPath, [string]$ModelPath, [int]$MaxDraft)
+    $out = Join-Path $results "draft-invocation.json"
+    & $py -m tierwiseai.windows_bench draft-invocation --help-file $HelpPath --draft-model $ModelPath --draft-max ([string]$MaxDraft) --out $out | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    return (Read-JsonFile $out)
+}
+
+function Get-KeptDraftRow {
+    param([string]$ModelName, [string]$PromptName)
+    $draftKey = "$ModelName|$PromptName|repacked-draft"
+    if ($previous.ContainsKey($draftKey)) {
+        return $previous[$draftKey]
+    }
+    return $null
+}
+
 function Read-LlamaSample {
     param($Measured, [string]$LogOut, [string]$LogErr, [string]$Combined, [string]$ParsedPath, [int]$Rep)
     $combinedText = ""
@@ -424,6 +452,9 @@ function Read-LlamaSample {
         exit_code = $Measured.Exit
         host_fallback_seen = [bool]$parsed.host_fallback_seen
         allocation_failed = [bool]$parsed.allocation_failed
+        drafted = $parsed.drafted
+        accepted = $parsed.accepted
+        acceptance_rate = $parsed.acceptance_rate
         started_local = $Measured.StartedLocal
         ended_local = $Measured.EndedLocal
     }
@@ -871,9 +902,40 @@ if ($Heatmap) {
 if ($SkipRepack) {
     $notes += "Repacked mode skipped (-SkipRepack)."
 } else {
+    $DraftActive = $false
+    $DraftExtra = @()
+    $ReserveDraft = $false
+    if (-not [string]::IsNullOrWhiteSpace($DraftModel)) {
+        if (-not (Test-Path -LiteralPath $DraftModel)) {
+            $notes += ("repacked-draft skipped: draft model was not found at {0}." -f $DraftModel)
+        } else {
+            $ReserveDraft = $true
+            $draftDoc = Get-DraftInvocation -HelpPath $helpPath -ModelPath $DraftModel -MaxDraft $DraftMax
+            if ($null -eq $draftDoc) {
+                $notes += "repacked-draft skipped: draft-invocation failed."
+            } else {
+                $supported = $false
+                if ($null -ne $draftDoc.supported) { $supported = [bool]$draftDoc.supported }
+                if ($supported) {
+                    $DraftActive = $true
+                    $DraftExtra = @(Expand-JsonValue $draftDoc.argv)
+                    $notes += ("repacked-draft runs after repacked. Draft max is {0}. Flags come from the runner --help, and an unlisted flag is not passed." -f $DraftMax)
+                    $omit = [string]$draftDoc.omitted_note
+                    if (-not [string]::IsNullOrWhiteSpace($omit)) { $notes += $omit }
+                } else {
+                    $why = [string]$draftDoc.reason
+                    if ([string]::IsNullOrWhiteSpace($why)) { $why = "runner --help has no draft-model flag" }
+                    $notes += ("repacked-draft skipped: {0}" -f $why)
+                    if (-not [string]::IsNullOrWhiteSpace($RepackVramBudgetMiB)) {
+                        $notes += "tierwise repack still reserves the draft model because -RepackVramBudgetMiB is set."
+                    }
+                }
+            }
+        }
+    }
     $budgetMode = -not [string]::IsNullOrWhiteSpace($RepackVramBudgetMiB)
     if ($budgetMode) {
-        $notes += "Repacked mode runs after heatmap capture. It requires patched_capabilities.hot_cold_tensors and architecture qwen3moe (Patch 0003) or qwen4exp (Patch 0005). olmoe and other architectures are skipped with a reason. -RepackVramBudgetMiB $RepackVramBudgetMiB overrides -RepackHotCoverage and packs experts into that budget, including the KV and CUDA reserve. A split GGUF whose sibling shard is beside the source is passed with --ple. LLAMA_GPU_NO_HOST_FALLBACK=1 is set only for these runs."
+        $notes += "Repacked mode runs after heatmap capture. It requires patched_capabilities.hot_cold_tensors and architecture qwen3moe (Patch 0003) or qwen4exp (Patch 0005). olmoe and other architectures are skipped with a reason. -RepackVramBudgetMiB $RepackVramBudgetMiB overrides -RepackHotCoverage and packs experts into that budget, including the KV and CUDA reserve. A draft model passed with -DraftModel is reserved before hot experts. A split GGUF whose sibling shard is beside the source is passed with --ple. LLAMA_GPU_NO_HOST_FALLBACK=1 is set only for these runs."
     } else {
         $notes += "Repacked mode runs after heatmap capture. It requires patched_capabilities.hot_cold_tensors and architecture qwen3moe (Patch 0003) or qwen4exp (Patch 0005). olmoe and other architectures are skipped with a reason. Coverage starts at $RepackHotCoverage and steps down through 0.80, 0.75, 0.70, 0.65 when the load reports GGML_GPU_HOST_FALLBACK, failed to allocate, or out of memory. LLAMA_GPU_NO_HOST_FALLBACK=1 is set only for these runs."
     }
@@ -931,6 +993,8 @@ if ($SkipRepack) {
                     if ($previous.ContainsKey($key)) {
                         Write-Host ("repack [{0}/{1}] skip {2} {3} (already completed; pass -Force to redo)" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
                         $rows += $previous[$key]
+                        $keptDraft = Get-KeptDraftRow -ModelName $modelName -PromptName $prompt.Name
+                        if ($null -ne $keptDraft) { $rows += $keptDraft }
                         Write-ResultFile $rows $rowsPath
                         continue
                     }
@@ -966,6 +1030,8 @@ if ($SkipRepack) {
                 if ($previous.ContainsKey($key)) {
                     Write-Host ("repack [{0}/{1}] skip {2} {3} (already completed; pass -Force to redo)" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
                     $rows += $previous[$key]
+                    $keptDraft = Get-KeptDraftRow -ModelName $modelName -PromptName $prompt.Name
+                    if ($null -ne $keptDraft) { $rows += $keptDraft }
                     Write-ResultFile $rows $rowsPath
                     continue
                 }
@@ -1039,12 +1105,30 @@ if ($SkipRepack) {
                 $commandText = ""
                 $argvKept = @()
                 $measured = $null
+                $draftSamples = @()
+                $draftRan = $false
+                $draftCommandText = ""
+                $draftArgvKept = @()
+                $draftTimeout = $false
+                $draftHard = $false
+                $draftFallback = $false
                 try {
                     foreach ($cov in $coverages) {
                         Clear-RepackedGguf -Path $tmpGguf -Always
                         if ($budgetMode) {
                             $covText = Format-InvariantNumber ([double]$RepackVramBudgetMiB)
-                            & $py -m tierwiseai repack --model $modelPath --profile $profilePath --vram-budget-mib $covText --report $reportPath -o $tmpGguf
+                            $repackCmd = @(
+                                "-m", "tierwiseai", "repack",
+                                "--model", $modelPath,
+                                "--profile", $profilePath,
+                                "--vram-budget-mib", $covText,
+                                "--report", $reportPath,
+                                "-o", $tmpGguf
+                            )
+                            if ($ReserveDraft) {
+                                $repackCmd += @("--draft-model", $DraftModel)
+                            }
+                            & $py @repackCmd
                         } else {
                             $covText = Format-InvariantNumber ([double]$cov)
                             & $py -m tierwiseai repack --model $modelPath --profile $profilePath --hot-coverage $covText --report $reportPath -o $tmpGguf
@@ -1135,6 +1219,38 @@ if ($SkipRepack) {
                             $samples += $sample
                         }
                     }
+                    if ($fit -and $DraftActive) {
+                        $draftList = New-Object System.Collections.Generic.List[string]
+                        foreach ($part in $argvKept) { [void]$draftList.Add([string]$part) }
+                        foreach ($part in $DraftExtra) { [void]$draftList.Add([string]$part) }
+                        $draftArgvKept = $draftList.ToArray()
+                        $draftQuoted = @()
+                        foreach ($part in $draftArgvKept) { $draftQuoted += (Format-ProcessArgument ([string]$part)) }
+                        $draftCommandText = $draftQuoted -join " "
+                        $draftRan = $true
+                        for ($rep = 1; $rep -le $Repeat; $rep++) {
+                            $logOut = Join-Path $results ("log-repacked-draft-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".out.txt")
+                            $logErr = Join-Path $results ("log-repacked-draft-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".err.txt")
+                            $combined = Join-Path $results ("combined-repacked-draft-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".txt")
+                            $parsedPath = Join-Path $results ("parsed-repacked-draft-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".json")
+                            $repLabel = "repacked-draft {0} {1} repeat {2}/{3}" -f $modelName, $prompt.Name, $rep, $Repeat
+                            $env:LLAMA_GPU_NO_HOST_FALLBACK = "1"
+                            try {
+                                $measured = Invoke-Llama $draftArgvKept $logOut $logErr $repackIndex $repackTotal $repLabel $overallStart $finishedWalls
+                            } finally {
+                                Remove-Item Env:\LLAMA_GPU_NO_HOST_FALLBACK -ErrorAction SilentlyContinue
+                            }
+                            $sample = Read-LlamaSample $measured $logOut $logErr $combined $parsedPath $rep
+                            if ($null -eq $sample) {
+                                $draftHard = $true
+                                continue
+                            }
+                            if ($measured.TimedOut) { $draftTimeout = $true }
+                            elseif ($null -ne $measured.Exit -and [string]$measured.Exit -ne "0") { $draftHard = $true }
+                            if ($sample.host_fallback_seen -or $sample.allocation_failed) { $draftFallback = $true }
+                            $draftSamples += $sample
+                        }
+                    }
                 } finally {
                     if ($fit) { Clear-RepackedGguf -Path $tmpGguf }
                     else { Clear-RepackedGguf -Path $tmpGguf -Always }
@@ -1199,6 +1315,78 @@ if ($SkipRepack) {
                 }
                 $rows += $row
                 if ($status -eq "ok" -and $null -ne $medianWall) { [void]$finishedWalls.Add([double]$medianWall) }
+                if ($draftRan) {
+                    $draftStatus = "ok"
+                    if ($draftTimeout) {
+                        $draftStatus = "timeout"
+                        $notes += ("repacked-draft {0} {1} timeout after {2} s. The process tree was killed." -f $modelName, $prompt.Name, $RunTimeoutSec)
+                    } elseif ($draftHard) {
+                        $draftStatus = "error"
+                    } elseif ($draftSamples.Count -eq 0) {
+                        $draftStatus = "error"
+                    }
+                    $dWall = $null
+                    $dVram = $null
+                    $dLoad = $null
+                    $dCompute = $null
+                    $dPrompt = $null
+                    $dGen = $null
+                    $dExit = $null
+                    $dDrafted = $null
+                    $dAccepted = $null
+                    $dRate = $null
+                    if ($draftSamples.Count -gt 0) {
+                        $dWall = Get-Median @($draftSamples | ForEach-Object { $_.wall_s })
+                        $dVram = Get-Median @($draftSamples | ForEach-Object { $_.vram_peak_mib })
+                        $dLoad = Get-Median @($draftSamples | ForEach-Object { $_.load_s })
+                        $dCompute = Get-Median @($draftSamples | ForEach-Object { $_.compute_s })
+                        $dPrompt = Get-Median @($draftSamples | ForEach-Object { $_.prompt_tokens_per_second })
+                        $dGen = Get-Median @($draftSamples | ForEach-Object { $_.gen_tokens_per_second })
+                        $dDrafted = Get-Median @($draftSamples | ForEach-Object { $_.drafted })
+                        $dAccepted = Get-Median @($draftSamples | ForEach-Object { $_.accepted })
+                        $dRate = Get-Median @($draftSamples | ForEach-Object { $_.acceptance_rate })
+                        if ($null -ne $dDrafted -and $null -ne $dAccepted -and [double]$dDrafted -gt 0) {
+                            $dRate = [double]$dAccepted / [double]$dDrafted
+                        }
+                        $dExit = $draftSamples[-1].exit_code
+                    }
+                    $dSpill = $false
+                    if ($null -ne $dVram -and $dVram -gt 0 -and $fileBytes -gt ($dVram * 1MB * 1.2)) { $dSpill = $true }
+                    $draftRow = [pscustomobject]@{
+                        model = $modelName
+                        prompt_name = $prompt.Name
+                        mode = "repacked-draft"
+                        status = $draftStatus
+                        wall_s = $dWall
+                        load_s = $dLoad
+                        compute_s = $dCompute
+                        prompt_tokens_per_second = $dPrompt
+                        gen_tokens_per_second = $dGen
+                        vram_peak_mib = $dVram
+                        host_fallback_seen = $draftFallback
+                        spill_inferred = $dSpill
+                        expert_us_estimate = $null
+                        hot_coverage = $usedCoverage
+                        n_hot_total = $nHot
+                        n_experts_total = $nExp
+                        exit_code = $dExit
+                        model_bytes = $fileBytes
+                        runner = $runner
+                        command = $draftCommandText
+                        argv = @($draftArgvKept)
+                        samples = @($draftSamples)
+                        draft_max = $DraftMax
+                        drafted = $dDrafted
+                        accepted = $dAccepted
+                        acceptance_rate = $dRate
+                    }
+                    if ($draftStatus -eq "ok") {
+                        $draftRow | Add-Member -NotePropertyName n_predict -NotePropertyValue $NPredict
+                        $draftRow | Add-Member -NotePropertyName repeats -NotePropertyValue $Repeat
+                    }
+                    $rows += $draftRow
+                    if ($draftStatus -eq "ok" -and $null -ne $dWall) { [void]$finishedWalls.Add([double]$dWall) }
+                }
                 Write-ResultFile $rows $rowsPath
             }
         }
