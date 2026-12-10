@@ -11,6 +11,7 @@
 #   -SkipRepack    do not build or time a hot/cold GGUF
 #   -RepackHotCoverage 0.80   first coverage; steps down 0.80, 0.75, 0.70, 0.65
 #   -KeepRepacked  leave the temporary repacked GGUF on disk
+#   -NoTelemetry   do not start the 1 Hz nvidia-smi logger
 param()
 $Root = "E:\TierWise"
 $NPredict = 512
@@ -25,6 +26,7 @@ $SkipHeatmap = $false
 $SkipRepack = $false
 $KeepRepacked = $false
 $RepackHotCoverage = "0.80"
+$NoTelemetry = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" { $Root = [string]$args[++$i] }
@@ -40,6 +42,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-SkipRepack" { $SkipRepack = $true }
         "-KeepRepacked" { $KeepRepacked = $true }
         "-RepackHotCoverage" { $RepackHotCoverage = [string]$args[++$i] }
+        "-NoTelemetry" { $NoTelemetry = $true }
     }
 }
 if ($Repeat -lt 1) { $Repeat = 1 }
@@ -73,6 +76,29 @@ function Write-Utf8NoBom([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, $utf8)
 }
 
+function Get-LocalClock {
+    # Literal separators. .NET would otherwise swap "/" and ":" for the culture.
+    return Get-Date -Format "yyyy'/'MM'/'dd HH':'mm':'ss'.'fff"
+}
+
+function Close-GpuTelemetry($Proc) {
+    if ($null -eq $Proc) { return }
+    try {
+        if (-not $Proc.HasExited) {
+            & taskkill.exe /PID $Proc.Id /T /F 2>$null | Out-Null
+        }
+    } catch {
+        Write-Verbose $_.Exception.Message
+    }
+    try {
+        if (-not $Proc.HasExited) { $Proc.Kill() }
+    } catch {
+        Write-Verbose $_.Exception.Message
+    }
+    try { [void]$Proc.WaitForExit(5000) } catch { Write-Verbose $_.Exception.Message }
+    try { $Proc.Dispose() } catch { Write-Verbose $_.Exception.Message }
+}
+
 function Save-NativeExeOutput([string]$Exe, [string]$Arguments, [string]$OutFile) {
     # cmd.exe redirection writes the process bytes. PowerShell 5.1 `*>` writes UTF-16LE.
     $cmdLine = '"{0}" {1} > "{2}" 2>&1' -f $Exe, $Arguments, $OutFile
@@ -90,6 +116,24 @@ if (-not $binaries) { throw "No llama-*.exe under $Root\llama. Run setup.ps1." }
 
 $results = Join-Path $Root "results"
 New-Item -ItemType Directory -Force -Path $results | Out-Null
+$telemetryProc = $null
+$telemetryCsv = Join-Path $results "gpu-telemetry.csv"
+$telemetryMetaPath = Join-Path $results "telemetry.json"
+$telemetryEnabled = $false
+try { # gpu-telemetry
+if (-not $NoTelemetry) {
+    $telemetryErr = Join-Path $results "gpu-telemetry.err.txt"
+    if (Test-Path -LiteralPath $telemetryCsv) {
+        Remove-Item -LiteralPath $telemetryCsv -Force
+    }
+    # One string. PowerShell 5.1 splits a literal ArgumentList on commas.
+    $telemetryArgs = "--query-gpu=timestamp,power.draw,temperature.gpu,fan.speed,clocks.sm,utilization.gpu,memory.used --format=csv,noheader,nounits -l 1"
+    $telemetryProc = Start-Process -FilePath $smi -ArgumentList $telemetryArgs -RedirectStandardOutput $telemetryCsv -RedirectStandardError $telemetryErr -NoNewWindow -PassThru
+    $telemetryEnabled = $true
+    Write-Host "GPU telemetry: $smi at 1 Hz -> $telemetryCsv"
+} else {
+    Write-Host "GPU telemetry disabled (-NoTelemetry)."
+}
 $hardware = Join-Path $results "hardware.json"
 & $py -m tierwiseai probe -o $hardware
 if ($LASTEXITCODE -ne 0) { throw "tierwise probe failed with exit $LASTEXITCODE" }
@@ -193,6 +237,8 @@ function Invoke-Llama(
     $p.StartInfo.RedirectStandardError = $true
     $p.StartInfo.RedirectStandardInput = $true
     $p.StartInfo.WorkingDirectory = Split-Path $exe
+    # nvidia-smi stamps local time. Record the same clock around this process.
+    $startedLocal = Get-LocalClock
     [void]$p.Start()
     # EOF on stdin. Conversation mode must not block on the next turn.
     $p.StandardInput.Close()
@@ -243,10 +289,19 @@ function Invoke-Llama(
     Write-Host ("[{0}/{1}] {2}  done {3}  {4}" -f $Index, $Total, $Label, (Format-Elapsed ((Get-Date) - $runStart)), $finalHint)
     Write-Utf8NoBom $LogOut $outText
     Write-Utf8NoBom $LogErr $errText
+    $endedLocal = Get-LocalClock
     $wall = [Math]::Round(((Get-Date) - $runStart).TotalSeconds, 1)
     $exit = $null
     try { $exit = $p.ExitCode } catch { Write-Verbose $_.Exception.Message }
-    return @{ Exit = $exit; Peak = $peak; TimedOut = $timedOut; Wall = $wall; ErrText = $errText }
+    return @{
+        Exit = $exit
+        Peak = $peak
+        TimedOut = $timedOut
+        Wall = $wall
+        ErrText = $errText
+        StartedLocal = $startedLocal
+        EndedLocal = $endedLocal
+    }
 }
 
 function Test-CompletedRow($row) {
@@ -325,6 +380,8 @@ function Read-LlamaSample {
         exit_code = $Measured.Exit
         host_fallback_seen = [bool]$parsed.host_fallback_seen
         allocation_failed = [bool]$parsed.allocation_failed
+        started_local = $Measured.StartedLocal
+        ended_local = $Measured.EndedLocal
     }
     if ($null -ne $Measured.Exit -and [string]$Measured.Exit -ne "0") {
         $tailLines = Get-StderrTail -Text ([string]$Measured.ErrText)
@@ -523,6 +580,8 @@ foreach ($job in $planned) {
             vram_peak_mib = $measured.Peak
             exit_code = $measured.Exit
             host_fallback_seen = [bool]$parsed.host_fallback_seen
+            started_local = $measured.StartedLocal
+            ended_local = $measured.EndedLocal
         }
         # Non-zero exit only. A missing exit code is not recorded as a tail.
         if ($null -ne $measured.Exit -and [string]$measured.Exit -ne "0") {
@@ -1085,8 +1144,28 @@ $notes += "spill_inferred means the GGUF is larger than the sampled VRAM peak, s
 $notes += "Completed runs are skipped on the next bench unless -Force. A timeout is not completed and will be tried again."
 $notes += "Each reported tok/s, wall time, and VRAM peak is the median of $Repeat repeats. samples[] keeps every repeat. command is the argv that was run."
 $notes += "baseline-moe is -ngl 99 with --n-cpu-moe N when this binary lists that flag. N is the smallest count of leading expert layers kept on CPU so the rest fit in free VRAM after the planner margin. If --n-cpu-moe is absent, experts are pinned with -ot."
+if ($telemetryEnabled) {
+    $notes += "GPU telemetry is one nvidia-smi process at 1 Hz (power, temperature, fan, SM clock, utilization, memory). Fan is often [N/A] on laptop GPUs. tok/W is gen tok/s divided by average watts. J/token is average watts divided by gen tok/s. An em dash in RESULTS.md means that window had no reading."
+} else {
+    $notes += "GPU telemetry was disabled with -NoTelemetry."
+}
 $notesPath = Join-Path $results "notes.json"
 Write-Utf8NoBom $notesPath ($notes | ConvertTo-Json)
+Close-GpuTelemetry $telemetryProc
+$telemetryProc = $null
+$summarizeArgs = @(
+    "-m", "tierwiseai.telemetry", "summarize",
+    "--rows", $rowsPath,
+    "--out", $rowsPath,
+    "--meta-out", $telemetryMetaPath
+)
+if ($telemetryEnabled) {
+    $summarizeArgs += @("--csv", $telemetryCsv, "--csv-label", $telemetryCsv)
+} else {
+    $summarizeArgs += "--disabled"
+}
+& $py @summarizeArgs
+if ($LASTEXITCODE -ne 0) { throw "telemetry summarize failed with exit $LASTEXITCODE" }
 $mdPath = Join-Path $results "RESULTS.md"
 $jsonPath = Join-Path $results "RESULTS.json"
 $repoCommit = ""
@@ -1110,6 +1189,7 @@ $summaryArgs = @(
     "--list-file", $listPath,
     "--domains", ($domainNames -join ","),
     "--trace-dir", $results,
+    "--telemetry", $telemetryMetaPath,
     "--out-md", $mdPath,
     "--out-json", $jsonPath
 )
@@ -1127,3 +1207,6 @@ if ($LASTEXITCODE -ne 0) { throw "summary failed with exit $LASTEXITCODE" }
 Get-Content -Raw -Encoding UTF8 $mdPath
 Write-Host ""
 Write-Host "Paste back $mdPath and $jsonPath"
+} finally { # gpu-telemetry
+    Close-GpuTelemetry $telemetryProc
+}
