@@ -12,11 +12,11 @@ See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md),
 and the file map [INDEX.md](INDEX.md).
 The verified RTX 3060 Laptop 3-way numbers are in
 [docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md).
-The later five-domain run (same laptop, `main` with PR #15) is the
-**[Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/)**.
-The same page, fully offline, is
+The 2026-12-10 seven-domain run (AA suite, repacked mode, and the 1 Hz GPU log) is the offline report
 [docs/benchmark-report.html](docs/benchmark-report.html)
-(open that file directly from the repo; it does not need a network).
+(open that file directly; it does not need a network).
+The earlier five-domain page remains
+[the interactive 5-domain report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).
 The technical whitepaper is [docs/WHITEPAPER.md](docs/WHITEPAPER.md).
 It keeps measured laptop tokens/s, cost-model microseconds, and the
 unbenchmarked EPYC + R9700 target in separate labels.
