@@ -118,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     repack.add_argument("--profile", type=Path, required=True)
     repack.add_argument("-o", "--output", type=Path, required=True)
     repack.add_argument("--hot-coverage", type=float, default=0.80)
+    repack.add_argument("--report", type=Path, help="write the repack JSON summary to this path")
     repack.set_defaults(func=_cmd_repack)
 
     seed = sub.add_parser("cache-seed", help="write a MoE cache seed file from a profile")
@@ -132,9 +133,16 @@ def main(argv: list[str] | None = None) -> int:
     task.add_argument(
         "--prompts",
         help=(
-            "named pack (physics, code, agentic_tools, sysadmin_devops, "
-            "long_context_rag, writing_general) or a path to a prompt file"
+            "AA suite id (coding, math, science, agentic, reasoning, "
+            "terminal_sysadmin, writing), a legacy pack name, a custom stem, "
+            "or a path to a prompt file"
         ),
+    )
+    task.add_argument(
+        "--prompt-dir",
+        type=Path,
+        action="append",
+        help="extra folder of .txt prompt files. The file stem is the domain id.",
     )
     task.add_argument("--imatrix", type=Path)
     task.add_argument("--trace", type=Path)
@@ -143,6 +151,16 @@ def main(argv: list[str] | None = None) -> int:
     task.add_argument("--name", default="task")
     task.add_argument("-o", "--output", type=Path)
     task.set_defaults(func=_cmd_profile_task)
+
+    prompts_cmd = sub.add_parser("prompts", help="list the AA domain suite and custom prompt files")
+    prompts_cmd.add_argument(
+        "--prompt-dir",
+        type=Path,
+        action="append",
+        help="extra folder of .txt prompt files to list beside the AA suite",
+    )
+    prompts_cmd.add_argument("--json", action="store_true")
+    prompts_cmd.set_defaults(func=_cmd_prompts)
 
     learn = prof_sub.add_parser("learn", help="EMA counters and an idle replan proposal")
     learn.add_argument("--trace", type=Path, required=True)
@@ -513,7 +531,10 @@ def _cmd_repack(args: argparse.Namespace) -> int:
 
     profile = load_profile(args.profile)
     report = repack_gguf(args.model, args.output, profile, hot_coverage=args.hot_coverage)
-    print(json_summary(report))
+    text = json_summary(report)
+    if args.report:
+        args.report.write_text(text + "\n", encoding="utf-8")
+    print(text)
     return 0
 
 
@@ -545,7 +566,7 @@ def _cmd_profile_task(args: argparse.Namespace) -> int:
     elif args.trace:
         profile = profile_from_trace(args.trace, name=args.name)
     else:
-        prompts = _resolve_prompts(args.prompts or "physics")
+        prompts = _resolve_prompts(args.prompts or "physics", getattr(args, "prompt_dir", None))
         model = str(args.model or "model.gguf")
         output = str(args.output or "profile.gguf")
         argv = imatrix_command(args.llama_imatrix, model, str(prompts), output)
@@ -893,10 +914,41 @@ def _cmd_heatmap_export(args: argparse.Namespace) -> int:
     return 0
 
 
-def _resolve_prompts(name: str) -> Path:
+def _resolve_prompts(name: str, extra_dirs: list[Path] | None = None) -> Path:
     from tierwiseai.prompt_packs import resolve_prompt_name
 
-    return resolve_prompt_name(name)
+    return resolve_prompt_name(name, extra_dirs=extra_dirs)
+
+
+def _cmd_prompts(args: argparse.Namespace) -> int:
+    from tierwiseai.prompt_packs import (
+        DOMAIN_CATALOG_NOTE,
+        domain_record,
+        list_prompt_packs,
+    )
+
+    packs = list_prompt_packs(extra_dirs=args.prompt_dir, include_shipped_custom=True)
+    rows = []
+    for pack in packs:
+        rec = domain_record(pack.name) or {}
+        rows.append(
+            {
+                "id": pack.name,
+                "path": str(pack.path),
+                "source": pack.source,
+                "aa_category": rec.get("aa_category") or "",
+                "aa_benchmark_family": rec.get("aa_benchmark_family") or "",
+                "aa_taxonomy_reference": bool(rec.get("aa_taxonomy_reference")),
+            }
+        )
+    if args.json:
+        print(json_summary({"note": DOMAIN_CATALOG_NOTE, "prompts": rows}))
+        return 0
+    print(DOMAIN_CATALOG_NOTE)
+    for row in rows:
+        family = row["aa_benchmark_family"] or "-"
+        print(f"{row['id']}\t{row['source']}\t{row['aa_category'] or '-'}\t{family}\t{row['path']}")
+    return 0
 
 
 def json_summary(obj: dict) -> str:

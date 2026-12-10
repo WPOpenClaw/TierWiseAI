@@ -41,7 +41,7 @@ Documentation = "https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cach
 where = ["src"]
 
 [tool.setuptools.package-data]
-tierwiseai = ["data/*", "prompts/*"]
+tierwiseai = ["data/*", "prompts/*", "prompts/custom/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

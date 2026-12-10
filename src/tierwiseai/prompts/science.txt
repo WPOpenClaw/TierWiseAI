@@ -1,0 +1,10 @@
+Explain how a damped harmonic oscillator loses energy, and write the equation of motion for weak damping.
+A satellite is in a circular low Earth orbit. What changes if drag removes a little orbital energy?
+Derive the capacitance of a parallel-plate capacitor with plate area A and separation d, ignoring fringing.
+Why does the speed of sound in an ideal gas depend on temperature but not on pressure, at fixed temperature ratio gamma?
+A photon scatters off a free electron at rest. Which quantities are conserved, and what is that process called?
+Estimate the Reynolds number of water flowing at 2 m/s through a 5 cm pipe, and say whether the estimate suggests laminar or turbulent flow.
+In a two-slit experiment with electrons, what arrives at the screen one particle at a time, and what builds the interference pattern?
+A transformer steps 240 V down to 12 V. If the primary has 600 turns, how many turns does the ideal secondary have?
+A closed flask holds nitrogen and hydrogen over an iron catalyst. What does Le Chatelier's principle say if the pressure is increased at constant temperature, and which compound is favored?
+A cell membrane is selectively permeable. Why can a small nonpolar molecule cross faster than a charged ion of similar mass? Name the driving difference in one sentence.

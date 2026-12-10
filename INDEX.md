@@ -21,7 +21,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/planner.py`](src/tierwiseai/planner.py) — `build_plan`, `build_argv`, `demote_coldest`, `choose_auto_kv`.
 - [`src/tierwiseai/probe.py`](src/tierwiseai/probe.py) — `probe_live`, `probe_mock`, `assemble`, `fingerprint`, `parse_nvidia_smi_csv`, `laptop_3060_snapshot`.
 - [`src/tierwiseai/profile.py`](src/tierwiseai/profile.py) — `Profile`, `empty_profile`, `load_profile`, `save_profile`, `mock_profile`.
-- [`src/tierwiseai/prompt_packs.py`](src/tierwiseai/prompt_packs.py) — `PROMPT_PACKS`, `resolve_prompt_name`.
+- [`src/tierwiseai/prompt_packs.py`](src/tierwiseai/prompt_packs.py) — `PROMPT_PACKS`, `resolve_prompt_name`, custom prompt folders.
 - [`src/tierwiseai/repack.py`](src/tierwiseai/repack.py) — `repack_gguf`, `write_cache_seed`, `expert_order`.
 - [`src/tierwiseai/specs.py`](src/tierwiseai/specs.py) — `load_specs`, `match_gpu`, `match_hardware`, `match_memory`.
 - [`src/tierwiseai/textio.py`](src/tierwiseai/textio.py) — `decode_tool_output`, `read_text`, `read_json` (UTF-16 and UTF-8 BOM).
@@ -33,12 +33,21 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 
 ## Prompt packs
 
-- [`src/tierwiseai/prompts/physics.txt`](src/tierwiseai/prompts/physics.txt) — short physics questions.
-- [`src/tierwiseai/prompts/code.txt`](src/tierwiseai/prompts/code.txt) — short code and SQL questions.
-- [`src/tierwiseai/prompts/agentic_tools.txt`](src/tierwiseai/prompts/agentic_tools.txt) — JSON tool calls, schema adherence, multi-step plans.
-- [`src/tierwiseai/prompts/sysadmin_devops.txt`](src/tierwiseai/prompts/sysadmin_devops.txt) — Bash, PowerShell, YAML, SQL, GPU, PCIe, ROCm, CUDA.
-- [`src/tierwiseai/prompts/long_context_rag.txt`](src/tierwiseai/prompts/long_context_rag.txt) — long synthetic packet for prefill and exact-fact extraction.
-- [`src/tierwiseai/prompts/writing_general.txt`](src/tierwiseai/prompts/writing_general.txt) — technical prose drafting and editing.
+The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_sysadmin`, and `writing`. Labels live in [`src/tierwiseai/prompts/domains.json`](src/tierwiseai/prompts/domains.json) and are an upstream taxonomy reference only. They are not AA scores. Legacy packs still resolve. Drop extra `.txt` files in [`src/tierwiseai/prompts/custom/`](src/tierwiseai/prompts/custom/) or pass `--prompt-dir` / `-CustomPromptsDir`.
+
+- [`src/tierwiseai/prompts/coding.txt`](src/tierwiseai/prompts/coding.txt) — software engineering, algorithms, debugging.
+- [`src/tierwiseai/prompts/math.txt`](src/tierwiseai/prompts/math.txt) — proofs, symbolic math, competition-style problems.
+- [`src/tierwiseai/prompts/science.txt`](src/tierwiseai/prompts/science.txt) — physics, chemistry, biology, scientific reasoning.
+- [`src/tierwiseai/prompts/agentic.txt`](src/tierwiseai/prompts/agentic.txt) — JSON tool calls, schemas, multi-step plans.
+- [`src/tierwiseai/prompts/reasoning.txt`](src/tierwiseai/prompts/reasoning.txt) — logic and multi-constraint problems.
+- [`src/tierwiseai/prompts/terminal_sysadmin.txt`](src/tierwiseai/prompts/terminal_sysadmin.txt) — Bash, PowerShell, SQL, GPU, PCIe.
+- [`src/tierwiseai/prompts/writing.txt`](src/tierwiseai/prompts/writing.txt) — technical prose drafting and editing.
+- [`src/tierwiseai/prompts/physics.txt`](src/tierwiseai/prompts/physics.txt) — legacy physics questions.
+- [`src/tierwiseai/prompts/code.txt`](src/tierwiseai/prompts/code.txt) — legacy code and SQL questions.
+- [`src/tierwiseai/prompts/agentic_tools.txt`](src/tierwiseai/prompts/agentic_tools.txt) — legacy JSON tool calls.
+- [`src/tierwiseai/prompts/sysadmin_devops.txt`](src/tierwiseai/prompts/sysadmin_devops.txt) — legacy shell and GPU checks.
+- [`src/tierwiseai/prompts/long_context_rag.txt`](src/tierwiseai/prompts/long_context_rag.txt) — legacy long synthetic packet.
+- [`src/tierwiseai/prompts/writing_general.txt`](src/tierwiseai/prompts/writing_general.txt) — legacy technical prose.
 
 ## CLI (`tierwise`)
 
@@ -46,7 +55,8 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - `specs match` — match a probe to `specs.yaml` (`cli._cmd_specs`).
 - `calibrate` — bandwidth fixture, or `calibrate_flags` when `--model` is set (`cli._cmd_calibrate`).
 - `inspect` — GGUF expert summary (`cli._cmd_inspect`).
-- `repack` — hot/cold GGUF split (`cli._cmd_repack`).
+- `repack` — hot/cold GGUF split (`cli._cmd_repack`). `--report` writes the JSON summary.
+- `prompts` — list the AA suite and custom prompt files (`cli._cmd_prompts`).
 - `cache-seed` — MoE cache seed from a profile (`cli._cmd_seed`).
 - `profile task` — imatrix command, imatrix import, or MCT1 import (`cli._cmd_profile_task`).
 - `profile learn` — EMA window and idle replan proposal (`cli._cmd_learn`).

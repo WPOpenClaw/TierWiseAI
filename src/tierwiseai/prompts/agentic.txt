@@ -1,0 +1,6 @@
+Return only a JSON object matching {"type":"object","additionalProperties":false,"required":["tool","arguments"],"properties":{"tool":{"type":"string"},"arguments":{"type":"object"}}}. Call read_file with path /var/log/hermes/agent.log. Do not add keys.
+The tool schema requires timeout_ms as an integer and path as a string, and additionalProperties is false. Show one JSON call for path /etc/hermes/tools.json and timeout_ms 1500, then list the required fields.
+Plan three tools in order as a JSON object {"steps":[{"tool":"","arguments":{},"purpose":""}]}. The steps are list_dir on /var/log/hermes, read_file on the newest log that list_dir returns, and then write_file of a one-paragraph summary. Use $step1.path as the path the second step reads. Do not claim the tools ran.
+The only registered tools are search and read_file. The user asks to delete /tmp/cache. Return JSON {"error":"tool_unavailable","available":["search","read_file"]} and do not invent a delete tool.
+A schema enum for mode is ["plan","apply"] and additionalProperties is false. The user asked to plan, not apply. Emit {"tool":"workspace","arguments":{"mode":"plan","path":"/workspace/hermes"}}.
+Two calls depend on each other. The first is search with query "moe cache seed". The second is read_file and must take its path from $step1.path. Return a JSON steps array and nothing else.

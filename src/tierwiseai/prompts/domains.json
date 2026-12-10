@@ -1,0 +1,123 @@
+{
+  "schema": "tierwiseai.domains.v1",
+  "note": "aa_category and aa_benchmark_family name the public Artificial Analysis capability taxonomy. They are an upstream reference only. This file stores no AA scores, ratings, or measurements.",
+  "domains": [
+    {
+      "id": "coding",
+      "role": "suite",
+      "aa_category": "Coding",
+      "aa_benchmark_family": "LiveCodeBench / SciCode",
+      "aa_taxonomy_reference": true,
+      "description": "Software engineering, algorithms, and debugging.",
+      "legacy_names": ["code"]
+    },
+    {
+      "id": "math",
+      "role": "suite",
+      "aa_category": "Math",
+      "aa_benchmark_family": "AIME / MATH-500",
+      "aa_taxonomy_reference": true,
+      "description": "Proofs, symbolic math, and competition math.",
+      "legacy_names": []
+    },
+    {
+      "id": "science",
+      "role": "suite",
+      "aa_category": "Science",
+      "aa_benchmark_family": "GPQA Diamond",
+      "aa_taxonomy_reference": true,
+      "description": "Physics, chemistry, biology, and scientific reasoning.",
+      "legacy_names": ["physics"]
+    },
+    {
+      "id": "agentic",
+      "role": "suite",
+      "aa_category": "Agentic",
+      "aa_benchmark_family": "Tau-Bench",
+      "aa_taxonomy_reference": true,
+      "description": "Tool calling, JSON schemas, and multi-step planning.",
+      "legacy_names": ["agentic_tools"]
+    },
+    {
+      "id": "reasoning",
+      "role": "suite",
+      "aa_category": "General Reasoning",
+      "aa_benchmark_family": "MMLU-Pro",
+      "aa_taxonomy_reference": true,
+      "description": "Logic, structured analysis, and multi-constraint problems.",
+      "legacy_names": []
+    },
+    {
+      "id": "terminal_sysadmin",
+      "role": "suite",
+      "aa_category": "Terminal-Bench",
+      "aa_benchmark_family": "Terminal-Bench",
+      "aa_taxonomy_reference": true,
+      "description": "Linux, Bash, PowerShell, SQL, DevOps, and GPU or PCIe diagnostics.",
+      "legacy_names": ["sysadmin_devops"]
+    },
+    {
+      "id": "writing",
+      "role": "suite",
+      "aa_category": "Writing",
+      "aa_benchmark_family": "",
+      "aa_taxonomy_reference": false,
+      "description": "Long-form general writing, synthesis, and technical communication. Not an Artificial Analysis benchmark family.",
+      "legacy_names": ["writing_general"]
+    },
+    {
+      "id": "physics",
+      "role": "legacy",
+      "aa_category": "",
+      "aa_benchmark_family": "",
+      "aa_taxonomy_reference": false,
+      "description": "Legacy pack kept so older benches and tests still resolve.",
+      "legacy_names": []
+    },
+    {
+      "id": "code",
+      "role": "legacy",
+      "aa_category": "",
+      "aa_benchmark_family": "",
+      "aa_taxonomy_reference": false,
+      "description": "Legacy pack kept so older benches and tests still resolve.",
+      "legacy_names": []
+    },
+    {
+      "id": "agentic_tools",
+      "role": "legacy",
+      "aa_category": "",
+      "aa_benchmark_family": "",
+      "aa_taxonomy_reference": false,
+      "description": "Legacy pack kept so older benches and tests still resolve.",
+      "legacy_names": []
+    },
+    {
+      "id": "sysadmin_devops",
+      "role": "legacy",
+      "aa_category": "",
+      "aa_benchmark_family": "",
+      "aa_taxonomy_reference": false,
+      "description": "Legacy pack kept so older benches and tests still resolve.",
+      "legacy_names": []
+    },
+    {
+      "id": "long_context_rag",
+      "role": "legacy",
+      "aa_category": "",
+      "aa_benchmark_family": "",
+      "aa_taxonomy_reference": false,
+      "description": "Legacy long packet kept so older prefill benches still resolve. It is not part of the AA suite.",
+      "legacy_names": []
+    },
+    {
+      "id": "writing_general",
+      "role": "legacy",
+      "aa_category": "",
+      "aa_benchmark_family": "",
+      "aa_taxonomy_reference": false,
+      "description": "Legacy pack kept so older benches and tests still resolve.",
+      "legacy_names": []
+    }
+  ]
+}

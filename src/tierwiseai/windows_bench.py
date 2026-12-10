@@ -24,7 +24,13 @@ from tierwiseai.heatmap import (
     tiers_from_hardware,
 )
 from tierwiseai.imatrix import imatrix_command
-from tierwiseai.prompt_packs import PROMPT_PACKS
+from tierwiseai.errors import UserFacingError
+from tierwiseai.prompt_packs import (
+    DOMAIN_CATALOG_NOTE,
+    PROMPT_PACKS,
+    domain_aa_category,
+    public_suite_catalog,
+)
 from tierwiseai.textio import read_json, read_text
 from tierwiseai.trace import TraceError, read_trace
 
@@ -51,14 +57,24 @@ _DOMAIN_ROW_FIELDS = (
     "mode",
     "status",
     "wall_s",
+    "load_s",
+    "compute_s",
     "prompt_tokens_per_second",
     "gen_tokens_per_second",
     "vram_peak_mib",
     "host_fallback_seen",
     "spill_inferred",
     "expert_us_estimate",
+    "hot_coverage",
+    "n_hot_total",
+    "n_experts_total",
     "exit_code",
 )
+# Patch 0003 implements the hot/cold expert split for this architecture only.
+REPACK_ARCHITECTURES = frozenset({"qwen3moe"})
+# Highest zero-fallback coverage is tried first. bench.ps1 steps down this list.
+REPACK_COVERAGE_STEPS = (0.80, 0.75, 0.70, 0.65)
+_MODE_ORDER = {"stock": 0, "baseline-moe": 1, "tuned": 2, "repacked": 3}
 
 _PROMPT_TPS = re.compile(
     r"prompt eval time =.*?([\d.]+)\s+tokens per second",
@@ -69,6 +85,13 @@ _GEN_TPS = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _FALLBACK = re.compile(r"GGML_GPU_HOST_FALLBACK|cudaMalloc failed", re.IGNORECASE)
+_LOAD_MS = re.compile(r"load time\s*=\s*([\d.]+)\s*ms", re.IGNORECASE)
+_TOTAL_MS = re.compile(r"total time\s*=\s*([\d.]+)\s*ms", re.IGNORECASE)
+# A repacked fit attempt steps down only for these allocation failures.
+_FIT_FAILURE = re.compile(
+    r"GGML_GPU_HOST_FALLBACK|failed to allocate|out of memory|cudaMalloc failed",
+    re.IGNORECASE,
+)
 
 # Flags llama-cli has had for a long time. Newer and patch-only flags stay
 # only when this binary's --help text contains them, so a stock zip does not
@@ -465,15 +488,119 @@ def bench_commands(
     }
 
 
+def _ms_to_s(match: re.Match[str] | None) -> float | None:
+    if match is None:
+        return None
+    return float(match.group(1)) / 1000.0
+
+
 def parse_llama_timings(text: str) -> dict:
-    prompt = _PROMPT_TPS.search(text or "")
-    gen = _GEN_TPS.search(text or "")
+    body = text or ""
+    prompt = _PROMPT_TPS.search(body)
+    gen = _GEN_TPS.search(body)
     return {
         "prompt_tokens_per_second": float(prompt.group(1)) if prompt else None,
         "gen_tokens_per_second": float(gen.group(1)) if gen else None,
-        "host_fallback_seen": bool(_FALLBACK.search(text or "")),
+        "load_s": _ms_to_s(_LOAD_MS.search(body)),
+        "compute_s": _ms_to_s(_TOTAL_MS.search(body)),
+        "host_fallback_seen": bool(_FALLBACK.search(body)),
+        "allocation_failed": bool(_FIT_FAILURE.search(body)),
         "source": "llama-cli log",
     }
+
+
+def repack_skip_reason(architecture: str | None, *, hot_cold: bool) -> str | None:
+    """None means this model can run the repacked bench. A string is why it cannot.
+
+    Patch 0003 splits hot and cold expert tensors for ``qwen3moe`` only.
+    ``olmoe`` is skipped with an explicit reason so that model does not fail.
+    """
+    if not hot_cold:
+        return (
+            "patched_capabilities.hot_cold_tensors is false. "
+            "Skipping repacked. A stock llama.cpp build cannot load hot/cold expert tensors."
+        )
+    arch = (architecture or "").strip().lower()
+    if arch in REPACK_ARCHITECTURES:
+        return None
+    if arch == "olmoe":
+        return (
+            "olmoe does not support Patch 0003 hot/cold expert tensors yet. "
+            "Skipping repacked so this model does not fail."
+        )
+    label = arch or "unknown"
+    return (
+        f"{label} does not support Patch 0003 hot/cold expert repacking. "
+        "Skipping repacked."
+    )
+
+
+def coverage_ladder(start: float = 0.80) -> list[float]:
+    """Coverages to try, highest first, so the first fit is the largest that fits.
+
+    The fixed steps are 0.80, 0.75, 0.70, 0.65. A start that is not one of
+    those steps is tried first, then the fixed steps below it.
+    """
+    try:
+        value = float(start)
+    except (TypeError, ValueError) as exc:
+        raise UserFacingError(f"hot coverage must be a number between 0 and 1. Got {start!r}.") from exc
+    if value != value or value <= 0.0 or value >= 1.0:
+        raise UserFacingError(f"hot coverage must be between 0 and 1 (exclusive). Got {start}.")
+    ladder = [step for step in REPACK_COVERAGE_STEPS if step <= value + 1e-9]
+    if not any(abs(step - value) < 1e-9 for step in REPACK_COVERAGE_STEPS):
+        ladder = [value] + [step for step in ladder if step < value - 1e-9]
+    if not ladder:
+        ladder = [value]
+    return ladder
+
+
+def repack_fit_failed(text: str, *, timed_out: bool = False) -> bool:
+    """True when a repacked load should step down to a smaller hot coverage.
+
+    A timeout is not a VRAM fit failure. Host fallback and allocation errors are.
+    """
+    if timed_out:
+        return False
+    return bool(_FIT_FAILURE.search(text or ""))
+
+
+def mct1_trace_path(capture_root: str | Path, model: str, domain: str) -> Path:
+    """Where the heatmap capture pass writes ``<domain>.mct1`` for this model."""
+    return Path(capture_root) / model_slug(model) / f"{domain}.mct1"
+
+
+def order_bench_rows(rows: list[dict]) -> list[dict]:
+    """Keep model and prompt order, and put repacked beside the other modes."""
+    groups: list[list[dict]] = []
+    index: dict[tuple[str, str], int] = {}
+    for row in rows:
+        key = (str(row.get("model") or ""), str(row.get("prompt_name") or ""))
+        slot = index.get(key)
+        if slot is None:
+            index[key] = len(groups)
+            groups.append([row])
+        else:
+            groups[slot].append(row)
+    ordered: list[dict] = []
+    for group in groups:
+        ordered.extend(
+            sorted(group, key=lambda row: _MODE_ORDER.get(str(row.get("mode") or ""), 50))
+        )
+    return ordered
+
+
+def _mode_label(row: dict) -> str:
+    mode = str(row.get("mode") or "")
+    if mode != "repacked" or row.get("hot_coverage") is None:
+        return mode
+    try:
+        pct = float(row["hot_coverage"]) * 100.0
+    except (TypeError, ValueError):
+        return mode
+    if abs(pct - round(pct)) < 1e-6:
+        return f"repacked ({int(round(pct))}%)"
+    return f"repacked ({pct:.1f}%)"
 
 
 def expert_us_estimate(plan: dict) -> float | None:
@@ -618,7 +745,7 @@ def gpu_summary(hardware: dict | None) -> list[dict]:
 
 
 def resolve_domain_names(explicit: str | None, rows: list[dict]) -> list[str]:
-    """Prompt packs this run asked for. ``all`` is the six shipped packs."""
+    """Prompt packs this run asked for. ``all`` is the AA domain suite."""
     text = (explicit or "").strip()
     if text == "all":
         return list(PROMPT_PACKS)
@@ -1068,15 +1195,20 @@ def _heatmap_section(heatmap: dict | None) -> list[str]:
         "Shares are activation mass within the domain, not tokens/s. "
         "Top layers sum per-layer expert shares. Gini near 1 is concentrated.",
         "",
-        "| domain | experts | layers | gini | top 20% | skewed | hottest | top layers |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
+        "AA category is the public Artificial Analysis capability taxonomy for that prompt. "
+        "It is an upstream reference only, not a local quality score and not an AA measurement. "
+        "custom means the prompt was loaded from a user folder and has no AA category.",
+        "",
+        "| domain | AA category | experts | layers | gini | top 20% | skewed | hottest | top layers |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
     ]
     for name, entry in domains.items():
         if not isinstance(entry, dict):
             continue
+        category = domain_aa_category(str(name))
         if entry.get("error") and "expert_count" not in entry:
             detail = str(entry.get("error") or "").replace("|", "/")
-            lines.append(f"| {name} |  |  |  |  |  | {detail} |  |")
+            lines.append(f"| {name} | {category} |  |  |  |  |  | {detail} |  |")
             continue
         conc = entry.get("concentration") or {}
         hottest = entry.get("hottest") or {}
@@ -1094,8 +1226,9 @@ def _heatmap_section(heatmap: dict | None) -> list[str]:
         else:
             layers_cell = ""
         lines.append(
-            "| {name} | {experts} | {layers} | {gini} | {share} | {skew} | {hot} | {top} |".format(
+            "| {name} | {category} | {experts} | {layers} | {gini} | {share} | {skew} | {hot} | {top} |".format(
                 name=name,
+                category=category,
                 experts=_cell(entry.get("expert_count")),
                 layers=_cell(conc.get("layers_observed")),
                 gini=_cell(conc.get("gini")),
@@ -1137,6 +1270,7 @@ def build_results(
     share of a router trace. Tier bytes are probed capacities or the plan's
     per-expert size, and ``estimate`` stays true.
     """
+    rows = order_bench_rows(list(rows))
     domain_names = resolve_domain_names(domains, rows)
     heatmap = build_heatmap_field(
         domains=domain_names,
@@ -1157,6 +1291,8 @@ def build_results(
         "ram_gib": ram_gib(hardware),
         "gpus": gpu_summary(hardware),
         "prompts": list(domain_names),
+        "domain_catalog": public_suite_catalog(),
+        "domain_catalog_note": DOMAIN_CATALOG_NOTE,
         "heatmap": heatmap,
     }
     text = render_summary(rows, patches=patches, notes=notes, heatmap=heatmap)
@@ -1180,8 +1316,11 @@ def render_summary(
         "# Windows laptop bench (measured by llama-cli on this machine)",
         "",
         "Prompt and generation tokens/s below are parsed from the llama-cli log.",
+        "load (s) is llama.cpp load time. compute (s) is llama.cpp total time "
+        "(prompt eval plus generation). wall s is the process clock, including load.",
         "The cost-model column is expert-read microseconds per token from TierWiseAI.",
         "Those are different units. A smaller microsecond estimate is not a tok/s prediction.",
+        "A repacked row notes the hot-coverage percent that fit with zero host fallback.",
         "",
         patches.get("note", ""),
         "",
@@ -1192,17 +1331,19 @@ def render_summary(
         lines.append("")
     lines.extend(_heatmap_section(heatmap))
     lines.append(
-        "| model | prompt | mode | status | wall s | prompt tok/s | gen tok/s | VRAM peak MiB | host-fallback log | expert µs estimate |"
+        "| model | prompt | mode | status | wall s | load (s) | compute (s) | prompt tok/s | gen tok/s | VRAM peak MiB | host-fallback log | expert µs estimate |"
     )
-    lines.append("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: |")
+    lines.append("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |")
     for row in rows:
         lines.append(
-            "| {model} | {prompt_name} | {mode} | {status} | {wall} | {prompt_tps} | {gen_tps} | {vram} | {fallback} | {estimate} |".format(
+            "| {model} | {prompt_name} | {mode} | {status} | {wall} | {load_s} | {compute_s} | {prompt_tps} | {gen_tps} | {vram} | {fallback} | {estimate} |".format(
                 model=row.get("model", ""),
                 prompt_name=row.get("prompt_name", ""),
-                mode=row.get("mode", ""),
+                mode=_mode_label(row),
                 status=row.get("status") or "",
                 wall=_cell(row.get("wall_s")),
+                load_s=_cell(row.get("load_s")),
+                compute_s=_cell(row.get("compute_s")),
                 prompt_tps=_cell(row.get("prompt_tokens_per_second")),
                 gen_tps=_cell(row.get("gen_tokens_per_second")),
                 vram=_cell(row.get("vram_peak_mib")),
@@ -1269,6 +1410,18 @@ def main(argv: list[str] | None = None) -> int:
     patches.add_argument("--help-file", required=True)
     patches.add_argument("--list-file", required=True)
     patches.add_argument("--out", required=True)
+    gate = sub.add_parser("repack-gate")
+    gate.add_argument("--help-file", required=True)
+    gate.add_argument("--list-file", required=True)
+    gate.add_argument("--architecture", required=True)
+    gate.add_argument("--out", required=True)
+    ladder = sub.add_parser("coverage-ladder")
+    ladder.add_argument("--start", type=float, default=0.80)
+    ladder.add_argument("--out", required=True)
+    mct1 = sub.add_parser("mct1-path")
+    mct1.add_argument("--capture-root", required=True)
+    mct1.add_argument("--model", required=True)
+    mct1.add_argument("--domain", required=True)
     timings = sub.add_parser("summary")
     timings.add_argument("--rows", required=True)
     timings.add_argument("--patches", required=True)
@@ -1318,6 +1471,35 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "patches":
         info = detect_patches(read_text(args.help_file), read_text(args.list_file))
         Path(args.out).write_text(json.dumps(info, indent=2), encoding="utf-8")
+        return 0
+    if args.cmd == "repack-gate":
+        help_text = read_text(args.help_file)
+        devices = read_text(args.list_file)
+        caps = patched_capabilities(help_text, devices)
+        reason = repack_skip_reason(args.architecture, hot_cold=bool(caps["hot_cold_tensors"]))
+        payload = {
+            "run": reason is None,
+            "reason": reason or "",
+            "architecture": (args.architecture or "").strip().lower(),
+            "hot_cold_tensors": bool(caps["hot_cold_tensors"]),
+        }
+        Path(args.out).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return 0
+    if args.cmd == "coverage-ladder":
+        try:
+            steps = coverage_ladder(args.start)
+        except UserFacingError as exc:
+            import sys
+
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        Path(args.out).write_text(
+            json.dumps({"coverages": steps}, indent=2),
+            encoding="utf-8",
+        )
+        return 0
+    if args.cmd == "mct1-path":
+        print(mct1_trace_path(args.capture_root, args.model, args.domain))
         return 0
     rows = read_json(args.rows)
     patches_doc = read_json(args.patches)

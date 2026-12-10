@@ -15,12 +15,13 @@ PS_CATALOG = ROOT / "scripts" / "windows" / "prompts.ps1"
 
 def test_six_packs_exist_and_are_ascii():
     assert PROMPT_PACKS == (
-        "physics",
-        "code",
-        "agentic_tools",
-        "sysadmin_devops",
-        "long_context_rag",
-        "writing_general",
+        "coding",
+        "math",
+        "science",
+        "agentic",
+        "reasoning",
+        "terminal_sysadmin",
+        "writing",
     )
     for name in PROMPT_PACKS:
         path = prompt_file(name)
@@ -81,6 +82,16 @@ def test_powershell_catalog_matches_python_packs():
     bench = (ROOT / "scripts" / "windows" / "bench.ps1").read_text(encoding="ascii")
     assert '-Prompts' in bench
     assert '$PromptSpec = "physics,code"' in bench
+    assert "-Domains" in bench
+    assert "-CustomPromptsDir" in bench
+    assert "-SkipRepack" in bench
+    assert "-KeepRepacked" in bench
+    assert "-RepackHotCoverage" in bench
+    assert '$RepackHotCoverage = "0.80"' in bench
+    assert "LLAMA_GPU_NO_HOST_FALLBACK" in bench
+    assert "coverage-ladder" in bench
+    assert "repack-gate" in bench
+    assert "profile task" in bench
     assert "-Heatmap" in bench
     assert "-SkipHeatmap" in bench
     assert "heatmap capture-plan" in bench or "capture-plan" in bench
