@@ -350,7 +350,7 @@ function Clear-RepackedGguf {
     }
 }
 
-function Add-PleShardArguments {
+function Add-PleShardArgument {
     param([string]$SourceModel, [System.Collections.Generic.List[string]]$Argv)
     # llama.cpp --ple (alias --shard) loads a PLE-only sibling. Numbered
     # discovery looks beside a file named <prefix>-00001-of-000NN.gguf.
@@ -386,7 +386,7 @@ function Get-RepackArgv {
     [void]$argv.Add($Exe)
     [void]$argv.Add("-m")
     [void]$argv.Add($Model)
-    Add-PleShardArguments -SourceModel $SourceModel -Argv $argv
+    Add-PleShardArgument -SourceModel $SourceModel -Argv $argv
     foreach ($part in @(
         "-ngl", "99",
         "--fit", "off",
