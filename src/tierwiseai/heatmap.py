@@ -34,6 +34,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from tierwiseai.concentration import classify_layer, gini, top_share
 from tierwiseai.errors import UserFacingError
 from tierwiseai.io_util import dump_json
 from tierwiseai.specs import load_specs, match_gpu
@@ -264,6 +265,260 @@ def merge_heatmaps(*maps: dict, replace: bool = False) -> dict[str, dict[str, fl
                 out[domain] = combined
             out[domain] = sort_experts(out[domain])
     return out
+
+
+def model_slug(model: str) -> str:
+    """Filesystem- and domain-safe stem of a GGUF path.
+
+    ``Path`` on Linux does not split Windows backslashes, so this normalizes
+    separators before taking the stem.
+    """
+    text = str(model).replace("\\", "/")
+    stem = text.rsplit("/", 1)[-1]
+    if stem.lower().endswith(".gguf"):
+        stem = stem[: -len(".gguf")]
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_")
+    if not slug or not slug[0].isalpha():
+        slug = "m_" + slug
+    if len(slug) > 40:
+        slug = slug[:40].rstrip("_")
+    if not slug or not _DOMAIN.fullmatch(slug):
+        return "model"
+    return slug
+
+
+def qualified_domain(slug: str, domain: str) -> str:
+    """``<model>__<domain>`` that still fits the heatmap domain pattern."""
+    if not _DOMAIN.fullmatch(domain):
+        raise HeatmapError(f"domain {domain!r} is not a usable name")
+    joiner = "__"
+    name = f"{slug}{joiner}{domain}"
+    if len(name) > 63:
+        room = 63 - len(joiner) - len(domain)
+        if room < 1:
+            raise HeatmapError(f"domain {domain!r} is too long to qualify with a model")
+        name = f"{slug[:room].rstrip('_')}{joiner}{domain}"
+    if not _DOMAIN.fullmatch(name):
+        raise HeatmapError(f"qualified domain {name!r} is not a usable name")
+    return name
+
+
+def heatmap_from_layer_counts(layers: dict, domain: str) -> dict[str, dict[str, float]]:
+    """Turn per-layer expert counts into one domain of ``L<layer>.expert_<id>`` shares.
+
+    A zero count is kept so a layer's expert vector stays complete for
+    concentration. Layers absent from ``layers`` are not invented: an MCT1
+    trace only lists layers whose experts were in the MoE cache.
+    Shares are ``100 * count / positive_mass`` and sum to about 100.
+    """
+    if not _DOMAIN.fullmatch(domain):
+        raise HeatmapError(f"domain {domain!r} is not a usable name")
+    mass: dict[str, float] = {}
+    for raw_layer, counts in layers.items():
+        layer = int(raw_layer)
+        if layer < 0:
+            raise HeatmapError(f"layer {layer} is negative")
+        for expert_id, raw in enumerate(counts):
+            try:
+                value = float(raw)
+            except (TypeError, ValueError) as exc:
+                raise HeatmapError(f"layer {layer} expert {expert_id} count is not a number") from exc
+            if not math.isfinite(value) or value < 0:
+                value = 0.0
+            key = expert_key(layer, expert_id)
+            mass[key] = mass.get(key, 0.0) + value
+    total = sum(value for value in mass.values() if value > 0)
+    if total <= 0:
+        raise HeatmapError(
+            f"no expert activations for domain {domain!r}. "
+            "The capture recorded no selected experts."
+        )
+    shares = {
+        key: (round(100.0 * value / total, 4) if value > 0 else 0.0)
+        for key, value in mass.items()
+    }
+    return {domain: sort_experts(shares)}
+
+
+def domain_activation_summary(experts: dict[str, float]) -> dict:
+    """Top layers, hottest expert, and concentration for one domain map.
+
+    Gini and the top-20% share use the saved percents. Per-layer keys are
+    summed into layers. Flat ``expert_<id>`` keys have no layer.
+    """
+    parsed = {str(key): float(score) for key, score in experts.items()}
+    ordered = sort_experts(parsed)
+    scores = list(ordered.values())
+    n = len(scores)
+    k = max(1, math.ceil(0.20 * n)) if n else 0
+    layer_map: dict[int, dict[int, float]] = {}
+    flat_keys = 0
+    for key, score in ordered.items():
+        layer, expert_id = parse_expert_key(key)
+        if layer is None:
+            flat_keys += 1
+            continue
+        layer_map.setdefault(layer, {})[expert_id] = score
+    classes = {"skewed": 0, "spread": 0, "empty": 0, "unknown": 0}
+    layer_mass: dict[int, float] = {}
+    for layer, mapping in layer_map.items():
+        width = max(mapping) + 1 if mapping else 0
+        vector = [mapping.get(index, 0.0) for index in range(width)]
+        classes[classify_layer(vector)] += 1
+        layer_mass[layer] = round(sum(vector), 4)
+    top_layers = [
+        {"layer": layer, "score": score}
+        for layer, score in sorted(layer_mass.items(), key=lambda item: (-item[1], item[0]))[:5]
+    ]
+    hottest = None
+    if ordered:
+        key, score = next(iter(ordered.items()))
+        hottest = {"id": key, "score": score}
+    return {
+        "gini": round(gini(scores), 4) if scores else 0.0,
+        "top_share": round(top_share(scores, k), 4) if k else 0.0,
+        "top_fraction": 0.2,
+        "layers_observed": len(layer_map),
+        "flat_keys": flat_keys,
+        "skewed_layers": classes["skewed"],
+        "spread_layers": classes["spread"],
+        "empty_layers": classes["empty"],
+        "top_layers": top_layers,
+        "hottest": hottest,
+    }
+
+
+def load_routing_capture(path: str | Path, domain: str) -> tuple[dict[str, dict[str, float]], str]:
+    """Read an MCT1 trace or an imatrix GGUF into one per-layer heatmap domain."""
+    src = Path(path)
+    if not src.is_file():
+        raise HeatmapError(f"capture not found: {src}")
+    try:
+        magic = src.read_bytes()[:4]
+    except OSError as exc:
+        raise HeatmapError(f"{src}: {exc}") from exc
+    from tierwiseai.imatrix import profile_from_imatrix, profile_from_trace
+    from tierwiseai.trace import TraceError
+
+    try:
+        if magic == b"MCT1":
+            profile = profile_from_trace(src, name=domain)
+            kind = "mct1"
+        elif magic == b"GGUF":
+            profile = profile_from_imatrix(src, name=domain)
+            kind = "imatrix"
+        else:
+            raise HeatmapError(
+                f"{src}: expected an MCT1 trace or an imatrix GGUF, not {magic!r}"
+            )
+        built = heatmap_from_layer_counts(profile.layers, domain)
+    except HeatmapError:
+        raise
+    except (TraceError, UserFacingError, OSError, ValueError) as exc:
+        raise HeatmapError(f"{src}: {exc}") from exc
+    return built, kind
+
+
+def _fragment_records(capture_root: Path) -> list[tuple[str, str, int, str, dict[str, float]]]:
+    """``(slug, model, bytes, domain, experts)`` from ``<root>/<slug>/<domain>.json``."""
+    if not capture_root.is_dir():
+        return []
+    records = []
+    for slug_dir in sorted(path for path in capture_root.iterdir() if path.is_dir()):
+        meta: dict = {}
+        meta_path = slug_dir / "meta.json"
+        if meta_path.is_file():
+            try:
+                loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                loaded = None
+            if isinstance(loaded, dict):
+                meta = loaded
+        try:
+            nbytes = int(meta.get("bytes") or 0)
+        except (TypeError, ValueError):
+            nbytes = 0
+        model = str(meta.get("model") or slug_dir.name)
+        for frag in sorted(slug_dir.glob("*.json")):
+            if frag.name == "meta.json":
+                continue
+            try:
+                heatmap = load_heatmap(frag)
+            except HeatmapError:
+                continue
+            for domain, experts in heatmap.items():
+                records.append((slug_dir.name, model, nbytes, domain, experts))
+    return records
+
+
+def assemble_heatmap_captures(capture_root: str | Path, *, into: str | Path | None = None) -> dict:
+    """Merge per-model fragments into one heatmap.
+
+    The bare domain name is the capture from the largest model (file bytes,
+    then slug). When another model also captured that domain, its map is kept
+    under ``<slug>__<domain>`` so the layers can still be compared.
+    An empty capture directory returns an empty dict and does not write a file.
+    """
+    root = Path(capture_root)
+    grouped: dict[str, list[tuple[int, str, dict[str, float]]]] = {}
+    for slug, _model, nbytes, domain, experts in _fragment_records(root):
+        grouped.setdefault(domain, []).append((nbytes, slug, experts))
+    if not grouped:
+        return {}
+    out: dict[str, dict[str, float]] = {}
+    for domain, items in grouped.items():
+        items.sort(key=lambda item: (-item[0], item[1]))
+        out[domain] = dict(items[0][2])
+        if len(items) == 1:
+            continue
+        for _nbytes, slug, experts in items[1:]:
+            out[qualified_domain(slug, domain)] = dict(experts)
+    ordered = {name: out[name] for name in sorted(out, key=lambda name: ("__" in name, name))}
+    heatmap = validate_heatmap(ordered)
+    if into is not None:
+        save_heatmap(into, heatmap)
+    return heatmap
+
+
+def import_routing_capture(
+    path: str | Path,
+    domain: str,
+    *,
+    model: str,
+    capture_root: str | Path,
+    into: str | Path,
+    nbytes: int = 0,
+) -> dict[str, dict[str, float]]:
+    """Store one capture as a fragment and rebuild ``into``.
+
+    The fragment keeps the bare domain and the per-layer keys. Rebuilding
+    applies the largest-model rule across every fragment already on disk.
+    """
+    built, kind = load_routing_capture(path, domain)
+    if domain not in built:
+        raise HeatmapError(f"capture produced no domain {domain!r}")
+    slug = model_slug(model)
+    dest = Path(capture_root) / slug
+    dest.mkdir(parents=True, exist_ok=True)
+    save_heatmap(dest / f"{domain}.json", {domain: built[domain]})
+    meta_path = dest / "meta.json"
+    meta: dict = {}
+    if meta_path.is_file():
+        try:
+            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            loaded = None
+        if isinstance(loaded, dict):
+            meta = loaded
+    sources = meta.get("source")
+    if not isinstance(sources, dict):
+        sources = {}
+    sources[domain] = kind
+    meta["model"] = str(model)
+    meta["bytes"] = int(nbytes)
+    meta["source"] = sources
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return assemble_heatmap_captures(capture_root, into=into)
 
 
 def parse_blend(spec: str) -> list[tuple[str, float]]:

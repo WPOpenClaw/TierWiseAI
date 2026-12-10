@@ -21,10 +21,12 @@ from tierwiseai.calibrate import (
 from tierwiseai.errors import UserFacingError
 from tierwiseai.gguf_model import mock_model, read_gguf
 from tierwiseai.heatmap import (
+    assemble_heatmap_captures,
     build_heatmap,
     footprint_from_model,
     format_heatmap,
     format_placement,
+    import_routing_capture,
     load_heatmap,
     merge_heatmaps,
     parse_tiers,
@@ -265,6 +267,43 @@ def main(argv: list[str] | None = None) -> int:
         help="keep the hottest prefix covering this fraction of activation mass, such as 0.8",
     )
     heat_seed.set_defaults(func=_cmd_heatmap_export)
+
+    heat_import = heat_sub.add_parser(
+        "import",
+        help="merge an MCT1 trace or imatrix GGUF into a per-layer heatmap",
+    )
+    heat_import.add_argument("--domain", required=True)
+    heat_import.add_argument("--input", type=Path, required=True, help="MCT1 trace or imatrix GGUF")
+    heat_import.add_argument("--model", required=True, help="GGUF path or file name used to group captures")
+    heat_import.add_argument("--bytes", type=int, default=0, help="model file size; the largest model keeps the bare domain name")
+    heat_import.add_argument("--capture-root", type=Path, required=True, help="directory of per-model fragments")
+    heat_import.add_argument("--into", type=Path, required=True, help="heatmap JSON to rebuild")
+    heat_import.set_defaults(func=_cmd_heatmap_import)
+
+    heat_assemble = heat_sub.add_parser(
+        "assemble",
+        help="rebuild a heatmap JSON from per-model capture fragments",
+    )
+    heat_assemble.add_argument("--capture-root", type=Path, required=True)
+    heat_assemble.add_argument("--into", type=Path, required=True)
+    heat_assemble.set_defaults(func=_cmd_heatmap_assemble)
+
+    heat_plan = heat_sub.add_parser(
+        "capture-plan",
+        help="print the lightweight per-domain capture argv (not a timed run)",
+    )
+    heat_plan.add_argument("--runner", required=True)
+    heat_plan.add_argument("--model", required=True)
+    heat_plan.add_argument("--prompt-file", required=True)
+    heat_plan.add_argument("--domain", required=True)
+    heat_plan.add_argument("--help-file", type=Path, required=True)
+    heat_plan.add_argument("--capture-root", type=Path, required=True)
+    heat_plan.add_argument("--imatrix", default="", help="llama-imatrix executable, used when the file exists")
+    heat_plan.add_argument("--imatrix-help", type=Path, help="llama-imatrix --help text")
+    heat_plan.add_argument("--bytes", type=int, default=0)
+    heat_plan.add_argument("--force", action="store_true", help="recapture even when a fragment exists")
+    heat_plan.add_argument("-o", "--output", type=Path, help="write the plan JSON here")
+    heat_plan.set_defaults(func=_cmd_heatmap_capture_plan)
 
     args = parser.parse_args(argv)
     try:
@@ -784,6 +823,57 @@ def _cmd_heatmap_place(args: argparse.Namespace) -> int:
         print(json_summary(placement))
     else:
         print(format_placement(placement), end="")
+    return 0
+
+
+def _cmd_heatmap_import(args: argparse.Namespace) -> int:
+    heatmap = import_routing_capture(
+        args.input,
+        args.domain,
+        model=args.model,
+        capture_root=args.capture_root,
+        into=args.into,
+        nbytes=args.bytes,
+    )
+    print(f"wrote {args.into} domains={','.join(heatmap)}")
+    return 0
+
+
+def _cmd_heatmap_assemble(args: argparse.Namespace) -> int:
+    heatmap = assemble_heatmap_captures(args.capture_root, into=args.into)
+    if not heatmap:
+        print(f"no heatmap captures in {args.capture_root}")
+        return 0
+    print(f"wrote {args.into} domains={','.join(heatmap)}")
+    return 0
+
+
+def _cmd_heatmap_capture_plan(args: argparse.Namespace) -> int:
+    import json
+
+    from tierwiseai.textio import read_text
+    from tierwiseai.windows_bench import heatmap_capture_plan
+
+    imatrix_help = read_text(args.imatrix_help) if args.imatrix_help else ""
+    plan = heatmap_capture_plan(
+        runner=args.runner,
+        model=args.model,
+        prompt_file=args.prompt_file,
+        domain=args.domain,
+        help_text=read_text(args.help_file),
+        capture_root=args.capture_root,
+        imatrix_exe=args.imatrix,
+        imatrix_help=imatrix_help,
+        nbytes=args.bytes,
+        force=args.force,
+    )
+    payload = json.dumps(plan, indent=2)
+    if args.output:
+        args.output.write_text(payload + "\n", encoding="utf-8")
+    methods = ",".join(item["method"] for item in plan["attempts"]) or "none"
+    print(f"capture-plan domain={plan['domain']} skip={str(plan['skip']).lower()} attempts={methods}")
+    if not args.output:
+        print(payload)
     return 0
 
 

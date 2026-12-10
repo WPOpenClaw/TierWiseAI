@@ -233,8 +233,9 @@ Cache size and CPU share are estimates. Size them for real with llama.cpp's
 packs the hottest experts across `4080 -> R9700 -> RAM -> NVMe`, or across a
 smaller probed machine. `tierwise plan` accepts `--heatmap`, `--domain`, and
 `--moe-cache-seed`. Leaving them off keeps the existing layer plan, including
-its single comma-separated `-ot` list. Schema, commands, and the seed file
-are in [docs/HEATMAPS.md](docs/HEATMAPS.md).
+its single comma-separated `-ot` list. `scripts/windows/bench.ps1` captures
+one heatmap per model and prompt after the timed runs. Schema, commands, and
+the seed file are in [docs/HEATMAPS.md](docs/HEATMAPS.md).
 
 ## Layout
 

@@ -82,6 +82,9 @@ def test_powershell_catalog_matches_python_packs():
     assert '-Prompts' in bench
     assert '$PromptSpec = "physics,code"' in bench
     assert "-Heatmap" in bench
+    assert "-SkipHeatmap" in bench
+    assert "heatmap capture-plan" in bench or "capture-plan" in bench
+    assert "LLAMA_MOE_CACHE_TRACE" in bench
     assert "prompts.ps1" in bench
     assert "Resolve-TierwisePromptSet" in bench
     assert "function Get-StderrTail" in bench

@@ -244,3 +244,33 @@ present:
 Omit `--heatmap`, `--domain`, and `--moe-cache-seed` and the command matches
 the planner's previous output, including the decision to skip a MoE cache
 that would be too small to help.
+
+## Windows bench capture
+
+`scripts/windows/bench.ps1` runs a separate pass after the timed rows. It does
+not change those measurements. `-SkipHeatmap` turns the pass off. `-Heatmap`
+uses the file you pass and does not capture. `-Force` recaptures domains that
+already have a fragment under `results\heatmap-capture\`.
+
+`tierwise-llama-b13104-win-cuda-x64.zip` contains `llama-completion.exe`,
+`llama-cli.exe`, and `llama-server.exe`. It does not contain
+`llama-imatrix.exe`. The pass therefore sets `LLAMA_MOE_CACHE_TRACE` to an
+`MCT1` path and runs `llama-completion.exe` with `--moe-cache-mib 512`,
+expert tensors pinned to CPU (`-ot \.ffn_.*_exps\.=CPU`, `--fit off`), and
+`--ubatch-size 32` when that flag is in `--help`. The cache records a lookup
+only for host-resident expert layers and only for ubatches of at most 32
+tokens. Pinning experts to CPU is what makes every expert layer visible.
+`-n` for this pass is 16, not the timed `-n`.
+
+If `llama-imatrix.exe` is on disk, that binary is tried first
+(`--output-format gguf --no-ppl`). Its `.counts` tensors cover every expert,
+including layers that stayed on the GPU. A failed imatrix attempt falls back
+to the trace.
+
+`tierwise heatmap import` converts either file into per-layer keys
+(`L<layer>.expert_<id>`, including zeros for experts that were not selected)
+and merges them into `results\heatmap.json`. The bare domain name is the
+largest model that captured it. Another model's map for the same domain is
+kept as `<model>__<domain>`. `RESULTS.md` then lists, per domain, the hottest
+expert, the top layers, Gini, and how many layers look skewed. Those shares
+are activation mass, not tokens/s.
