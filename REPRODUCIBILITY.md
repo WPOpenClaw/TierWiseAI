@@ -79,8 +79,10 @@ They are short original prompts, not a public benchmark corpus.
 **stock.** llama.cpp's own fit. On a file larger than VRAM this spills weights and, on this laptop, decode sits near 4.6 tok/s.
 
 ```text
-llama-completion -m <gguf> -ngl 99 --fit on -c 2048 -n 512 -f <prompt> --no-conversation --single-turn
+llama-completion -m <gguf> --fit on -c 2048 -n 512 -f <prompt> --no-conversation --single-turn
 ```
+
+`stock` does not pass `-ngl`. On llama.cpp b13104, `--fit` only adjusts arguments the user left unset, so `-ngl 99 --fit on` prints `n_gpu_layers already set by user to 99, abort` and then tries to put every layer on the GPU (Qwen4-35B-A3B asked for 21.15 GiB on a 6 GiB card and exited 1). The default `n_gpu_layers` is `auto`, so omitting `-ngl` lets `--fit on` choose the split. A cached `stock` row whose recorded `argv` still contains `-ngl`, or that recorded no `argv`, is rerun rather than reused.
 
 **baseline-moe.** Community offload: attention on the GPU, the experts of the first N layers on CPU. N is the smallest count whose remaining experts, plus dense tensors and KV, fit in free VRAM minus the planner margin (`max(1024 MiB, 8% of total)`). On this 6 GB card and this Q4 file, N is 38. If the binary has no `--n-cpu-moe`, the fallback is one `-ot` of `\.ffn_.*_exps\.=CPU` (every expert tensor on CPU).
 

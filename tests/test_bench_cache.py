@@ -14,10 +14,13 @@ from tierwiseai.telemetry import (
     summarize_files,
 )
 from tierwiseai.windows_bench import (
+    bench_commands,
     main as bench_main,
     normalize_force_modes,
     render_summary,
     resume_row_reusable,
+    stock_argv,
+    stock_row_pins_gpu_layers,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,8 +74,24 @@ def test_force_modes_normalize_commas_arrays_and_case():
     assert normalize_force_modes(None) == []
 
 
+NEW_STOCK_ARGV = [
+    "llama-completion.exe",
+    "-m",
+    "Qwen3-30B-A3B-Q4_K_M.gguf",
+    "--fit",
+    "on",
+    "-c",
+    "2048",
+    "-n",
+    "512",
+    "-f",
+    "coding.txt",
+]
+OLD_STOCK_ARGV = NEW_STOCK_ARGV[:3] + ["-ngl", "99"] + NEW_STOCK_ARGV[3:]
+
+
 def test_stable_modes_stay_cached_unless_forced():
-    stock = _done("stock")
+    stock = _done("stock", argv=list(NEW_STOCK_ARGV))
     tuned = _done("tuned")
     assert _reusable(stock, force_modes=["repacked", "repacked-draft"])
     assert _reusable(tuned, vram_budget_mib="5400")
@@ -197,7 +216,7 @@ def test_budget_label_keeps_coverage_mode_and_names_mib():
 
 def test_select_cache_keeps_stock_and_drops_stale_repack(tmp_path: Path):
     rows = [
-        _done("stock"),
+        _done("stock", argv=list(NEW_STOCK_ARGV)),
         _done("repacked", hot_coverage=0.8),
         _done(
             "repacked-draft",
@@ -404,3 +423,47 @@ def test_powershell_cache_helpers_and_force_modes_binding():
     )
     assert array.returncode == 0, array.stdout + array.stderr
     assert "FORCEMODES=repacked,repacked-draft" in array.stdout
+
+
+def test_stock_builder_passes_fit_on_without_ngl():
+    stock = stock_argv("llama-completion.exe", "Qwen4.gguf", prompt_file="physics.txt")
+    assert "--fit" in stock and stock[stock.index("--fit") + 1] == "on"
+    for flag in ("-ngl", "--ngl", "--gpu-layers", "--n-gpu-layers"):
+        assert flag not in stock
+    built = bench_commands(
+        {"argv": ["llama-server", "-m", "Qwen4.gguf", "--fit", "off"], "layers": []},
+        "llama-completion.exe",
+        prompt_file="physics.txt",
+        help_text="usage: llama-completion -m -ngl --gpu-layers --fit -c -n -f --no-conversation --single-turn --ignore-eos",
+    )
+    assert "--fit" in built["stock"] and built["stock"][built["stock"].index("--fit") + 1] == "on"
+    assert "-ngl" not in built["stock"]
+    # baseline-moe still pins every layer with -ngl 99 and turns fit off.
+    base = built["baseline-moe"]
+    assert "-ngl" in base and base[base.index("-ngl") + 1] == "99"
+
+
+def test_old_stock_rows_with_ngl_are_not_reused():
+    assert OLD_STOCK_ARGV.count("-ngl") == 1
+    assert not _reusable(_done("stock", argv=list(OLD_STOCK_ARGV)))
+    assert not _reusable(_done("stock", argv=["llama-completion.exe", "-m", "m.gguf", "--gpu-layers", "99", "--fit", "on"]))
+    assert not _reusable(_done("stock", argv=["llama-completion.exe", "-ngl=99", "--fit", "on"]))
+    old_command = "'E:\\TierWise\\llama\\bin\\llama-completion.exe' -m 'm.gguf' -ngl 99 --fit on -c 2048 -n 512"
+    assert not _reusable(_done("stock", command=old_command))
+    # No recorded argv or command: cannot prove it ran without -ngl.
+    assert not _reusable(_done("stock"))
+    assert stock_row_pins_gpu_layers(_done("stock")) is None
+
+
+def test_new_stock_rows_without_ngl_stay_cached():
+    assert _reusable(_done("stock", argv=list(NEW_STOCK_ARGV)))
+    new_command = "llama-completion.exe -m m.gguf --fit on -c 2048 -n 512 -f coding.txt"
+    assert _reusable(_done("stock", command=new_command))
+    assert stock_row_pins_gpu_layers(_done("stock", argv=list(NEW_STOCK_ARGV))) is False
+    # Still dropped when forced, timed out, or errored.
+    assert not _reusable(_done("stock", argv=list(NEW_STOCK_ARGV)), force_modes="stock")
+    assert not _reusable(_done("stock", argv=list(NEW_STOCK_ARGV), status="timeout"))
+    assert not _reusable(_done("stock", argv=list(NEW_STOCK_ARGV), status="error", exit_code=1))
+    # Other modes are unaffected by an -ngl in their argv.
+    assert _reusable(_done("baseline-moe", argv=["llama-completion.exe", "-ngl", "99", "--fit", "off"]))
+    assert _reusable(_done("tuned", argv=["llama-completion.exe", "-ngl", "99"]))
