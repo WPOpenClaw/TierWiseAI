@@ -109,6 +109,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`patches/llama.cpp/0002-fail-loud-on-gpu-host-or-gtt-fallback.patch`](patches/llama.cpp/0002-fail-loud-on-gpu-host-or-gtt-fallback.patch) — `GGML_GPU_HOST_FALLBACK`, `LLAMA_GPU_NO_HOST_FALLBACK`.
 - [`patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch`](patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch) — Qwen3-MoE hot prefix and `.weight.cold`.
 - [`patches/llama.cpp/0004-moe-cache-seed-and-runtime-reseed.patch`](patches/llama.cpp/0004-moe-cache-seed-and-runtime-reseed.patch) — seed preload, `POST /moe-cache/seed`, `SIGUSR1`.
+- [`patches/llama.cpp/0005-qwen4exp-hot-cold-expert-tensors.patch`](patches/llama.cpp/0005-qwen4exp-hot-cold-expert-tensors.patch) — Qwen4-MoE (`qwen4exp`) hot prefix and `.weight.cold`.
 - [`patches/llama.cpp/README.md`](patches/llama.cpp/README.md) — how to apply the series.
 - [`scripts/apply_llama_patches.sh`](scripts/apply_llama_patches.sh) — `git apply` the series, or `--check`.
 
