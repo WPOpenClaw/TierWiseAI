@@ -1827,6 +1827,124 @@ def _efficiency_cell(row: dict, key: str) -> str:
     return str(value)
 
 
+# Files in models\ that are never a base model for -m. A repacked output is
+# repack-<model>-<domain>.gguf under results\, but a copy in models\ is skipped too.
+_NOT_BASE_PREFIXES = ("repack-", "mmproj-", "mtp-", "dflash-", "eagle3-", "dspark-", "imatrix")
+_NOT_BASE_MARKERS = (".cold", ".weight.cold", ".partial", ".tmp", ".part")
+
+
+def _split_model_label(name: str) -> str:
+    from tierwiseai.gguf_model import split_shard_name
+
+    info = split_shard_name(name)
+    if info is None:
+        return name
+    return f"{info['prefix']}.gguf"
+
+
+def model_filter_patterns(spec) -> list[str]:
+    """Comma- or space-separated wildcards. Empty means every model."""
+    if spec is None:
+        return []
+    if isinstance(spec, (list, tuple)):
+        parts: list[str] = []
+        for item in spec:
+            parts.extend(model_filter_patterns(item))
+        return parts
+    return [part.strip() for part in re.split(r"[,;]", str(spec)) if part.strip()]
+
+
+def matches_model_filter(name: str, patterns: list[str]) -> bool:
+    """Case-insensitive wildcard match on the file name or the split base name.
+
+    A pattern with no wildcard matches as a substring, so ``Qwen4`` and
+    ``*Qwen4*`` both select Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf.
+    """
+    import fnmatch
+
+    if not patterns:
+        return True
+    names = {name.lower(), _split_model_label(name).lower()}
+    for pattern in patterns:
+        pat = pattern.lower()
+        if not any(ch in pat for ch in "*?["):
+            pat = f"*{pat}*"
+        if any(fnmatch.fnmatchcase(candidate, pat) for candidate in names):
+            return True
+    return False
+
+
+def discover_models(
+    models_dir: str | Path,
+    *,
+    model_filter=None,
+    exclude: Iterable[str] = (),
+) -> dict:
+    """Base GGUFs in ``models_dir`` for bench.ps1, sorted by name.
+
+    A numbered split counts once, through shard 1. Shards 2..N are skipped
+    because llama.cpp opens them from shard 1. Repacked outputs, ``.cold``
+    files, mmproj/MTP/DFlash sidecars, and ``exclude`` paths (the -DraftModel)
+    are skipped with a reason. ``bytes`` is the sum of every present shard.
+    """
+    from tierwiseai.gguf_model import split_shard_name, split_shard_paths
+
+    root = Path(models_dir)
+    patterns = model_filter_patterns(model_filter)
+    excluded = {re.split(r"[\\/]", str(item).strip())[-1].lower() for item in exclude if str(item).strip()}
+    models: list[dict] = []
+    skipped: list[dict] = []
+    if not root.is_dir():
+        return {"models_dir": str(root), "filter": patterns, "models": [], "skipped": [], "filtered_out": []}
+    filtered_out: list[str] = []
+    for path in sorted(root.iterdir(), key=lambda item: item.name.lower()):
+        name = path.name
+        lower = name.lower()
+        if not path.is_file() or not lower.endswith(".gguf"):
+            continue
+        info = split_shard_name(name)
+        if info is not None and info["index"] > 1:
+            skipped.append({"file": name, "reason": f"split shard {info['index']} of {info['count']}; loaded through shard 1"})
+            continue
+        if lower in excluded:
+            skipped.append({"file": name, "reason": "draft model (-DraftModel)"})
+            continue
+        if lower.startswith(_NOT_BASE_PREFIXES) or any(marker in lower for marker in _NOT_BASE_MARKERS):
+            skipped.append({"file": name, "reason": "not a base model (repacked output, sidecar, or partial file)"})
+            continue
+        if not matches_model_filter(name, patterns):
+            filtered_out.append(name)
+            continue
+        shards = [path]
+        missing: list[str] = []
+        if info is not None and info["count"] > 1:
+            shards = []
+            for shard in split_shard_paths(path):
+                if shard.is_file():
+                    shards.append(shard)
+                else:
+                    missing.append(str(shard))
+        total = sum(int(shard.stat().st_size) for shard in shards)
+        models.append(
+            {
+                "path": str(path),
+                "name": name,
+                "label": _split_model_label(name),
+                "bytes": int(path.stat().st_size),
+                "total_bytes": int(total),
+                "shards": [str(shard) for shard in shards],
+                "missing_shards": missing,
+            }
+        )
+    return {
+        "models_dir": str(root),
+        "filter": patterns,
+        "models": models,
+        "skipped": skipped,
+        "filtered_out": filtered_out,
+    }
+
+
 def write_plan(hardware_path: str, model_path: str, out_path: str) -> dict:
     """Build a TierWiseAI plan for the laptop. Empty profile: no invented skew."""
     import json
@@ -1883,6 +2001,11 @@ def main(argv: list[str] | None = None) -> int:
     mct1.add_argument("--capture-root", required=True)
     mct1.add_argument("--model", required=True)
     mct1.add_argument("--domain", required=True)
+    discover = sub.add_parser("discover-models")
+    discover.add_argument("--models-dir", required=True)
+    discover.add_argument("--filter", action="append", default=[])
+    discover.add_argument("--exclude", action="append", default=[])
+    discover.add_argument("--out", required=True)
     draft = sub.add_parser("draft-invocation")
     draft.add_argument("--help-file", required=True)
     draft.add_argument("--draft-model", required=True)
@@ -1980,6 +2103,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "mct1-path":
         print(mct1_trace_path(args.capture_root, args.model, args.domain))
+        return 0
+    if args.cmd == "discover-models":
+        payload = discover_models(args.models_dir, model_filter=args.filter, exclude=args.exclude)
+        Path(args.out).write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return 0
     if args.cmd == "draft-invocation":
         try:

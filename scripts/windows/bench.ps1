@@ -4,6 +4,8 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\bench.ps1 -Root E:\TierWise
 #   -Prompts physics,code   (default) or -Prompts all
+#   -ModelFilter "*Qwen4*"   only models whose file name matches (comma-separated wildcards;
+#                 a word with no wildcard matches as a substring). Default: every base GGUF in models\
 #   -Domains coding,terminal_sysadmin   replaces -Prompts for a targeted run
 #   -CustomPromptsDir D:\prompts   .txt stems are extra domains beside the selection
 #   -Heatmap E:\TierWise\results\heatmap.json   use this file and skip auto-capture
@@ -28,6 +30,7 @@ $RunTimeoutSec = 600
 $Force = $false
 $DumpForceModes = $false
 $PromptSpec = "physics,code"
+$ModelFilter = ""
 $Domains = ""
 $CustomPromptsDir = ""
 $Heatmap = ""
@@ -51,6 +54,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-Force" { $Force = $true }
         "-DumpForceModes" { $DumpForceModes = $true }
         "-Prompts" { $PromptSpec = [string]$args[++$i] }
+        "-ModelFilter" { $ModelFilter = [string]$args[++$i] }
         "-Domains" { $Domains = [string]$args[++$i] }
         "-CustomPromptsDir" { $CustomPromptsDir = [string]$args[++$i] }
         "-Heatmap" { $Heatmap = [string]$args[++$i] }
@@ -196,17 +200,39 @@ foreach ($prompt in $prompts) {
     $domainNames += [string]$prompt.Name
 }
 
-$wanted = @(
-    "olmoe-1b-7b-0924-q4_k_m.gguf",
-    "Qwen3-30B-A3B-Q4_K_M.gguf",
-    "Qwen3-30B-A3B-Q5_K_M.gguf"
-)
-$present = @()
-foreach ($name in $wanted) {
-    $path = Join-Path $Root "models\$name"
-    if (Test-Path $path) { $present += $path }
+# Every base GGUF in models\ is benchmarked. A numbered split counts once,
+# through shard 1 (llama.cpp opens -00002-of-0000N and later shards itself).
+# Repacked outputs, .cold files, mmproj/MTP/DFlash sidecars, and -DraftModel
+# are skipped. -ModelFilter narrows the list by file name.
+$modelsDir = Join-Path $Root "models"
+$discoverPath = Join-Path $results "models-discovered.json"
+$discoverArgs = @("-m", "tierwiseai.windows_bench", "discover-models", "--models-dir", $modelsDir, "--out", $discoverPath)
+if (-not [string]::IsNullOrWhiteSpace($ModelFilter)) {
+    $discoverArgs += @("--filter", $ModelFilter)
 }
-if (-not $present) { throw "No GGUF files in $Root\models. Run setup.ps1." }
+if (-not [string]::IsNullOrWhiteSpace($DraftModel)) {
+    $discoverArgs += @("--exclude", ([string]$DraftModel).Trim())
+}
+& $py @discoverArgs
+if ($LASTEXITCODE -ne 0) { throw "discover-models failed with exit $LASTEXITCODE" }
+$discovered = Read-JsonFile $discoverPath
+$present = @()
+$missingShards = @{}
+foreach ($found in (Expand-JsonValue $discovered.models)) {
+    $present += [string]$found.path
+    $gone = @(Expand-JsonValue $found.missing_shards)
+    if ($gone.Count -gt 0) { $missingShards[[string]$found.name] = ($gone -join ", ") }
+}
+foreach ($skip in (Expand-JsonValue $discovered.skipped)) {
+    Write-Host ("Model scan: skip {0} ({1})" -f $skip.file, $skip.reason)
+}
+if (-not $present) {
+    if (-not [string]::IsNullOrWhiteSpace($ModelFilter)) {
+        throw "No GGUF in $modelsDir matches -ModelFilter $ModelFilter."
+    }
+    throw "No GGUF files in $Root\models. Run setup.ps1."
+}
+Write-Host ("Models: " + (($present | ForEach-Object { Split-Path $_ -Leaf }) -join ", "))
 
 function Format-Elapsed([TimeSpan]$Span) {
     $total = [int][Math]::Floor($Span.TotalSeconds)
@@ -546,6 +572,25 @@ foreach ($modelPath in $present) {
     $modelName = Split-Path $modelPath -Leaf
     $fileBytes = (Get-Item $modelPath).Length
     $expect = $expectedBytes[$modelName]
+    if ($missingShards.ContainsKey($modelName)) {
+        $gone = [string]$missingShards[$modelName]
+        Write-Host ("{0} is a split GGUF and these shards are missing: {1}" -f $modelName, $gone)
+        $notes += ("{0} skipped: split shard missing ({1}). Put every -0000N-of-0000M.gguf beside shard 1." -f $modelName, $gone)
+        foreach ($prompt in $prompts) {
+            foreach ($mode in @("stock", "baseline-moe", "tuned")) {
+                $planned += [pscustomobject]@{
+                    Model = $modelName
+                    Prompt = $prompt.Name
+                    Mode = $mode
+                    Argv = @()
+                    FileBytes = $fileBytes
+                    Estimate = $null
+                    Skip = "skipped: split shard missing"
+                }
+            }
+        }
+        continue
+    }
     if ($null -ne $expect -and [int64]$fileBytes -ne [int64]$expect) {
         Write-Host ("{0} is {1} bytes, expected {2}. Incomplete download." -f $modelName, $fileBytes, $expect)
         Write-Host ("Repair: {0}" -f $repair)
@@ -976,8 +1021,10 @@ if ($SkipRepack) {
                     $why = [string]$draftDoc.reason
                     if ([string]::IsNullOrWhiteSpace($why)) { $why = "runner --help has no draft-model flag" }
                     $notes += ("repacked-draft skipped: {0}" -f $why)
+                    # No draft row can run, so its VRAM goes to hot experts instead.
+                    $ReserveDraft = $false
                     if (-not [string]::IsNullOrWhiteSpace($RepackVramBudgetMiB)) {
-                        $notes += "tierwise repack still reserves the draft model because -RepackVramBudgetMiB is set."
+                        $notes += "tierwise repack does not reserve the draft model, because no repacked-draft row can run on this runner."
                     }
                 }
             }

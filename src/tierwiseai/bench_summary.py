@@ -75,7 +75,33 @@ def draft_mode_label(row: dict) -> str | None:
 
 
 def _flag_present(help_text: str, flag: str) -> bool:
-    return bool(re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", help_text or ""))
+    """True when ``flag`` is listed on a help line that does not mark it removed.
+
+    llama.cpp b13104 still lists ``--draft, --draft-n, --draft-max`` under
+    speculative params, but only to say "the argument has been removed".
+    Passing it aborts the run, so a removed flag counts as absent.
+    """
+    pattern = re.compile(rf"(?<![\w-]){re.escape(flag)}(?![\w-])")
+    lines = (help_text or "").splitlines()
+    for index, line in enumerate(lines):
+        if not pattern.search(line):
+            continue
+        tail = " ".join(lines[index : index + 2]).lower()
+        if "has been removed" in tail or "argument removed" in tail:
+            continue
+        return True
+    return False
+
+
+# b13104 registers speculative flags for llama-cli, llama-server, and
+# llama-speculative only (LLAMA_EXAMPLE_CLI / SERVER / SPECULATIVE).
+# llama-completion (LLAMA_EXAMPLE_COMPLETION) has none of them.
+NO_SPEC_REASON = (
+    "runner --help lists neither -md nor --spec-draft-model. llama.cpp b13104 registers "
+    "speculative-decoding flags (-md/--spec-draft-model, --spec-type draft-dflash, "
+    "--spec-draft-n-max) for llama-cli, llama-server, and llama-speculative, not for "
+    "llama-completion, so a DFlash or other draft model cannot run on this runner"
+)
 
 
 def draft_runner_flags(help_text: str) -> dict:
@@ -88,19 +114,26 @@ def draft_runner_flags(help_text: str) -> dict:
     text = help_text or ""
     if _flag_present(text, "-md"):
         model = "-md"
+    elif _flag_present(text, "--spec-draft-model"):
+        model = "--spec-draft-model"
     elif _flag_present(text, "--model-draft"):
         model = "--model-draft"
     else:
         model = None
     if _flag_present(text, "-ngld"):
         ngl = "-ngld"
+    elif _flag_present(text, "--spec-draft-ngl"):
+        ngl = "--spec-draft-ngl"
     elif _flag_present(text, "--n-gpu-layers-draft"):
         ngl = "--n-gpu-layers-draft"
     elif _flag_present(text, "--gpu-layers-draft"):
         ngl = "--gpu-layers-draft"
     else:
         ngl = None
-    if _flag_present(text, "--draft-max"):
+    # b13104 renamed --draft-max to --spec-draft-n-max and made the old name fail.
+    if _flag_present(text, "--spec-draft-n-max"):
+        draft_max = "--spec-draft-n-max"
+    elif _flag_present(text, "--draft-max"):
         draft_max = "--draft-max"
     elif _flag_present(text, "--draft-n-max"):
         draft_max = "--draft-n-max"
@@ -129,7 +162,7 @@ def draft_invocation(
         return {
             "supported": False,
             "argv": [],
-            "reason": "runner --help lists neither --model-draft nor -md",
+            "reason": NO_SPEC_REASON,
             "omitted_note": "",
             "flags": flags,
         }

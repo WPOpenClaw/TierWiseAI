@@ -627,6 +627,11 @@ def build_plan(
                 "f16 KV does not fit on this frontend without shrinking placed experts or the MoE cache. Using q8_0."
             )
     drafts = clamp_spec_drafts(spec_draft_n_max, warnings)
+    if drafts and int(getattr(model, "mtp_bytes", 0) or 0) > 0:
+        warnings.append(
+            f"--spec-type draft-mtp loads the NextN/MTP block(s) {list(getattr(model, 'mtp_layers', []))} "
+            f"({int(model.mtp_bytes) / MIB:.0f} MiB). Expert placement does not count those bytes."
+        )
     backend = rdna_backend
     if backend == "auto":
         backend = str((calibration or {}).get("rdna_backend") or "rocm")

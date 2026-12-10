@@ -331,13 +331,16 @@ def _check_profile_width(profile: Profile, n_expert: int) -> int:
 
 
 def _plans_from_coverage(
-    profile: Profile, n_expert: int, hot_coverage: float
+    profile: Profile, n_expert: int, hot_coverage: float, skip_layers: frozenset[int] = frozenset()
 ) -> tuple[dict[int, dict], dict[int, int], int, int]:
     plans: dict[int, dict] = {}
     n_hot_by_layer: dict[int, int] = {}
     n_hot_total = 0
     considered = _check_profile_width(profile, n_expert)
     for layer, counts in profile.layers.items():
+        if int(layer) in skip_layers:
+            considered -= 1
+            continue
         order = expert_order(counts)
         n_hot = hot_expert_count(counts, hot_coverage)
         n_hot_by_layer[int(layer)] = int(n_hot)
@@ -350,7 +353,26 @@ def _plans_from_coverage(
     return plans, n_hot_by_layer, n_hot_total, considered
 
 
-def _expert_costs(reader, n_expert: int) -> dict[int, int]:
+def _mtp_layers(reader, arch: str) -> frozenset[int]:
+    """NextN / MTP block indexes. llama-completion loads them with TENSOR_SKIP.
+
+    Qwen4-35B-A3B has block_count 41 and nextn_predict_layers 1, so blk.40 is
+    the MTP block. Its experts are never resident in a normal run, so they
+    must not take VRAM budget or count as unprofiled fixed GPU bytes.
+    """
+    blocks = _scalar(reader, f"{arch}.block_count")
+    nextn = _scalar(reader, f"{arch}.nextn_predict_layers")
+    try:
+        blocks = int(blocks) if blocks is not None else 0
+        nextn = int(nextn) if nextn is not None else 0
+    except (TypeError, ValueError):
+        return frozenset()
+    if blocks <= 0 or nextn <= 0 or nextn >= blocks:
+        return frozenset()
+    return frozenset(range(blocks - nextn, blocks))
+
+
+def _expert_costs(reader, n_expert: int, skip_layers: frozenset[int] = frozenset()) -> dict[int, int]:
     """Exact on-disk bytes of one expert slice (gate + up + down, and gate_up)."""
     totals: dict[int, int] = {}
     for tensor in reader.tensors:
@@ -358,7 +380,7 @@ def _expert_costs(reader, n_expert: int) -> dict[int, int]:
         if is_lookup_tensor(name) or _is_cold_tensor(name):
             continue
         layer = _expert_layer(name)
-        if layer is None:
+        if layer is None or layer in skip_layers:
             continue
         nbytes = int(tensor.n_bytes)
         if n_expert <= 0 or nbytes % n_expert != 0:
@@ -377,6 +399,7 @@ def _plans_from_budget(
     budget_bytes: int,
     reserve_bytes: int,
     draft_bytes: int = 0,
+    skip_layers: frozenset[int] = frozenset(),
 ) -> tuple[dict[int, dict], dict[int, int], int, int, list[int]]:
     """Globally greedy hot set that never exceeds ``budget_bytes``.
 
@@ -385,7 +408,7 @@ def _plans_from_budget(
     layer the byte cost is uniform, so the chosen ids are a hottest-first prefix.
     """
     considered = _check_profile_width(profile, n_expert)
-    per_expert = _expert_costs(reader, n_expert)
+    per_expert = _expert_costs(reader, n_expert, skip_layers)
     packable: dict[int, dict] = {}
     unprofiled: list[int] = []
     for layer, per in per_expert.items():
@@ -401,7 +424,7 @@ def _plans_from_budget(
 
     # Charge the budget the same way the GPU estimate does, before picking experts.
     # Unprofiled expert tensors stay whole on the GPU, so they are fixed cost.
-    fixed = _estimate_gpu_bytes(reader, {}, n_expert, reserve_bytes)
+    fixed = _estimate_gpu_bytes(reader, {}, n_expert, reserve_bytes, skip_layers)
     # ``hot_experts`` here is every expert tensor, because nothing is split yet.
     # Subtract the packable layers; those bytes are what the greedy loop spends.
     packable_bytes = sum(info["per"] * n_expert for info in packable.values())
@@ -475,16 +498,29 @@ def _plans_from_budget(
     return plans, n_hot_by_layer, n_hot_total, considered, unprofiled
 
 
-def _estimate_gpu_bytes(reader, plans: dict[int, dict], n_expert: int, reserve_bytes: int) -> dict:
-    """GPU-resident bytes: non-lookup tensors, with split layers charged for the hot slice."""
+def _estimate_gpu_bytes(
+    reader,
+    plans: dict[int, dict],
+    n_expert: int,
+    reserve_bytes: int,
+    skip_layers: frozenset[int] = frozenset(),
+) -> dict:
+    """GPU-resident bytes: non-lookup tensors, with split layers charged for the hot slice.
+
+    Tensors of ``skip_layers`` (the NextN/MTP block) are not loaded and are excluded.
+    """
     non_expert = 0
     hot_experts = 0
     lookup = 0
     lookup_names: list[str] = []
     cold = 0
+    mtp = 0
     for tensor in reader.tensors:
         name = str(tensor.name)
         nbytes = int(tensor.n_bytes)
+        if skip_layers and layer_of(name) in skip_layers:
+            mtp += nbytes
+            continue
         if is_lookup_tensor(name):
             lookup += nbytes
             lookup_names.append(name)
@@ -506,6 +542,7 @@ def _estimate_gpu_bytes(reader, plans: dict[int, dict], n_expert: int, reserve_b
         "hot_experts": int(hot_experts),
         "lookup_excluded": int(lookup),
         "cold_excluded": int(cold),
+        "mtp_excluded": int(mtp),
         "reserve": int(reserve_bytes),
         "total": int(total),
         "lookup_names": lookup_names,
@@ -527,6 +564,46 @@ def _read_split(reader) -> dict | None:
         "count": _as_int(_SPLIT_COUNT),
         "tensors_count": _as_int(_SPLIT_TENSORS),
     }
+
+
+def _sibling_shards(src: str | Path, reader) -> dict:
+    """Numbered siblings of a split source and what they hold.
+
+    The repack rewrites shard 1 only. That is correct when every sibling is
+    PLE-only (llama.cpp ``is_ple_only``: just per_layer_token_embd), which is
+    how unsloth ships Qwen4-35B-A3B UD quants (shard 2 is the 11 GB PLE table).
+    A sibling that holds expert tensors would leave those layers unsplit and
+    their bytes unaccounted, so the repack refuses it.
+    """
+    from tierwiseai.gguf_model import _read_gguf_header, is_ple_only, split_shard_paths
+
+    out = {"count": 1, "ple_shards": [], "other_shards": [], "missing": []}
+    info = _read_split(reader)
+    count = int(info["count"]) if info and info.get("count") else 1
+    out["count"] = count
+    if count <= 1:
+        return out
+    paths = split_shard_paths(src)
+    if len(paths) != count:
+        return out
+    for sibling in paths[1:]:
+        if not sibling.is_file():
+            out["missing"].append(str(sibling))
+            continue
+        header = _read_gguf_header(sibling)
+        names = [str(t.name) for t in header["tensors"]]
+        if is_ple_only(names):
+            out["ple_shards"].append(str(sibling))
+            continue
+        experts = [name for name in names if _expert_layer(name) is not None]
+        if experts:
+            raise RepackError(
+                f"{sibling.name} holds {len(experts)} expert tensor(s) (first: {experts[0]}). "
+                "tierwise repack rewrites shard 1 only. Merge the split first with "
+                "llama-gguf-split --merge, then repack the merged file."
+            )
+        out["other_shards"].append(str(sibling))
+    return out
 
 
 def _split_suffix(split_no: int, split_count: int) -> str:
@@ -630,6 +707,8 @@ def repack_gguf(
     if n_expert is None:
         raise RepackError(f"{arch}.expert_count is missing")
     n_expert = int(n_expert)
+    mtp_layers = _mtp_layers(reader, arch)
+    shards = _sibling_shards(src, reader)
 
     reserve_bytes = _mib_to_bytes(vram_reserve_mib, "vram reserve")
     packing = "hot-coverage"
@@ -652,11 +731,11 @@ def repack_gguf(
                 f"the {float(vram_budget_mib):.3f} MiB budget."
             )
         plans, n_hot_by_layer, n_hot_total, considered, unprofiled = _plans_from_budget(
-            reader, profile, n_expert, budget_bytes, reserve_bytes, draft_bytes
+            reader, profile, n_expert, budget_bytes, reserve_bytes, draft_bytes, mtp_layers
         )
     else:
         plans, n_hot_by_layer, n_hot_total, considered = _plans_from_coverage(
-            profile, n_expert, hot_coverage
+            profile, n_expert, hot_coverage, mtp_layers
         )
 
     if not plans:
@@ -666,7 +745,7 @@ def repack_gguf(
 
     pieces = _plan_pieces(reader, plans, n_expert)
     split = _decide_split(reader, dst, len(pieces))
-    gpu = _estimate_gpu_bytes(reader, plans, n_expert, reserve_bytes)
+    gpu = _estimate_gpu_bytes(reader, plans, n_expert, reserve_bytes, mtp_layers)
     if budget_bytes is not None and gpu["total"] + draft_bytes > budget_bytes:
         raise RepackError(
             "internal: packing used "
@@ -711,6 +790,13 @@ def repack_gguf(
     )
     if split["input"] is not None and split["note"]:
         note = f"{note} {split['note']}"
+    if mtp_layers:
+        note = (
+            f"{note} NextN/MTP block(s) {sorted(int(i) for i in mtp_layers)} are copied unsplit and are "
+            "not charged to the VRAM budget, because llama-completion skips them unless an MTP draft is loaded."
+        )
+    if shards["missing"]:
+        note = f"{note} Missing split shard(s): {', '.join(shards['missing'])}."
     split_out = None
     if split["input"] is not None:
         split_out = {
@@ -720,7 +806,7 @@ def repack_gguf(
             "other_shard_tensors": int(split["other_shard_tensors"]),
             "note": split["note"],
         }
-    per_expert = _expert_costs(reader, n_expert)
+    per_expert = _expert_costs(reader, n_expert, mtp_layers)
     total_expert = sum(int(per) * n_expert for per in per_expert.values())
     hot_expert_bytes = int(gpu["hot_experts"])
     cold_expert_bytes = max(0, total_expert - hot_expert_bytes)
@@ -753,6 +839,7 @@ def repack_gguf(
             "hot_experts": gpu["hot_experts"],
             "lookup_excluded": gpu["lookup_excluded"],
             "cold_excluded": gpu["cold_excluded"],
+            "mtp_excluded": gpu["mtp_excluded"],
             "reserve": gpu["reserve"],
             "total": gpu["total"],
         },
@@ -763,6 +850,9 @@ def repack_gguf(
         "layer_n_hot": {str(i): int(n) for i, n in sorted(n_hot_by_layer.items())},
         "unprofiled_expert_layers": [int(i) for i in sorted(unprofiled)],
         "split": split_out,
+        "shards": shards,
+        "ple_args": list(shards["ple_shards"]),
+        "mtp_layers": sorted(int(i) for i in mtp_layers),
         "draft_vram_mib": float(resolved_draft_mib),
         "draft_model": draft_name,
         "cold_compute_tier": "cpu_ram",
