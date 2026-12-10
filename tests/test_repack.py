@@ -55,6 +55,9 @@ def test_repack_preserves_router_outputs(tmp_path):
     report = repack_gguf(src, dst, profile, hot_coverage=0.8)
     order = report["layers"]["0"]["order"]
     assert order == expert_order(counts)
+    assert report["hot_coverage"] == 0.8
+    assert report["n_experts_total"] == 4
+    assert report["n_hot_total"] == report["layers"]["0"]["n_hot"]
     assert order[0] == 1  # the hottest expert moves to id 0
 
     reader = GGUFReader(str(dst))

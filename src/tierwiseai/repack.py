@@ -129,15 +129,21 @@ def repack_gguf(
     n_expert = int(n_expert)
 
     plans: dict[int, dict] = {}
+    n_hot_total = 0
+    considered = 0
     for layer, counts in profile.layers.items():
         if len(counts) != n_expert:
             raise RepackError(
                 f"layer {layer} profile has {len(counts)} experts, the model has {n_expert}"
             )
+        considered += 1
         order = expert_order(counts)
         n_hot = hot_expert_count(counts, hot_coverage)
         if n_hot <= 0 or n_hot >= n_expert:
+            if n_hot >= n_expert:
+                n_hot_total += n_expert
             continue
+        n_hot_total += int(n_hot)
         plans[int(layer)] = {"order": order, "n_hot": n_hot}
 
     if not plans:
@@ -167,6 +173,9 @@ def repack_gguf(
         "dest": str(dst),
         "architecture": arch,
         "n_expert": n_expert,
+        "hot_coverage": float(hot_coverage),
+        "n_hot_total": int(n_hot_total),
+        "n_experts_total": int(n_expert * considered),
         "layers": {str(i): {"n_hot": p["n_hot"], "order": p["order"]} for i, p in sorted(plans.items())},
         "note": (
             "Hot experts occupy the low ids after this permutation. "

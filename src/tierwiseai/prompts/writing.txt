@@ -1,0 +1,8 @@
+Rewrite this sentence in plain language for a new teammate: "The planner pins attention to the frontend and moves whole expert tensors with one comma-separated override list."
+Draft one status paragraph from these facts only: the probe wrote hardware.json, the GPU is present, and the plan was not started. Do not add timings.
+Edit this into active voice without adding facts: "The seed file was written by the export command and was then left for the server to read on the next launch."
+Turn this changelog bullet into one release-note sentence: "Named prompt packs now include agentic tool use, sysadmin, long-context extraction, and general writing."
+Explain "mixture of experts" in one short paragraph for someone who writes software but has not trained a model.
+Tighten this warning without changing its meaning: "It is important to note that the microsecond figure printed by the planner is an estimate from the cost model and should not be treated as a measured tokens-per-second result."
+Write a subject line and a first sentence for an email whose only facts are: the Windows probe could not find nvidia-smi, and no plan was produced.
+Which sentence is clearer, and why, in two sentences: "Experts that are hot stay resident." versus "The residency of those experts which are considered hot is maintained."

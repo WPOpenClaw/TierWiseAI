@@ -1,6 +1,7 @@
 """Parse scripts/windows/*.ps1 with PowerShell's language parser."""
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,6 +18,21 @@ EXPECTED_BYTES = {
     "Qwen3-30B-A3B-Q4_K_M.gguf": 18556685824,
     "Qwen3-30B-A3B-Q5_K_M.gguf": 21725580800,
 }
+
+
+def test_windows_powershell_stays_compatible_with_5_1():
+    """Reject operators Windows PowerShell 5.1 cannot parse.
+
+    ``pwsh`` on Ubuntu runs the language parser when it is installed.
+    This check still runs in that absence: no null-coalescing, no pipeline
+    chain operators, and no ternary.
+    """
+    root = ROOT / "scripts" / "windows"
+    banned = re.compile(r"\?\?|(?<![\w.])&&(?![\w.])|(?<![\w.])\|\|(?![\w.])|\?\:")
+    for path in sorted(root.glob("*.ps1")):
+        text = path.read_text(encoding="ascii")
+        assert banned.search(text) is None, path.name
+        assert "\x00" not in text
 
 
 def test_windows_powershell_scripts_parse():

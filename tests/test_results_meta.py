@@ -233,13 +233,20 @@ def test_summary_command_writes_meta_and_rejects_a_bad_heatmap(tmp_path: Path):
     )
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["meta"]["prompts"] == [
-        "physics",
-        "code",
-        "agentic_tools",
-        "sysadmin_devops",
-        "long_context_rag",
-        "writing_general",
+        "coding",
+        "math",
+        "science",
+        "agentic",
+        "reasoning",
+        "terminal_sysadmin",
+        "writing",
     ]
+    catalog = {row["id"]: row for row in payload["meta"]["domain_catalog"]}
+    assert catalog["coding"]["aa_category"] == "Coding"
+    assert catalog["coding"]["aa_benchmark_family"] == "LiveCodeBench / SciCode"
+    assert catalog["coding"]["aa_taxonomy_reference"] is True
+    assert catalog["writing"]["aa_taxonomy_reference"] is False
+    assert "upstream reference" in payload["meta"]["domain_catalog_note"]
     assert payload["meta"]["heatmap"]["status"] == "not_captured_on_unpatched_binary"
     assert payload["meta"]["heatmap"]["domains"] == payload["meta"]["prompts"]
     assert "wall s" in md.read_text(encoding="utf-8")

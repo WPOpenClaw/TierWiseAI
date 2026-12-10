@@ -194,6 +194,17 @@ def test_timings_parser_and_summary_keep_units_apart():
     parsed = parse_llama_timings(log)
     assert parsed["prompt_tokens_per_second"] == 100.0
     assert parsed["gen_tokens_per_second"] == 50.0
+    assert parsed["load_s"] is None
+    assert parsed["compute_s"] is None
+    timed = parse_llama_timings(
+        "common_perf_print:        load time =   2500.00 ms\n"
+        + log
+        + "common_perf_print:       total time =   4500.00 ms /   30 tokens\n"
+        + "GGML_GPU_HOST_FALLBACK cudaMalloc failed to allocate, out of memory\n"
+    )
+    assert timed["load_s"] == 2.5
+    assert timed["compute_s"] == 4.5
+    assert timed["allocation_failed"] is True
     text = render_summary(
         [
             {

@@ -4,8 +4,13 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\bench.ps1 -Root E:\TierWise
 #   -Prompts physics,code   (default) or -Prompts all
+#   -Domains coding,terminal_sysadmin   replaces -Prompts for a targeted run
+#   -CustomPromptsDir D:\prompts   .txt stems are extra domains beside the selection
 #   -Heatmap E:\TierWise\results\heatmap.json   use this file and skip auto-capture
 #   -SkipHeatmap   do not run the per-domain capture pass
+#   -SkipRepack    do not build or time a hot/cold GGUF
+#   -RepackHotCoverage 0.80   first coverage; steps down 0.80, 0.75, 0.70, 0.65
+#   -KeepRepacked  leave the temporary repacked GGUF on disk
 param()
 $Root = "E:\TierWise"
 $NPredict = 512
@@ -13,8 +18,13 @@ $Repeat = 2
 $RunTimeoutSec = 600
 $Force = $false
 $PromptSpec = "physics,code"
+$Domains = ""
+$CustomPromptsDir = ""
 $Heatmap = ""
 $SkipHeatmap = $false
+$SkipRepack = $false
+$KeepRepacked = $false
+$RepackHotCoverage = "0.80"
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" { $Root = [string]$args[++$i] }
@@ -23,8 +33,13 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-RunTimeoutSec" { $RunTimeoutSec = [int]$args[++$i] }
         "-Force" { $Force = $true }
         "-Prompts" { $PromptSpec = [string]$args[++$i] }
+        "-Domains" { $Domains = [string]$args[++$i] }
+        "-CustomPromptsDir" { $CustomPromptsDir = [string]$args[++$i] }
         "-Heatmap" { $Heatmap = [string]$args[++$i] }
         "-SkipHeatmap" { $SkipHeatmap = $true }
+        "-SkipRepack" { $SkipRepack = $true }
+        "-KeepRepacked" { $KeepRepacked = $true }
+        "-RepackHotCoverage" { $RepackHotCoverage = [string]$args[++$i] }
     }
 }
 if ($Repeat -lt 1) { $Repeat = 1 }
@@ -96,8 +111,11 @@ $patchPath = Join-Path $results "patches.json"
 if ($LASTEXITCODE -ne 0) { throw "reading llama-cli --help failed with exit $LASTEXITCODE" }
 
 $promptDir = Join-Path $Root "repo\src\tierwiseai\prompts"
+if (-not [string]::IsNullOrWhiteSpace($Domains)) {
+    $PromptSpec = $Domains
+}
 # Do not wrap this call in @(). The function returns the array with a leading comma.
-$prompts = Resolve-TierwisePromptSet -PromptDir $promptDir -Spec $PromptSpec
+$prompts = Resolve-TierwisePromptSet -PromptDir $promptDir -Spec $PromptSpec -CustomDir $CustomPromptsDir
 $domainNames = @()
 foreach ($prompt in $prompts) {
     $domainNames += [string]$prompt.Name
@@ -255,6 +273,66 @@ function Write-ResultFile([object[]]$Items, [string]$Path) {
     Write-Utf8NoBom $Path $json
 }
 
+function Format-InvariantNumber([double]$Number) {
+    return $Number.ToString("0.00", [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Clear-RepackedGguf {
+    param([string]$Path, [switch]$Always)
+    if ((-not $Always) -and $KeepRepacked) { return }
+    if ([string]::IsNullOrWhiteSpace($Path)) { return }
+    if (Test-Path -LiteralPath $Path) {
+        Remove-Item -LiteralPath $Path -Force
+    }
+}
+
+function Get-RepackArgv {
+    param([string]$Exe, [string]$Model, [string]$PromptFile)
+    $argv = @(
+        $Exe,
+        "-m", $Model,
+        "-ngl", "99",
+        "--fit", "off",
+        "--load-mode", "none",
+        "-ot", '\.weight\.cold$=CPU',
+        "-c", "2048",
+        "-n", ([string]$NPredict),
+        "--ignore-eos",
+        "--no-conversation",
+        "--single-turn",
+        "-f", $PromptFile
+    )
+    return ,$argv
+}
+
+function Read-LlamaSample {
+    param($Measured, [string]$LogOut, [string]$LogErr, [string]$Combined, [string]$ParsedPath, [int]$Rep)
+    $combinedText = ""
+    if (Test-Path -LiteralPath $LogOut) { $combinedText += [System.IO.File]::ReadAllText($LogOut) }
+    if (Test-Path -LiteralPath $LogErr) { $combinedText += [System.IO.File]::ReadAllText($LogErr) }
+    Write-Utf8NoBom $Combined $combinedText
+    & $py -m tierwiseai.windows_bench parse-log --log $Combined --out $ParsedPath
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $parsed = Read-JsonFile $ParsedPath
+    $sample = [pscustomobject]@{
+        repeat = $Rep
+        wall_s = $Measured.Wall
+        load_s = $parsed.load_s
+        compute_s = $parsed.compute_s
+        prompt_tokens_per_second = $parsed.prompt_tokens_per_second
+        gen_tokens_per_second = $parsed.gen_tokens_per_second
+        vram_peak_mib = $Measured.Peak
+        exit_code = $Measured.Exit
+        host_fallback_seen = [bool]$parsed.host_fallback_seen
+        allocation_failed = [bool]$parsed.allocation_failed
+    }
+    if ($null -ne $Measured.Exit -and [string]$Measured.Exit -ne "0") {
+        $tailLines = Get-StderrTail -Text ([string]$Measured.ErrText)
+        $sample | Add-Member -NotePropertyName stderr_tail -NotePropertyValue $tailLines
+    }
+    return $sample
+}
+
 $rowsPath = Join-Path $results "rows.json"
 $previous = @{}
 if ((Test-Path $rowsPath) -and -not $Force) {
@@ -390,12 +468,17 @@ foreach ($job in $planned) {
             mode = $job.Mode
             status = $job.Skip
             wall_s = 0
+            load_s = $null
+            compute_s = $null
             prompt_tokens_per_second = $null
             gen_tokens_per_second = $null
             vram_peak_mib = $null
             host_fallback_seen = $false
             spill_inferred = $false
             expert_us_estimate = $null
+            hot_coverage = $null
+            n_hot_total = $null
+            n_experts_total = $null
             exit_code = $null
             model_bytes = $job.FileBytes
             runner = $runner
@@ -433,6 +516,8 @@ foreach ($job in $planned) {
         $sample = [pscustomobject]@{
             repeat = $rep
             wall_s = $measured.Wall
+            load_s = $parsed.load_s
+            compute_s = $parsed.compute_s
             prompt_tokens_per_second = $parsed.prompt_tokens_per_second
             gen_tokens_per_second = $parsed.gen_tokens_per_second
             vram_peak_mib = $measured.Peak
@@ -459,12 +544,17 @@ foreach ($job in $planned) {
         mode = $job.Mode
         status = $status
         wall_s = $medianWall
+        load_s = Get-Median @($samples | ForEach-Object { $_.load_s })
+        compute_s = Get-Median @($samples | ForEach-Object { $_.compute_s })
         prompt_tokens_per_second = Get-Median @($samples | ForEach-Object { $_.prompt_tokens_per_second })
         gen_tokens_per_second = Get-Median @($samples | ForEach-Object { $_.gen_tokens_per_second })
         vram_peak_mib = $medianVram
         host_fallback_seen = $anyFallback
         spill_inferred = $spill
         expert_us_estimate = $job.Estimate
+        hot_coverage = $null
+        n_hot_total = $null
+        n_experts_total = $null
         exit_code = $samples[-1].exit_code
         model_bytes = $job.FileBytes
         runner = $runner
@@ -483,6 +573,7 @@ foreach ($job in $planned) {
     Write-ResultFile $rows $rowsPath
 }
 
+$captureRan = $false
 # Heatmap capture is a separate pass. It does not append timed rows.
 # tierwise-llama-b13104-win-cuda-x64.zip ships llama-completion.exe and does
 # not ship llama-imatrix.exe. capture-plan uses llama-imatrix when that exe
@@ -494,7 +585,8 @@ if ($Heatmap) {
 } elseif ($SkipHeatmap) {
     $notes += "Heatmap capture skipped (-SkipHeatmap)."
 } else {
-    $notes += "Heatmap capture is a separate pass and is not included in the timed rows. llama-imatrix.exe is used when it is installed. Otherwise LLAMA_MOE_CACHE_TRACE is set on the runner with expert tensors pinned to CPU."
+    $captureRan = $true
+    $notes += "Heatmap capture is a separate pass and is not included in the timed rows. llama-imatrix.exe is used when it is installed. Otherwise LLAMA_MOE_CACHE_TRACE is set on the runner with expert tensors pinned to CPU. When repack is enabled, the MCT1 attempt still runs so the trace is on disk."
     if ($Force) {
         if (Test-Path -LiteralPath $captureRoot) {
             Remove-Item -LiteralPath $captureRoot -Recurse -Force
@@ -561,6 +653,20 @@ if ($Heatmap) {
                 continue
             }
             $spec = Read-JsonFile $specPath
+            if ($spec.skip -and -not $SkipRepack) {
+                $traceNeeded = (& $py -m tierwiseai.windows_bench mct1-path --capture-root $captureRoot --model $capJob.ModelPath --domain $capJob.Prompt).Trim()
+                if (-not [string]::IsNullOrWhiteSpace($traceNeeded) -and -not (Test-Path -LiteralPath $traceNeeded)) {
+                    Write-Host ("heatmap [{0}/{1}] {2} has no MCT1 trace; capturing it for repack" -f $captureIndex, $captureTotal, $label)
+                    if ($planArgs -notcontains "--force") { $planArgs += "--force" }
+                    & $py @planArgs
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Warning ("Heatmap plan failed for {0} (exit {1}). Continuing." -f $label, $LASTEXITCODE)
+                        $notes += ("Heatmap plan failed for {0}." -f $label)
+                        continue
+                    }
+                    $spec = Read-JsonFile $specPath
+                }
+            }
             if ($spec.skip) {
                 Write-Host ("heatmap [{0}/{1}] skip {2} (already captured; pass -Force to redo)" -f $captureIndex, $captureTotal, $label)
                 continue
@@ -573,9 +679,12 @@ if ($Heatmap) {
                 continue
             }
             $imported = $false
+            $gotMct1 = $false
             foreach ($attempt in $attempts) {
-                if ($imported) { break }
                 $method = [string]$attempt.method
+                if ($gotMct1) { break }
+                if ($imported -and $SkipRepack) { break }
+                if ($imported -and $method -ne "mct1") { continue }
                 $argv = New-Object System.Collections.Generic.List[string]
                 foreach ($part in (Expand-JsonValue $attempt.argv)) {
                     [void]$argv.Add([string]$part)
@@ -626,6 +735,7 @@ if ($Heatmap) {
                     continue
                 }
                 $imported = $true
+                if ($method -eq "mct1") { $gotMct1 = $true }
                 $notes += ("Heatmap {0} captured for {1} with {2}." -f $capJob.Prompt, $capJob.ModelName, $method)
             }
             if (-not $imported) {
@@ -652,7 +762,315 @@ if ($Heatmap) {
     }
 }
 
-$notes += "expert_us_estimate is a cost-model sum in microseconds per token. tok/s columns are llama measurements. Do not treat one as a prediction of the other. wall_s is the measured process time."
+# Repacked mode is a later pass. Stock, baseline-moe, and tuned stay zero-overhead.
+# The per-domain MCT1 trace comes from the heatmap capture above. The temporary
+# GGUF is deleted after that domain's repeats unless -KeepRepacked was passed.
+if ($SkipRepack) {
+    $notes += "Repacked mode skipped (-SkipRepack)."
+} else {
+    $notes += "Repacked mode runs after heatmap capture. It requires patched_capabilities.hot_cold_tensors and architecture qwen3moe (Patch 0003). olmoe and other architectures are skipped with a reason. Coverage starts at $RepackHotCoverage and steps down through 0.80, 0.75, 0.70, 0.65 when the load reports GGML_GPU_HOST_FALLBACK, failed to allocate, or out of memory. LLAMA_GPU_NO_HOST_FALLBACK=1 is set only for these runs."
+    if ($SkipHeatmap -or -not $captureRan) {
+        $notes += "Repacked mode needs a per-domain MCT1 trace from heatmap capture. This run did not capture one, so repacked rows are skipped unless a trace is already on disk."
+    }
+    $ladderPath = Join-Path $results "repack-ladder.json"
+    & $py -m tierwiseai.windows_bench coverage-ladder --start $RepackHotCoverage --out $ladderPath
+    if ($LASTEXITCODE -ne 0) {
+        $notes += "Repacked mode skipped: -RepackHotCoverage $RepackHotCoverage was rejected."
+    } else {
+        $ladderDoc = Read-JsonFile $ladderPath
+        $coverages = @(Expand-JsonValue $ladderDoc.coverages)
+        $repackTotal = @($heatmapModels).Count * @($prompts).Count
+        $repackIndex = 0
+        foreach ($heatModel in $heatmapModels) {
+            $modelName = [string]$heatModel.Name
+            $modelPath = [string]$heatModel.Path
+            $fileBytes = [int64]$heatModel.Bytes
+            $planPath = Join-Path $results ("plan-" + $modelName + ".json")
+            $arch = ""
+            if (Test-Path -LiteralPath $planPath) {
+                $planDoc = Read-JsonFile $planPath
+                if ($null -ne $planDoc.model -and $null -ne $planDoc.model.architecture) {
+                    $arch = [string]$planDoc.model.architecture
+                }
+            }
+            if ([string]::IsNullOrWhiteSpace($arch)) { $arch = "unknown" }
+            $gatePath = Join-Path $results ("repack-gate-" + $modelName + ".json")
+            & $py -m tierwiseai.windows_bench repack-gate --help-file $helpPath --list-file $listPath --architecture $arch --out $gatePath
+            if ($LASTEXITCODE -ne 0) {
+                $notes += ("{0} repacked skipped: repack-gate failed." -f $modelName)
+                continue
+            }
+            $gate = Read-JsonFile $gatePath
+            $gateRun = $false
+            if ($null -ne $gate.run) { $gateRun = [bool]$gate.run }
+            if (-not $gateRun) {
+                $why = [string]$gate.reason
+                if ([string]::IsNullOrWhiteSpace($why)) { $why = "repacked is not supported for this model" }
+                $notes += ("{0} repacked skipped: {1}" -f $modelName, $why)
+                foreach ($prompt in $prompts) {
+                    $repackIndex += 1
+                    $key = "$modelName|$($prompt.Name)|repacked"
+                    if ($previous.ContainsKey($key)) {
+                        Write-Host ("repack [{0}/{1}] skip {2} {3} (already completed; pass -Force to redo)" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
+                        $rows += $previous[$key]
+                        Write-ResultFile $rows $rowsPath
+                        continue
+                    }
+                    Write-Host ("repack [{0}/{1}] skipped {2} {3}" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
+                    $rows += [pscustomobject]@{
+                        model = $modelName
+                        prompt_name = $prompt.Name
+                        mode = "repacked"
+                        status = ("skipped: " + $why)
+                        wall_s = $null
+                        load_s = $null
+                        compute_s = $null
+                        prompt_tokens_per_second = $null
+                        gen_tokens_per_second = $null
+                        vram_peak_mib = $null
+                        host_fallback_seen = $false
+                        spill_inferred = $false
+                        expert_us_estimate = $null
+                        hot_coverage = $null
+                        n_hot_total = $null
+                        n_experts_total = $null
+                        exit_code = $null
+                        model_bytes = $fileBytes
+                        runner = $runner
+                    }
+                    Write-ResultFile $rows $rowsPath
+                }
+                continue
+            }
+            foreach ($prompt in $prompts) {
+                $repackIndex += 1
+                $key = "$modelName|$($prompt.Name)|repacked"
+                if ($previous.ContainsKey($key)) {
+                    Write-Host ("repack [{0}/{1}] skip {2} {3} (already completed; pass -Force to redo)" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
+                    $rows += $previous[$key]
+                    Write-ResultFile $rows $rowsPath
+                    continue
+                }
+                $traceLine = (& $py -m tierwiseai.windows_bench mct1-path --capture-root $captureRoot --model $modelPath --domain $prompt.Name).Trim()
+                if ([string]::IsNullOrWhiteSpace($traceLine) -or -not (Test-Path -LiteralPath $traceLine)) {
+                    $why = "no per-domain MCT1 trace on disk"
+                    $notes += ("{0} {1} repacked skipped: {2}." -f $modelName, $prompt.Name, $why)
+                    $rows += [pscustomobject]@{
+                        model = $modelName
+                        prompt_name = $prompt.Name
+                        mode = "repacked"
+                        status = ("skipped: " + $why)
+                        wall_s = $null
+                        load_s = $null
+                        compute_s = $null
+                        prompt_tokens_per_second = $null
+                        gen_tokens_per_second = $null
+                        vram_peak_mib = $null
+                        host_fallback_seen = $false
+                        spill_inferred = $false
+                        expert_us_estimate = $null
+                        hot_coverage = $null
+                        n_hot_total = $null
+                        n_experts_total = $null
+                        exit_code = $null
+                        model_bytes = $fileBytes
+                        runner = $runner
+                    }
+                    Write-ResultFile $rows $rowsPath
+                    continue
+                }
+                $profilePath = Join-Path $results ("profile-" + $modelName + "-" + $prompt.Name + ".json")
+                $profileName = ([System.IO.Path]::GetFileNameWithoutExtension($modelName)) + "-" + $prompt.Name
+                & $py -m tierwiseai profile task --trace $traceLine --name $profileName -o $profilePath
+                if ($LASTEXITCODE -ne 0) {
+                    $notes += ("{0} {1} repacked skipped: profile task failed." -f $modelName, $prompt.Name)
+                    $rows += [pscustomobject]@{
+                        model = $modelName
+                        prompt_name = $prompt.Name
+                        mode = "repacked"
+                        status = "skipped: profile task failed"
+                        wall_s = $null
+                        load_s = $null
+                        compute_s = $null
+                        prompt_tokens_per_second = $null
+                        gen_tokens_per_second = $null
+                        vram_peak_mib = $null
+                        host_fallback_seen = $false
+                        spill_inferred = $false
+                        expert_us_estimate = $null
+                        hot_coverage = $null
+                        n_hot_total = $null
+                        n_experts_total = $null
+                        exit_code = $null
+                        model_bytes = $fileBytes
+                        runner = $runner
+                    }
+                    Write-ResultFile $rows $rowsPath
+                    continue
+                }
+                $tmpGguf = Join-Path $results ("repack-" + $modelName + "-" + $prompt.Name + ".gguf")
+                $reportPath = Join-Path $results ("repack-" + $modelName + "-" + $prompt.Name + ".json")
+                $samples = @()
+                $fit = $false
+                $hardError = $false
+                $anyTimeout = $false
+                $anyFallback = $false
+                $usedCoverage = $null
+                $nHot = $null
+                $nExp = $null
+                $commandText = ""
+                $argvKept = @()
+                $measured = $null
+                try {
+                    foreach ($cov in $coverages) {
+                        Clear-RepackedGguf -Path $tmpGguf -Always
+                        $covText = Format-InvariantNumber ([double]$cov)
+                        & $py -m tierwiseai repack --model $modelPath --profile $profilePath --hot-coverage $covText --report $reportPath -o $tmpGguf
+                        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tmpGguf)) {
+                            $hardError = $true
+                            $notes += ("{0} {1} repack failed at coverage {2}." -f $modelName, $prompt.Name, $covText)
+                            break
+                        }
+                        $report = Read-JsonFile $reportPath
+                        $argvKept = Get-RepackArgv -Exe $runner -Model $tmpGguf -PromptFile $prompt.File
+                        $quoted = @()
+                        foreach ($part in $argvKept) { $quoted += (Format-ProcessArgument ([string]$part)) }
+                        $commandText = $quoted -join " "
+                        $logOut = Join-Path $results ("log-repacked-" + $modelName + "-" + $prompt.Name + ".r1.out.txt")
+                        $logErr = Join-Path $results ("log-repacked-" + $modelName + "-" + $prompt.Name + ".r1.err.txt")
+                        $combined = Join-Path $results ("combined-repacked-" + $modelName + "-" + $prompt.Name + ".r1.txt")
+                        $parsedPath = Join-Path $results ("parsed-repacked-" + $modelName + "-" + $prompt.Name + ".r1.json")
+                        $repLabel = "repacked {0} {1} coverage {2} repeat 1/{3}" -f $modelName, $prompt.Name, $covText, $Repeat
+                        $env:LLAMA_GPU_NO_HOST_FALLBACK = "1"
+                        try {
+                            $measured = Invoke-Llama $argvKept $logOut $logErr $repackIndex $repackTotal $repLabel $overallStart $finishedWalls
+                        } finally {
+                            Remove-Item Env:\LLAMA_GPU_NO_HOST_FALLBACK -ErrorAction SilentlyContinue
+                        }
+                        $sample = Read-LlamaSample $measured $logOut $logErr $combined $parsedPath 1
+                        if ($null -eq $sample) {
+                            $hardError = $true
+                            $notes += ("{0} {1} repacked log parse failed." -f $modelName, $prompt.Name)
+                            break
+                        }
+                        if ($measured.TimedOut) {
+                            $anyTimeout = $true
+                            $samples += $sample
+                            break
+                        }
+                        if ($sample.allocation_failed) {
+                            $notes += ("{0} {1} coverage {2} did not fit without host fallback. Stepping down." -f $modelName, $prompt.Name, $covText)
+                            continue
+                        }
+                        if ($null -ne $measured.Exit -and [string]$measured.Exit -ne "0") {
+                            $hardError = $true
+                            $samples += $sample
+                            $notes += ("{0} {1} repacked exited {2} at coverage {3}." -f $modelName, $prompt.Name, $measured.Exit, $covText)
+                            break
+                        }
+                        $fit = $true
+                        $usedCoverage = [double]$cov
+                        if ($null -ne $report.n_hot_total) { $nHot = $report.n_hot_total }
+                        if ($null -ne $report.n_experts_total) { $nExp = $report.n_experts_total }
+                        if ($sample.host_fallback_seen) { $anyFallback = $true }
+                        $samples += $sample
+                        break
+                    }
+                    if ($fit) {
+                        for ($rep = 2; $rep -le $Repeat; $rep++) {
+                            $logOut = Join-Path $results ("log-repacked-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".out.txt")
+                            $logErr = Join-Path $results ("log-repacked-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".err.txt")
+                            $combined = Join-Path $results ("combined-repacked-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".txt")
+                            $parsedPath = Join-Path $results ("parsed-repacked-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".json")
+                            $repLabel = "repacked {0} {1} repeat {2}/{3}" -f $modelName, $prompt.Name, $rep, $Repeat
+                            $env:LLAMA_GPU_NO_HOST_FALLBACK = "1"
+                            try {
+                                $measured = Invoke-Llama $argvKept $logOut $logErr $repackIndex $repackTotal $repLabel $overallStart $finishedWalls
+                            } finally {
+                                Remove-Item Env:\LLAMA_GPU_NO_HOST_FALLBACK -ErrorAction SilentlyContinue
+                            }
+                            $sample = Read-LlamaSample $measured $logOut $logErr $combined $parsedPath $rep
+                            if ($null -eq $sample) {
+                                $hardError = $true
+                                continue
+                            }
+                            if ($measured.TimedOut) { $anyTimeout = $true }
+                            elseif ($null -ne $measured.Exit -and [string]$measured.Exit -ne "0") { $hardError = $true }
+                            if ($sample.host_fallback_seen -or $sample.allocation_failed) { $anyFallback = $true }
+                            $samples += $sample
+                        }
+                    }
+                } finally {
+                    if ($fit) { Clear-RepackedGguf -Path $tmpGguf }
+                    else { Clear-RepackedGguf -Path $tmpGguf -Always }
+                }
+                $status = "ok"
+                if (-not $fit -and -not $anyTimeout -and -not $hardError) {
+                    $status = "skipped: no zero-fallback coverage fit"
+                    $notes += ("{0} {1} repacked skipped: no coverage in the ladder fit without host fallback." -f $modelName, $prompt.Name)
+                } elseif ($anyTimeout) {
+                    $status = "timeout"
+                    $notes += ("repacked {0} {1} timeout after {2} s. The process tree was killed." -f $modelName, $prompt.Name, $RunTimeoutSec)
+                } elseif ($hardError -and -not $fit) {
+                    $status = "error"
+                } elseif ($hardError) {
+                    $status = "error"
+                }
+                $medianWall = $null
+                $medianVram = $null
+                $medianLoad = $null
+                $medianCompute = $null
+                $medianPrompt = $null
+                $medianGen = $null
+                $exitCode = $null
+                if ($samples.Count -gt 0) {
+                    $medianWall = Get-Median @($samples | ForEach-Object { $_.wall_s })
+                    $medianVram = Get-Median @($samples | ForEach-Object { $_.vram_peak_mib })
+                    $medianLoad = Get-Median @($samples | ForEach-Object { $_.load_s })
+                    $medianCompute = Get-Median @($samples | ForEach-Object { $_.compute_s })
+                    $medianPrompt = Get-Median @($samples | ForEach-Object { $_.prompt_tokens_per_second })
+                    $medianGen = Get-Median @($samples | ForEach-Object { $_.gen_tokens_per_second })
+                    $exitCode = $samples[-1].exit_code
+                }
+                $spill = $false
+                if ($null -ne $medianVram -and $medianVram -gt 0 -and $fileBytes -gt ($medianVram * 1MB * 1.2)) { $spill = $true }
+                $row = [pscustomobject]@{
+                    model = $modelName
+                    prompt_name = $prompt.Name
+                    mode = "repacked"
+                    status = $status
+                    wall_s = $medianWall
+                    load_s = $medianLoad
+                    compute_s = $medianCompute
+                    prompt_tokens_per_second = $medianPrompt
+                    gen_tokens_per_second = $medianGen
+                    vram_peak_mib = $medianVram
+                    host_fallback_seen = $anyFallback
+                    spill_inferred = $spill
+                    expert_us_estimate = $null
+                    hot_coverage = $usedCoverage
+                    n_hot_total = $nHot
+                    n_experts_total = $nExp
+                    exit_code = $exitCode
+                    model_bytes = $fileBytes
+                    runner = $runner
+                    command = $commandText
+                    argv = @($argvKept)
+                    samples = @($samples)
+                }
+                if ($fit) {
+                    $row | Add-Member -NotePropertyName n_predict -NotePropertyValue $NPredict
+                    $row | Add-Member -NotePropertyName repeats -NotePropertyValue $Repeat
+                }
+                $rows += $row
+                if ($status -eq "ok" -and $null -ne $medianWall) { [void]$finishedWalls.Add([double]$medianWall) }
+                Write-ResultFile $rows $rowsPath
+            }
+        }
+    }
+}
+
+$notes += "expert_us_estimate is a cost-model sum in microseconds per token. tok/s columns are llama measurements. Do not treat one as a prediction of the other. wall_s is the measured process time. load_s is llama.cpp load time and compute_s is llama.cpp total time, for every mode."
 $patchInfo = Read-JsonFile $patchPath
 $advertisesSeed = $false
 $advertisesPci = $false

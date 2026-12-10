@@ -584,6 +584,7 @@ def build_plan(
         "profile": {"name": profile.name, "source": profile.source, "estimate": profile.estimate},
         "model": {
             "source": model.source,
+            "architecture": model.architecture,
             "n_layer": model.n_layer,
             "n_expert": model.n_expert,
             "dense_bytes": model.dense_bytes,
