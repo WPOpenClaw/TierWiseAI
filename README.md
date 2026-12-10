@@ -228,6 +228,18 @@ prompt text. Someone with the same base GGUF could pack that file for their
 own budget without a calibration pass, or start `--learn` from it and export
 an adapted profile. `--learn` is not a flag you can pass today.
 
+Learning mode from bench data is shipped. `tierwise learn` turns `tuned` and
+`repacked` on or off per (model, domain, VRAM) from measured prompt and decode
+speed, host fallback, and stability, and falls back to the routing heatmap's
+Gini and skewed-layer ratio when a domain has no runs
+([docs/LEARNING_MODE.md](docs/LEARNING_MODE.md)):
+
+```bash
+tierwise learn ingest benchmarks/runs
+tierwise learn status --workload interactive
+tierwise learn recommend --model Qwen4 --domain coding --workload long_context
+```
+
 Prompt packs live in `src/tierwiseai/prompts/`. The AA suite is `coding`,
 `math`, `science`, `agentic`, `reasoning`, `terminal_sysadmin`, and `writing`.
 Legacy packs (`physics`, `code`, `agentic_tools`, `sysadmin_devops`,

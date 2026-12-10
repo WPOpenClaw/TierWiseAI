@@ -404,6 +404,34 @@ def main(argv: list[str] | None = None) -> int:
     )
     tel_sum.set_defaults(func=_cmd_telemetry_summarize)
 
+    learn_top = sub.add_parser(
+        "learn",
+        help="learning mode: turn tuning/repacking on or off per domain from measured bench data",
+    )
+    learn_sub = learn_top.add_subparsers(dest="learn_cmd", required=True)
+    learn_ingest = learn_sub.add_parser("ingest", help="fold RESULTS.json files (or folders of them) into the learned policy")
+    learn_ingest.add_argument("paths", nargs="+", help="RESULTS.json files, folders, or globs")
+    _add_policy_flag(learn_ingest)
+    learn_ingest.add_argument("--json", action="store_true", help="print the ingest summary as JSON")
+    learn_ingest.set_defaults(func=_cmd_learn_ingest)
+    learn_rec = learn_sub.add_parser("recommend", help="tuning on/off and the mode for one model and domain")
+    learn_rec.add_argument("--model", required=True, help="model file name or a unique part of it")
+    learn_rec.add_argument("--domain", required=True)
+    learn_rec.add_argument("--vram-mib", type=int, default=None)
+    _add_workload_flags(learn_rec)
+    learn_rec.add_argument("--gini", type=float, default=None, help="routing Gini for a cold start")
+    learn_rec.add_argument("--top-share", type=float, default=None, help="top-20%% expert share for a cold start")
+    learn_rec.add_argument("--skewed-ratio", type=float, default=None, help="skewed layers / total layers for a cold start")
+    _add_policy_flag(learn_rec)
+    learn_rec.add_argument("--json", action="store_true")
+    learn_rec.set_defaults(func=_cmd_learn_recommend)
+    learn_stat = learn_sub.add_parser("status", help="tuning on/off table for every learned (model, domain, VRAM)")
+    learn_stat.add_argument("--model", default=None)
+    _add_workload_flags(learn_stat)
+    _add_policy_flag(learn_stat)
+    learn_stat.add_argument("--json", action="store_true")
+    learn_stat.set_defaults(func=_cmd_learn_status)
+
     args = parser.parse_args(argv)
     try:
         return args.func(args)
@@ -1094,3 +1122,88 @@ def json_summary(obj: dict) -> str:
 
 
 __all__ = ["main", "console"]
+
+
+def _add_policy_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--policy-path",
+        type=Path,
+        default=None,
+        help="learned policy JSON (default $TIERWISE_POLICY_PATH or ~/.tierwise/learned_policy.json)",
+    )
+
+
+def _add_workload_flags(parser: argparse.ArgumentParser) -> None:
+    from tierwiseai.learner import WORKLOADS
+
+    parser.add_argument("--workload", default="interactive", choices=sorted(WORKLOADS))
+    parser.add_argument("--prompt-tokens", type=int, default=None, help="override the workload's prompt tokens")
+    parser.add_argument("--gen-tokens", type=int, default=None, help="override the workload's generated tokens")
+
+
+def _cmd_learn_ingest(args: argparse.Namespace) -> int:
+    from tierwiseai import learner
+
+    store = learner.load_store(args.policy_path)
+    summary = learner.ingest_paths(store, args.paths)
+    target = learner.save_store(store, args.policy_path)
+    summary["policy_path"] = str(target)
+    summary["observations"] = len(store["observations"])
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(
+            "Learned from {files} file(s): {added} new row(s), {updated} already known, {heatmaps} heatmap feature set(s). "
+            "{observations} observation(s) in {policy_path}".format(**summary)
+        )
+    return 0
+
+
+def _cmd_learn_recommend(args: argparse.Namespace) -> int:
+    from tierwiseai import learner
+
+    store = learner.load_store(args.policy_path)
+    features = None
+    if args.gini is not None or args.top_share is not None or args.skewed_ratio is not None:
+        features = {"gini": args.gini, "top20_share": args.top_share, "skewed_layer_ratio": args.skewed_ratio}
+    decision = learner.recommend(
+        store,
+        args.model,
+        args.domain,
+        vram_mib=args.vram_mib,
+        workload=args.workload,
+        features=features,
+        prompt_tokens=args.prompt_tokens,
+        gen_tokens=args.gen_tokens,
+    )
+    if args.json:
+        print(json.dumps(decision, indent=2))
+    else:
+        print(learner.format_decision(decision))
+    return 0
+
+
+def _cmd_learn_status(args: argparse.Namespace) -> int:
+    from tierwiseai import learner
+
+    store = learner.load_store(args.policy_path)
+    if not store["observations"] and not store["heatmaps"]:
+        print("The learned policy is empty. Run: tierwise learn ingest <RESULTS.json or folder>")
+        return 0
+    decisions = [
+        learner.recommend(
+            store,
+            model,
+            domain,
+            vram_mib=vram,
+            workload=args.workload,
+            prompt_tokens=args.prompt_tokens,
+            gen_tokens=args.gen_tokens,
+        )
+        for model, domain, vram in learner.all_keys(store, args.model)
+    ]
+    if args.json:
+        print(json.dumps(decisions, indent=2))
+    else:
+        print(learner.format_table(decisions))
+    return 0

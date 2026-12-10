@@ -1136,6 +1136,12 @@ def _row_windows(row: dict) -> list[tuple[Any, Any]]:
         raw = [raw]
     windows: list[tuple[Any, Any]] = []
     if isinstance(raw, list):
+        # A sample that exited non-zero (a crash mid-load) is left out when the
+        # row has at least one clean sample, so a crash window does not skew
+        # Avg W or tok/W. Retried attempts live in retried_attempts[], not here.
+        clean = [s for s in raw if isinstance(s, dict) and _sample_exit_ok(s)]
+        if clean:
+            raw = clean
         for sample in raw:
             if not isinstance(sample, dict):
                 continue
@@ -1149,6 +1155,16 @@ def _row_windows(row: dict) -> list[tuple[Any, Any]]:
         if start and end:
             windows.append((start, end))
     return windows
+
+
+def _sample_exit_ok(sample: dict) -> bool:
+    code = sample.get("exit_code")
+    if code is None:
+        return True
+    try:
+        return int(str(code).strip()) == 0
+    except (TypeError, ValueError):
+        return True
 
 
 def _present(values: Iterable[Any]) -> list[float]:

@@ -81,6 +81,8 @@ _DOMAIN_ROW_FIELDS = (
     "drafted",
     "accepted",
     "acceptance_rate",
+    "retry_count",
+    "retry_reasons",
 )
 # Patch 0003 loads hot/cold experts for qwen3moe. Patch 0005 does the same
 # for qwen4exp. build_moe_ffn already splits separate gate/up/down tensors.
@@ -941,6 +943,65 @@ def parse_llama_timings(text: str) -> dict:
         "source": "llama-cli log",
         **parse_draft_acceptance(body),
     }
+
+
+# Windows exit status 0xC0000409 (STATUS_STACK_BUFFER_OVERRUN). ggml_abort()
+# ends the process with it, so it is printed signed by PowerShell and unsigned
+# by some tools.
+WINDOWS_ABORT_EXIT_CODES = frozenset({-1073740791, 3221226505})
+# Transient Windows CUDA start-up failures seen on back-to-back repacked loads
+# (RTX 3060 Laptop 6 GiB, 32 GiB RAM, Qwen4-35B-A3B, run 2026-12-10_2156).
+# Order matters: the first match names the reason.
+_TRANSIENT_PATTERNS = (
+    ("cuda_pdl_init_failed", re.compile(r"ggml_cuda_kernel_can_use_pdl", re.IGNORECASE)),
+    ("cuda_shared_object_init_failed", re.compile(r"shared object initialization failed", re.IGNORECASE)),
+    (
+        "cuda_host_pinned_alloc_failed",
+        re.compile(r"(?:failed|unable) to allocate CUDA_Host buffer", re.IGNORECASE),
+    ),
+    ("cuda_init_error", re.compile(r"CUDA error:\s*initialization error", re.IGNORECASE)),
+)
+_CUDA_ERROR = re.compile(r"CUDA error", re.IGNORECASE)
+
+
+def _exit_int(exit_code) -> int | None:
+    if exit_code is None or isinstance(exit_code, bool):
+        return None
+    try:
+        return int(str(exit_code).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def classify_transient_failure(text: str | None, exit_code=None, *, timed_out: bool = False) -> str | None:
+    """Name a transient Windows CUDA start-up failure, or return None.
+
+    A transient failure is worth one retry after a pause: CUDA module or PDL
+    init failing (``shared object initialization failed`` in
+    ``ggml_cuda_kernel_can_use_pdl``), a pinned ``CUDA_Host`` buffer that could
+    not be allocated, or exit 0xC0000409 with a ``CUDA error`` line. A clean
+    exit, a timeout, a plain VRAM out-of-memory, or 0xC0000409 without any CUDA
+    error line is not transient, so it is never retried.
+    """
+    code = _exit_int(exit_code)
+    if timed_out or code == 0:
+        return None
+    body = text or ""
+    for reason, pattern in _TRANSIENT_PATTERNS:
+        if pattern.search(body):
+            return reason
+    if code in WINDOWS_ABORT_EXIT_CODES and _CUDA_ERROR.search(body):
+        return "cuda_abort_0xC0000409"
+    return None
+
+
+def clean_samples(samples) -> list[dict]:
+    """Samples that exited 0. Retried attempts never reach ``samples``."""
+    out = []
+    for sample in samples or []:
+        if isinstance(sample, dict) and _exit_int(sample.get("exit_code")) == 0:
+            out.append(sample)
+    return out
 
 
 def repack_skip_reason(architecture: str | None, *, hot_cold: bool) -> str | None:
@@ -1837,11 +1898,41 @@ def render_summary(
                 tok_w=_efficiency_cell(row, "tok_per_watt"),
             )
         )
+    lines.extend(_retry_section(rows))
     if notes:
         lines += ["", "## Notes", ""]
         lines += [f"- {note}" for note in notes]
     lines.append("")
     return "\n".join(lines)
+
+
+def _retry_section(rows: list[dict]) -> list[str]:
+    """List every row that needed a transient CUDA retry. Nothing is hidden."""
+    retried = [row for row in rows if (row.get("retry_count") or 0) > 0]
+    if not retried:
+        return []
+    out = [
+        "",
+        "## Transient CUDA retries",
+        "",
+        "These rows hit a transient Windows CUDA start-up failure and were retried once after a pause. "
+        "The failed attempts are in retried_attempts[] in RESULTS.json and are excluded from the medians and telemetry.",
+        "",
+        "| model | prompt | mode | status | retries | reasons |",
+        "| --- | --- | --- | --- | ---: | --- |",
+    ]
+    for row in retried:
+        out.append(
+            "| {model} | {prompt} | {mode} | {status} | {count} | {reasons} |".format(
+                model=row.get("model", ""),
+                prompt=row.get("prompt_name", ""),
+                mode=row.get("mode", ""),
+                status=row.get("status") or "",
+                count=row.get("retry_count"),
+                reasons=", ".join(str(r) for r in (row.get("retry_reasons") or [])),
+            )
+        )
+    return out
 
 
 def _cell(value) -> str:
@@ -2029,6 +2120,10 @@ def main(argv: list[str] | None = None) -> int:
     parse_log = sub.add_parser("parse-log")
     parse_log.add_argument("--log", required=True)
     parse_log.add_argument("--out", required=True)
+    parse_log.add_argument("--exit-code", default=None, help="process exit code, for transient CUDA failure detection")
+    classify = sub.add_parser("classify-failure")
+    classify.add_argument("--log", required=True)
+    classify.add_argument("--exit-code", default=None)
     choose = sub.add_parser("select-runner")
     choose.add_argument("--list", required=True)
     patches = sub.add_parser("patches")
@@ -2108,7 +2203,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "parse-log":
         text = read_text(args.log)
-        Path(args.out).write_text(json.dumps(parse_llama_timings(text), indent=2), encoding="utf-8")
+        parsed = parse_llama_timings(text)
+        parsed["transient_failure"] = classify_transient_failure(text, args.exit_code)
+        Path(args.out).write_text(json.dumps(parsed, indent=2), encoding="utf-8")
+        return 0
+    if args.cmd == "classify-failure":
+        reason = classify_transient_failure(read_text(args.log), args.exit_code)
+        print(reason or "")
         return 0
     if args.cmd == "select-runner":
         paths = [line.strip() for line in read_text(args.list).splitlines() if line.strip()]
