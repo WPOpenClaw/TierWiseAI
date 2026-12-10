@@ -324,6 +324,25 @@ def main(argv: list[str] | None = None) -> int:
     heat_plan.add_argument("-o", "--output", type=Path, help="write the plan JSON here")
     heat_plan.set_defaults(func=_cmd_heatmap_capture_plan)
 
+    publish = sub.add_parser(
+        "publish-results",
+        help="copy a finished bench into benchmarks/runs and refresh the index",
+    )
+    publish.add_argument("--results", type=Path, required=True, help="directory that contains RESULTS.json")
+    publish.add_argument("--repo", type=Path, required=True, help="checkout that receives benchmarks/runs")
+    publish.add_argument("--dry-run", action="store_true", help="print the run id and files without writing")
+    publish.add_argument(
+        "--now",
+        default="",
+        help="UTC timestamp used when RESULTS.json has no meta.generated_at",
+    )
+    publish.add_argument(
+        "--run-id",
+        default="",
+        help="folder name to reuse from a dry-run, instead of computing one again",
+    )
+    publish.set_defaults(func=_cmd_publish_results)
+
     tel = sub.add_parser("telemetry", help="GPU power, thermal, and efficiency telemetry")
     tel_sub = tel.add_subparsers(dest="telemetry_cmd", required=True)
     tel_sum = tel_sub.add_parser("summarize", help="attach 1 Hz efficiency to bench rows")
@@ -930,6 +949,21 @@ def _resolve_prompts(name: str, extra_dirs: list[Path] | None = None) -> Path:
     from tierwiseai.prompt_packs import resolve_prompt_name
 
     return resolve_prompt_name(name, extra_dirs=extra_dirs)
+
+
+def _cmd_publish_results(args: argparse.Namespace) -> int:
+    from tierwiseai.publish import emit_result, parse_now, publish_run
+
+    now = parse_now(args.now) if args.now else None
+    result = publish_run(
+        args.results,
+        args.repo,
+        dry_run=args.dry_run,
+        now=now,
+        run_id=args.run_id or None,
+    )
+    emit_result(result)
+    return 0
 
 
 def _cmd_telemetry_summarize(args: argparse.Namespace) -> int:

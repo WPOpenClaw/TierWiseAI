@@ -59,6 +59,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\win
 
 Defaults are `-NPredict 512` and `-Repeat 2`. The reported tok/s, wall time, and VRAM peak are medians of the repeats. Modes are stock `--fit on`, `baseline-moe` (`-ngl 99` and `--n-cpu-moe N` when the binary lists it, otherwise `-ot` for every expert tensor), and the TierWise plan. `RESULTS.json` includes `command` and `argv` for each run. The method, model hashes, and command shapes are in [REPRODUCIBILITY.md](../REPRODUCIBILITY.md). Published numbers: the first stock-vs-tuned paste is [results/2026-12-09-laptop-3060.md](results/2026-12-09-laptop-3060.md), the pre-fix 512-token 3-way is [results/2026-12-09-laptop-3060-3way.md](results/2026-12-09-laptop-3060-3way.md), and the verified `a5bcbf3` run is [results/2026-12-09-laptop-3060-3way-fixed.md](results/2026-12-09-laptop-3060-3way-fixed.md).
 
+## Publish the run
+
+When `bench.ps1` finishes in an interactive window it asks `Publish results to GitHub repo? [y/N]`. Pressing Enter keeps the results on this machine. `y` or `yes` runs `publish-results.ps1 -Root $Root -Yes`. `-PublishResults` publishes without asking. `-NoPublishPrompt` skips the question for a non-interactive run.
+
+The same publish can be run on its own after a bench that already finished:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\publish-results.ps1 -Root E:\TierWise
+```
+
+`-ResultsDir` defaults to `$Root\results` and `-RepoDir` defaults to `$Root\repo`. The repo must be a git clone with `origin`. The script copies `RESULTS.json`, `RESULTS.md`, `gpu-telemetry.csv`, `profile-*.json`, and heatmap summaries into `benchmarks/runs\<YYYY-MM-DD>_<HHMM>_<gpu-slug>\`, updates `benchmarks/runs\README.md`, and commits that folder on a new branch `results/<run-id>`. It pushes the branch and opens a pull request when `gh` is installed and authenticated. Otherwise it prints the GitHub compare URL. It does not merge, and it does not push `main` unless you pass `-PushToMain`.
+
+`-DryRun` prints the file list and does not copy or commit. `-Yes` skips the confirmation. If git shows staged or modified tracked files outside `benchmarks/runs/`, the script stops so those files are not included. `.gguf`, `.bin`, `.mct1`, `.env`, credential files, and anything over 10 MB are never copied. The laptop zip of this repo is not a git checkout; clone `WPOpenClaw/TierWiseAI` and pass `-RepoDir` when `E:\TierWise\repo` has no `.git`.
+
 ## What setup installs
 
 All of it under the root (default `E:\TierWise`):

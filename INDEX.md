@@ -20,6 +20,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/pipeline.py`](src/tierwiseai/pipeline.py) — `run_mock`, `run_live_plan`.
 - [`src/tierwiseai/planner.py`](src/tierwiseai/planner.py) — `build_plan`, `build_argv`, `demote_coldest`, `choose_auto_kv`.
 - [`src/tierwiseai/probe.py`](src/tierwiseai/probe.py) — `probe_live`, `probe_mock`, `assemble`, `fingerprint`, `parse_nvidia_smi_csv`, `laptop_3060_snapshot`.
+- [`src/tierwiseai/publish.py`](src/tierwiseai/publish.py) — `publish_run`, `gpu_slug`, `select_artifacts`, `render_runs_index`. Copies a finished bench into `benchmarks/runs` and skips weights, traces, and credentials.
 - [`src/tierwiseai/profile.py`](src/tierwiseai/profile.py) — `Profile`, `empty_profile`, `load_profile`, `save_profile`, `mock_profile`.
 - [`src/tierwiseai/prompt_packs.py`](src/tierwiseai/prompt_packs.py) — `PROMPT_PACKS`, `resolve_prompt_name`, custom prompt folders.
 - [`src/tierwiseai/repack.py`](src/tierwiseai/repack.py) — `repack_gguf`, `write_cache_seed`, `expert_order`.
@@ -74,6 +75,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - `heatmap assemble` — rebuild `heatmap.json` from capture fragments (`cli._cmd_heatmap_assemble`).
 - `heatmap capture-plan` — lightweight capture argv, not a timed run (`cli._cmd_heatmap_capture_plan`).
 - `telemetry summarize` — attach 1 Hz GPU efficiency to bench rows (`cli._cmd_telemetry_summarize`).
+- `publish-results` — copy a finished bench into `benchmarks/runs` (`cli._cmd_publish_results`). Same helper as `python -m tierwiseai.publish`.
 
 ## `python -m tierwiseai.windows_bench`
 
@@ -90,7 +92,8 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`scripts/windows/update.ps1`](scripts/windows/update.ps1) — refresh only the repo checkout.
 - [`scripts/windows/fetch-models.ps1`](scripts/windows/fetch-models.ps1) — resume GGUF downloads and check byte lengths in `models.json`.
 - [`scripts/windows/models.json`](scripts/windows/models.json) — OLMoE Q4 and Qwen3-30B-A3B Q4/Q5 lengths and hashes.
-- [`scripts/windows/bench.ps1`](scripts/windows/bench.ps1) — stock vs baseline-moe vs tuned; `-Prompts`, `-Heatmap`, `-SkipHeatmap`, resumable `-Force`, per-domain heatmap capture, 1 Hz GPU telemetry (`-NoTelemetry` to skip).
+- [`scripts/windows/bench.ps1`](scripts/windows/bench.ps1) — stock vs baseline-moe vs tuned; `-Prompts`, `-Heatmap`, `-SkipHeatmap`, resumable `-Force`, per-domain heatmap capture, 1 Hz GPU telemetry (`-NoTelemetry` to skip). `-PublishResults` publishes the run; otherwise an interactive shell asks first. `-NoPublishPrompt` skips that question.
+- [`scripts/windows/publish-results.ps1`](scripts/windows/publish-results.ps1) — copy safe bench artifacts into `benchmarks/runs/<run-id>/`, commit on `results/<run-id>`, push, and open a pull request. `-DryRun` prints the plan. `-PushToMain` is the only way onto `main`. `-Yes` skips the confirmation.
 - [`scripts/windows/prompts.ps1`](scripts/windows/prompts.ps1) — `Get-TierwisePromptCatalog`, `Resolve-TierwisePromptSet` (`all` or a comma list).
 - [`scripts/windows/calibrate.ps1`](scripts/windows/calibrate.ps1) — flag sweep into `results\profiles.json`.
 - [`scripts/windows/build-patched.ps1`](scripts/windows/build-patched.ps1) — optional CUDA build of the pinned llama.cpp; refuses to download a compiler.
