@@ -1,4 +1,155 @@
-[... earlier output omitted: 152 lines, 6376 characters dropped from the start ...]
+"""Hot-first expert repack of a GGUF MoE.
+
+The permutation is the same idea as expert-parallel load balancers that
+reorder experts and the matching router rows together (DeepSeek EPLB,
+Apache-2.0). This file does not copy that code. Experts are ordered
+hottest-first and then split into two tensors so llama.cpp can place them
+with ``-ot`` on different devices:
+
+- ``blk.N.ffn_*_exps.weight`` keeps the hot prefix
+- ``blk.N.ffn_*_exps.weight.cold`` keeps the rest
+
+Router rows (``ffn_gate_inp``), ``exp_probs_b``, and per-expert scale tensors
+are permuted the same way and are not split. The router still emits one id
+space: ids ``< n_hot`` hit the hot tensor and the rest hit the cold tensor.
+The patched Qwen3-MoE graph does that split. Grouped routing
+(``n_expert_groups > 1``) is refused, because a flat permutation breaks
+expert groups.
+
+``--vram-budget-mib`` ignores a fixed coverage and packs experts globally.
+Non-expert GPU tensors (embeddings, attention, norms, the output head,
+routers, shared experts) plus ``--vram-reserve-mib`` (default 768 MiB for
+the KV cache and CUDA graph scratch) are subtracted first. Lookup tables
+(``per_layer_token_embd``, ``blk.N.ple_*``, ``blk.N.engram_*``) stay off
+that budget. Each ``(layer, expert)`` is then ranked by activation weight
+per byte and the hottest slices that still fit are kept, with at least one
+hot expert on every profiled layer when the budget can hold that.
+A draft model (``--draft-model`` or ``--draft-vram-mib``) is reserved in
+that same step, before any hot expert is packed, and is not counted inside
+``estimated_gpu_mib``. Cold tails stay in CPU RAM.
+
+Quantized payloads (``Q4_K``, ``Q6_K``, ``Q5_K``, ``Q8_0``, ``Q4_0``,
+``BF16``, and the other GGML block types) stay in their on-disk blocks.
+``GGUFReader`` exposes those as ``uint8`` arrays: ``tensor.shape`` is the
+GGML dimension order ``(ne[0], ne[1], ...)`` and ``tensor.data.shape`` is the
+reversed numpy shape with the last axis converted to bytes per row. The
+writer receives that byte array and ``raw_dtype`` so it can restore the
+logical shape. Experts are reordered on the last GGML dimension (numpy axis
+0), which is a whole number of quantization blocks. Each output tensor is
+written with ``write_tensor_data`` after the header, so a multi-gigabyte
+GGUF is not copied into RAM all at once.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from tierwiseai.concentration import hot_expert_count
+from tierwiseai.errors import UserFacingError
+from tierwiseai.gguf_model import _EXPERT, is_expert_tensor, is_lookup_tensor, layer_of
+from tierwiseai.planner import estimate_cold_expert_execution
+from tierwiseai.profile import Profile
+from tierwiseai.units import MIB
+
+_COLD_SUFFIX = ".weight.cold"
+_ROUTER = re.compile(r"^blk\.(\d+)\.ffn_gate_inp(?:\.weight)?$")
+_PROBS = re.compile(r"^blk\.(\d+)\.(?:exp_probs_b|ffn_exp_probs_b)(?:\.weight)?$")
+# KV cache plus CUDA graph / scratch. Counted inside --vram-budget-mib.
+DEFAULT_VRAM_RESERVE_MIB = 768
+# KV cache and graph scratch for a draft GGUF that stays resident beside the
+# target. The tensor payload is measured from the header. This margin is not
+# a llama.cpp graph dump.
+DRAFT_KV_SCRATCH_MIB = 64.0
+_DRAFT_EXCLUSIVE = (
+    "--draft-model and --draft-vram-mib are mutually exclusive. "
+    "Pass --draft-model to measure tensor bytes from the GGUF header, "
+    "or --draft-vram-mib to reserve a fixed size."
+)
+_SPLIT_NO = "split.no"
+_SPLIT_COUNT = "split.count"
+_SPLIT_TENSORS = "split.tensors.count"
+_SPLIT_KEYS = frozenset({_SPLIT_NO, _SPLIT_COUNT, _SPLIT_TENSORS})
+_PLE_NOTE = (
+    "per_layer_token_embd and blk.N.ple_* are lookup tables and are not counted "
+    "in the VRAM budget. A standalone repack drops split.no, split.count, and "
+    "split.tensors.count so llama-completion does not search for a sibling shard "
+    "beside the new filename. Pass that shard with --ple (alias --shard). "
+    "A destination named <prefix>-00001-of-000NN.gguf keeps split.no=0, split.count, "
+    "and an updated split.tensors.count so numbered shard discovery still works."
+)
+
+
+class RepackError(UserFacingError):
+    pass
+
+
+def write_cache_seed(profile: Profile, path: str | Path, *, hot_coverage: float = 0.80) -> None:
+    """Write ``layer expert score`` lines for ``--moe-cache-seed``.
+
+    Scores are the profile's hit counts for the hot set. This file is for a
+    model whose experts are still one tensor in host memory. A repacked split
+    uses different expert indices.
+    """
+    lines = [
+        "# tierwise-moe-cache-seed 1",
+        "# layer expert score",
+    ]
+    for layer, counts in sorted(profile.layers.items()):
+        order = expert_order(counts)
+        n_hot = hot_expert_count(counts, hot_coverage)
+        if n_hot <= 0:
+            n_hot = min(1, len(order))
+        for expert in order[:n_hot]:
+            score = max(float(counts[expert]), 1.0)
+            lines.append(f"{layer} {expert} {score:.6g}")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def expert_order(counts: list[float]) -> list[int]:
+    """New index -> old index, hottest first."""
+    return sorted(range(len(counts)), key=lambda i: (-float(counts[i]), i))
+
+
+def router_logits(gate: np.ndarray, hidden: np.ndarray) -> np.ndarray:
+    """``gate`` is ``(n_expert, n_embd)`` and ``hidden`` is ``(n_embd,)``."""
+    return gate @ hidden
+
+
+def unpermute(values: np.ndarray, order: list[int]) -> np.ndarray:
+    """Map values stored in new-index order back to old expert ids."""
+    out = np.empty_like(values)
+    out[np.asarray(order, dtype=np.int64)] = values
+    return out
+
+
+@dataclass
+class _Piece:
+    name: str
+    tensor: object
+    kind: str
+    order: list[int] | None
+    axis: int | None
+    n_hot: int | None
+    data_shape: tuple[int, ...]
+    nbytes: int
+
+
+def _mib_to_bytes(value: float, label: str) -> int:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise RepackError(f"{label} must be a number of MiB. Got {value!r}.") from exc
+    if number != number or number < 0.0:
+        raise RepackError(f"{label} must be a non-negative number of MiB. Got {value!r}.")
+    return int(round(number * MIB))
+
+
+def _is_cold_tensor(name: str) -> bool:
+    """A previous hot/cold split. ``-ot`` keeps ``.weight.cold`` off the GPU."""
     return name.endswith(".cold")
 
 

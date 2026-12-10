@@ -1,4 +1,1195 @@
-[... earlier output omitted: 1192 lines, 39326 characters dropped from the start ...]
+"""Compare a stock llama.cpp binary with a TierWiseAI plan.
+
+The PowerShell runner on the laptop calls these helpers. They do not start a
+GPU. Stock prebuilt binaries do not include the 0.2.0a1 patches, so unknown
+flags are dropped instead of failing the run.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable
+
+from tierwiseai.bench_summary import draft_invocation, draft_mode_label, parse_draft_acceptance
+from tierwiseai.heatmap import (
+    HeatmapError,
+    build_heatmap,
+    domain_activation_summary,
+    load_heatmap,
+    model_slug,
+    place_experts,
+    tiers_from_hardware,
+)
+from tierwiseai.imatrix import imatrix_command
+from tierwiseai.errors import UserFacingError
+from tierwiseai.prompt_packs import (
+    DOMAIN_CATALOG_NOTE,
+    PROMPT_PACKS,
+    domain_aa_category,
+    public_suite_catalog,
+)
+from tierwiseai.telemetry import (
+    normalize_telemetry_meta,
+    row_window_signature,
+    saved_efficiency,
+    stamp_efficiency,
+)
+from tierwiseai.textio import read_json, read_text
+from tierwiseai.trace import TraceError, read_trace
+
+# Dedicated heatmap pass. These are not the timed bench settings.
+# llama-moe-cache.cpp records a lookup only when the ubatch is at most 32
+# (max_batch) and the layer's experts are host-resident with a cache budget.
+HEATMAP_N_PREDICT = 16
+HEATMAP_CTX = 4096
+HEATMAP_UBATCH = 32
+HEATMAP_CACHE_MIB = 512
+HEATMAP_TRACE_ENV = "LLAMA_MOE_CACHE_TRACE"
+_EXPERT_CPU_OT = r"\.ffn_.*_exps\.=CPU"
+
+# Same shape as heatmap._DOMAIN. Trace file stems use it so a bench log is not a domain.
+_DOMAIN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+_LLAMA_VERSION = re.compile(r"version:\s*(\d+)\s*\(([0-9a-fA-F]+)\)", re.IGNORECASE)
+_LLAMA_BUILD_TAG = re.compile(r"\bb\d{3,}\b")
+_COMMIT = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_TRACE_PREFIXES = ("trace-", "router-", "mct1-")
+_NESTED_TRACE_SUFFIXES = {".jsonl", ".csv", ".tsv", ".txt", ".trace", ".mct1", ".log"}
+_TOP_EXPERTS = 8
+_DOMAIN_ROW_FIELDS = (
+    "model",
+    "mode",
+    "status",
+    "wall_s",
+    "load_s",
+    "compute_s",
+    "prompt_tokens_per_second",
+    "gen_tokens_per_second",
+    "vram_peak_mib",
+    "host_fallback_seen",
+    "spill_inferred",
+    "expert_us_estimate",
+    "hot_coverage",
+    "n_hot_total",
+    "n_experts_total",
+    "exit_code",
+    "efficiency",
+    "draft_max",
+    "drafted",
+    "accepted",
+    "acceptance_rate",
+)
+# Patch 0003 loads hot/cold experts for qwen3moe. Patch 0005 does the same
+# for qwen4exp. build_moe_ffn already splits separate gate/up/down tensors.
+REPACK_ARCHITECTURES = frozenset({"qwen3moe", "qwen4exp"})
+# Highest zero-fallback coverage is tried first. bench.ps1 steps down this list.
+REPACK_COVERAGE_STEPS = (0.80, 0.75, 0.70, 0.65)
+_MODE_ORDER = {"stock": 0, "baseline-moe": 1, "tuned": 2, "repacked": 3, "repacked-draft": 4}
+
+_PROMPT_TPS = re.compile(
+    r"prompt eval time =.*?([\d.]+)\s+tokens per second",
+    re.IGNORECASE | re.DOTALL,
+)
+_GEN_TPS = re.compile(
+    r"(?<!prompt )eval time =.*?([\d.]+)\s+tokens per second",
+    re.IGNORECASE | re.DOTALL,
+)
+_FALLBACK = re.compile(r"GGML_GPU_HOST_FALLBACK|cudaMalloc failed", re.IGNORECASE)
+_LOAD_MS = re.compile(r"load time\s*=\s*([\d.]+)\s*ms", re.IGNORECASE)
+_TOTAL_MS = re.compile(r"total time\s*=\s*([\d.]+)\s*ms", re.IGNORECASE)
+# A repacked fit attempt steps down only for these allocation failures.
+_FIT_FAILURE = re.compile(
+    r"GGML_GPU_HOST_FALLBACK|failed to allocate|out of memory|cudaMalloc failed",
+    re.IGNORECASE,
+)
+
+# Flags llama-cli has had for a long time. Newer and patch-only flags stay
+# only when this binary's --help text contains them, so a stock zip does not
+# die on --moe-cache-seed or a flag that landed after the release tag.
+_KEEP_EVEN_IF_UNLISTED = {
+    "-m",
+    "-ngl",
+    "-c",
+    "--ctx-size",
+    "-n",
+    "-p",
+    "-f",
+    "--fit",
+    "-ot",
+    "--override-tensor",
+    "--device",
+    "--split-mode",
+    "--main-gpu",
+    "-np",
+    "--parallel",
+    "-ctk",
+    "--cache-type-k",
+    "-ctv",
+    "--cache-type-v",
+}
+
+
+def detect_patches(help_text: str, list_devices: str = "") -> dict:
+    """Say which TierWiseAI patch features this binary advertises.
+
+    A stock release zip does not print ``pci=`` and does not accept
+    ``--moe-cache-seed``. Absence is not a failed install.
+    """
+    help_text = help_text or ""
+    pci = "pci=" in (list_devices or "")
+    seed = "--moe-cache-seed" in help_text
+    if pci or seed:
+        note = (
+            "This binary advertises TierWiseAI 0.2.0a1 features "
+            f"(pci= {pci}, --moe-cache-seed {seed}). "
+            "GGML_GPU_HOST_FALLBACK is a CUDA log line from the patched build. "
+            "Qwen3-MoE hot/cold tensors need this patched loader."
+        )
+    else:
+        note = (
+            "This binary does not advertise pci= or --moe-cache-seed. "
+            "Official llama.cpp release binaries do not include the TierWiseAI "
+            "0.2.0a1 patches. setup.ps1 -LlamaSource auto uses a TierWiseAI patched "
+            "Windows zip when one is published. Placement still uses upstream -ot and --fit off."
+        )
+    return {
+        "pci_in_list_devices": pci,
+        "moe_cache_seed": seed,
+        "load_mode": "--load-mode" in help_text or "-lm " in help_text,
+        "moe_cache_mib": "--moe-cache-mib" in help_text,
+        "patches_expected": False,
+        "note": note,
+    }
+
+
+def filter_argv_for_binary(argv: list[str], help_text: str) -> tuple[list[str], list[str]]:
+    """Drop flags the binary's --help does not mention, except the stock set."""
+    kept: list[str] = []
+    dropped: list[str] = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        takes_value = token.startswith("-") and index + 1 < len(argv) and not argv[index + 1].startswith("-")
+        known = token in _KEEP_EVEN_IF_UNLISTED or (token.startswith("-") and token in help_text)
+        if token.startswith("-") and not known:
+            dropped.append(token)
+            index += 2 if takes_value else 1
+            continue
+        kept.append(token)
+        if takes_value and token.startswith("-"):
+            kept.append(argv[index + 1])
+            index += 2
+        else:
+            index += 1
+    return kept, dropped
+
+
+_RUNNER_PREFERENCE = (
+    "llama-completion",
+    "llama-cli",
+    "llama-server",
+    "llama-bench",
+)
+
+
+def _runner_stem(path: str) -> str:
+    name = str(path).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name.endswith(".exe"):
+        name = name[: -len(".exe")]
+    return name
+
+
+def select_runner(paths: Iterable[str]) -> str | None:
+    """Pick a non-interactive binary.
+
+    b13101's Windows zip ships ``llama-completion.exe`` next to ``llama-cli.exe``.
+    ``llama-cli`` turns conversation mode on when the GGUF has a chat template
+    and then waits on stdin. ``llama-completion`` is the one-shot tool.
+    ``llama-bench`` does not run the prompt file, so it is only a last resort.
+    """
+    ranked: list[tuple[int, str]] = []
+    for path in paths:
+        stem = _runner_stem(path)
+        if stem in _RUNNER_PREFERENCE:
+            ranked.append((_RUNNER_PREFERENCE.index(stem), path))
+    if not ranked:
+        return None
+    ranked.sort(key=lambda item: item[0])
+    return ranked[0][1]
+
+
+def noninteractive_flags(help_text: str) -> list[str]:
+    """Flags this binary's --help actually lists.
+
+    On b13101, ``--no-conversation`` / ``-no-cnv`` is a completion flag.
+    ``--single-turn`` / ``-st`` is on both completion and llama-cli.
+    ``--ignore-eos`` is added only when this binary's help lists it, so a
+    short answer cannot stop the run before ``-n`` tokens.
+    A flag that is not in the help text is not added.
+    """
+    text = help_text or ""
+    flags: list[str] = []
+    if "--no-conversation" in text:
+        flags.append("--no-conversation")
+    elif "-no-cnv" in text:
+        flags.append("-no-cnv")
+    if "--single-turn" in text:
+        flags.append("--single-turn")
+    elif re.search(r"(?:^|\s)-st(?:\s|,|$)", text):
+        flags.append("-st")
+    if "--ignore-eos" in text:
+        flags.append("--ignore-eos")
+    return flags
+
+
+def run_key(row: dict) -> str:
+    return "|".join(
+        str(row.get(field) or "")
+        for field in ("model", "prompt_name", "mode")
+    )
+
+
+def is_completed_run(row: dict) -> bool:
+    """A finished measurement can be skipped. A timeout or a crash cannot."""
+    status = str(row.get("status") or "")
+    if status == "timeout":
+        return False
+    if status == "ok":
+        return True
+    if status in {"error", "skipped"}:
+        return False
+    exit_code = row.get("exit_code")
+    measured = row.get("prompt_tokens_per_second") is not None or row.get("gen_tokens_per_second") is not None
+    return exit_code in (0, "0") and measured
+
+
+def _resume_shape(row: dict, *, n_predict: int, repeats: int) -> bool:
+    """Same gate as bench.ps1 ``Test-CompletedRow``.
+
+    ``n_predict`` and ``repeats`` must match this launch. A timeout or an
+    error is never reused. ``ok`` is reused once those two knobs match.
+    """
+    status = row.get("status")
+    if status == "timeout" or status == "error":
+        return False
+    try:
+        recorded_n = row.get("n_predict")
+        recorded_r = row.get("repeats")
+        if recorded_n is None or int(recorded_n) != int(n_predict):
+            return False
+        if recorded_r is None or int(recorded_r) != int(repeats):
+            return False
+    except (TypeError, ValueError):
+        return False
+    if status == "ok":
+        return True
+    measured = row.get("prompt_tokens_per_second") is not None or row.get("gen_tokens_per_second") is not None
+    return row.get("exit_code") in (0, "0") and measured
+
+
+def normalize_force_modes(values) -> list[str]:
+    """Lower-case mode names from a comma string, a list, or both.
+
+    Whitespace is stripped. Empty pieces and duplicates are dropped. Order
+    follows the first time each name appears.
+    """
+    if values is None:
+        return []
+    parts: list[str] = []
+    if isinstance(values, str):
+        parts = values.split(",")
+    else:
+        for item in values:
+            if item is None:
+                continue
+            parts.extend(str(item).split(","))
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        name = part.strip().lower()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        out.append(name)
+    return out
+
+
+def normalize_budget_mib(value) -> int | None:
+    """Positive integer MiB. ``0``, blank, and ``None`` mean coverage mode."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise ValueError(f"not a VRAM budget: {value!r}") from exc
+    elif isinstance(value, (int, float)):
+        number = float(value)
+    else:
+        raise ValueError(f"not a VRAM budget: {value!r}")
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError(f"not a VRAM budget: {value!r}")
+    if number <= 0:
+        return None
+    rounded = int(round(number))
+    if abs(number - rounded) > 1e-6:
+        raise ValueError(f"VRAM budget must be an integer MiB, got {value!r}")
+    return rounded
+
+
+def normalize_coverage(value) -> float | None:
+    """Requested hot coverage. Blank means the row did not record one."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise ValueError(f"not a hot coverage: {value!r}") from exc
+    elif isinstance(value, (int, float)):
+        number = float(value)
+    else:
+        raise ValueError(f"not a hot coverage: {value!r}")
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError(f"not a hot coverage: {value!r}")
+    return number
+
+
+def normalize_draft_model(value) -> str | None:
+    """Basename of a draft GGUF, compared case-insensitively."""
+    if value is None:
+        return None
+    text = str(value).strip().strip('"').strip("'")
+    if not text:
+        return None
+    name = text.replace("\\", "/").rstrip("/").split("/")[-1].strip()
+    if not name:
+        return None
+    return name.lower()
+
+
+def normalize_draft_max(value) -> int | None:
+    """Draft token count. Blank is unset. ``0`` is a real value."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise ValueError(f"not a draft max: {value!r}") from exc
+    elif isinstance(value, (int, float)):
+        number = float(value)
+    else:
+        raise ValueError(f"not a draft max: {value!r}")
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError(f"not a draft max: {value!r}")
+    rounded = int(round(number))
+    if abs(number - rounded) > 1e-6:
+        raise ValueError(f"draft max must be an integer, got {value!r}")
+    return rounded
+
+
+def _signature_map(row: dict) -> dict[str, str] | None:
+    sig = row.get("cache_signature")
+    if isinstance(sig, dict):
+        return {str(key): "" if value is None else str(value).strip() for key, value in sig.items()}
+    if isinstance(sig, str) and "=" in sig:
+        mapped: dict[str, str] = {}
+        for part in sig.split(";"):
+            if "=" not in part:
+                continue
+            key, value = part.split("=", 1)
+            mapped[key.strip()] = value.strip()
+        return mapped
+    return None
+
+
+_SIGNATURE_ALIASES = {
+    "repack_vram_budget_mib": ("repack_vram_budget_mib", "budget"),
+    "repack_hot_coverage": ("repack_hot_coverage", "coverage"),
+    "draft_model": ("draft_model", "draft"),
+    "draft_max": ("draft_max",),
+}
+
+
+def _explicit_field(row: dict, name: str):
+    """``(recorded, value)``. A missing field is not the same as an explicit null."""
+    if name in row:
+        return True, row.get(name)
+    sig = _signature_map(row)
+    if sig is None:
+        return False, None
+    for alias in _SIGNATURE_ALIASES.get(name, (name,)):
+        if alias in sig:
+            raw = sig[alias]
+            return True, None if raw == "" else raw
+    return False, None
+
+
+def _near(left: float | None, right: float | None, eps: float = 1e-4) -> bool:
+    if left is None and right is None:
+        return True
+    if left is None or right is None:
+        return False
+    return abs(left - right) <= eps
+
+
+def repack_settings_match(
+    row: dict,
+    *,
+    vram_budget_mib,
+    hot_coverage,
+    draft_model=None,
+    draft_max=None,
+    compare_draft: bool = False,
+) -> bool:
+    """True when this row was packed with the settings this launch requested.
+
+    Budget ``0`` and an omitted budget are the same (coverage mode). Coverage
+    is compared only in that mode. A legacy row has no
+    ``repack_vram_budget_mib``; requesting a positive budget does not match it.
+    ``repacked-draft`` also compares the draft model basename and ``-DraftMax``.
+    """
+    try:
+        requested_budget = normalize_budget_mib(vram_budget_mib)
+        requested_coverage = None if requested_budget is not None else normalize_coverage(hot_coverage)
+        budget_known, budget_raw = _explicit_field(row, "repack_vram_budget_mib")
+        recorded_budget = normalize_budget_mib(budget_raw) if budget_known else None
+    except ValueError:
+        return False
+    if recorded_budget != requested_budget:
+        return False
+    if requested_budget is None:
+        try:
+            coverage_known, coverage_raw = _explicit_field(row, "repack_hot_coverage")
+            if coverage_known:
+                recorded_coverage = normalize_coverage(coverage_raw)
+            else:
+                recorded_coverage = normalize_coverage(row.get("hot_coverage"))
+        except ValueError:
+            return False
+        if not _near(recorded_coverage, requested_coverage):
+            return False
+    if not compare_draft:
+        return True
+    try:
+        requested_model = normalize_draft_model(draft_model)
+        requested_max = normalize_draft_max(draft_max)
+        model_known, model_raw = _explicit_field(row, "draft_model")
+        max_known, max_raw = _explicit_field(row, "draft_max")
+        recorded_model = normalize_draft_model(model_raw) if model_known else None
+        recorded_max = normalize_draft_max(max_raw) if max_known else None
+    except ValueError:
+        return False
+    return recorded_model == requested_model and recorded_max == requested_max
+
+
+def resume_row_reusable(
+    row: dict,
+    *,
+    n_predict: int,
+    repeats: int,
+    force: bool = False,
+    force_modes=None,
+    vram_budget_mib=None,
+    hot_coverage=None,
+    draft_model=None,
+    draft_max=None,
+) -> bool:
+    """Whether bench.ps1 may copy this completed row instead of running it.
+
+    ``stock``, ``baseline-moe``, and ``tuned`` stay reusable unless ``-Force``
+    or ``-ForceModes`` names them. ``repacked`` is redone when the VRAM budget
+    or, in coverage mode, the hot coverage differs. ``repacked-draft`` is also
+    redone when the draft model or draft max differs.
+    """
+    if force or not isinstance(row, dict):
+        return False
+    if not _resume_shape(row, n_predict=n_predict, repeats=repeats):
+        return False
+    mode = str(row.get("mode") or "").strip().lower()
+    if mode in set(normalize_force_modes(force_modes)):
+        return False
+    if mode == "repacked":
+        return repack_settings_match(
+            row,
+            vram_budget_mib=vram_budget_mib,
+            hot_coverage=hot_coverage,
+            compare_draft=False,
+        )
+    if mode == "repacked-draft":
+        return repack_settings_match(
+            row,
+            vram_budget_mib=vram_budget_mib,
+            hot_coverage=hot_coverage,
+            draft_model=draft_model,
+            draft_max=draft_max,
+            compare_draft=True,
+        )
+    return True
+
+
+def load_bench_rows(path) -> list[dict]:
+    """A rows.json list, or the ``rows`` array inside RESULTS.json."""
+    if not path:
+        return []
+    file = Path(path)
+    if not file.is_file():
+        return []
+    payload = read_json(file)
+    if isinstance(payload, list):
+        return [row for row in payload if isinstance(row, dict)]
+    if isinstance(payload, dict):
+        nested = payload.get("rows")
+        if isinstance(nested, list):
+            return [row for row in nested if isinstance(row, dict)]
+        if "model" in payload or "mode" in payload:
+            return [payload]
+    return []
+
+
+_CACHE_COPY_FIELDS = (
+    "repack_vram_budget_mib",
+    "repack_hot_coverage",
+    "draft_model",
+    "draft_max",
+    "cache_signature",
+    "hot_coverage",
+)
+
+
+def merge_cached_sources(primary: list[dict], secondary: list[dict]) -> list[dict]:
+    """Prefer ``primary`` (rows.json) and fill telemetry from RESULTS.json.
+
+    Cache fields that only the results file recorded are copied too. A fresh
+    row whose sample windows differ does not inherit the old watts.
+    """
+    order: list[str] = []
+    chosen: dict[str, dict] = {}
+    for row in primary:
+        if not isinstance(row, dict):
+            continue
+        key = run_key(row)
+        if key not in chosen:
+            order.append(key)
+        chosen[key] = dict(row)
+    extra: dict[str, dict] = {}
+    for row in secondary:
+        if not isinstance(row, dict):
+            continue
+        extra[run_key(row)] = row
+    if not order:
+        return [dict(row) for row in extra.values()]
+    for key in order:
+        current = chosen[key]
+        other = extra.get(key)
+        if not other:
+            continue
+        if saved_efficiency(current) is None:
+            block = saved_efficiency(other)
+            current_windows = row_window_signature(current)
+            if block is not None and current_windows and current_windows == row_window_signature(other):
+                stamp_efficiency(current, block)
+        for field in _CACHE_COPY_FIELDS:
+            if field not in current and field in other:
+                current[field] = other[field]
+    return [chosen[key] for key in order]
+
+
+def select_cached_rows(
+    rows: list[dict],
+    *,
+    n_predict: int,
+    repeats: int,
+    force: bool = False,
+    force_modes=None,
+    vram_budget_mib=None,
+    hot_coverage=None,
+    draft_model=None,
+    draft_max=None,
+) -> list[dict]:
+    """Completed rows this launch may reuse."""
+    if force:
+        return []
+    kept: list[dict] = []
+    for row in rows:
+        if resume_row_reusable(
+            row,
+            n_predict=n_predict,
+            repeats=repeats,
+            force=False,
+            force_modes=force_modes,
+            vram_budget_mib=vram_budget_mib,
+            hot_coverage=hot_coverage,
+            draft_model=draft_model,
+            draft_max=draft_max,
+        ):
+            kept.append(row)
+    return kept
+
+
+def median(values: Iterable[float | int | None]) -> float | None:
+    """Median. An even count averages the two middle values (the usual median)."""
+    nums = sorted(float(value) for value in values if value is not None)
+    if not nums:
+        return None
+    mid = len(nums) // 2
+    if len(nums) % 2 == 1:
+        return nums[mid]
+    return (nums[mid - 1] + nums[mid]) / 2.0
+
+
+def format_command(argv: Iterable[str]) -> str:
+    import shlex
+
+    return shlex.join(str(part) for part in argv)
+
+
+def vram_budget_bytes(hardware: dict) -> int:
+    """Free VRAM minus the planner margin (at least 1024 MiB, or 8% of total)."""
+    gpus = hardware.get("gpus") or []
+    if not gpus:
+        return 0
+    gpu = gpus[0]
+    free = int(gpu.get("vram_free_mib") or 0)
+    total = int(gpu.get("vram_total_mib") or 0)
+    if free <= 0:
+        free = total
+    margin = max(1024, int(total * 0.08))
+    usable = max(0, free - margin)
+    return usable * 1024 * 1024
+
+
+def cpu_moe_n(layers: list[dict], *, dense_bytes: int, kv_bytes: int, vram_bytes: int) -> int:
+    """Smallest N whose first N expert layers stay on CPU and the rest fit.
+
+    ``--n-cpu-moe N`` keeps the experts of the first N layers on the CPU.
+    Attention and other dense tensors stay on the GPU with ``-ngl 99``.
+    N is 0 when every expert layer fits. N is the layer count when even the
+    dense tensors and KV do not fit; the experts are all on CPU then.
+    """
+    ordered = sorted(
+        layers,
+        key=lambda layer: int(layer.get("layer", layer.get("index", 0))),
+    )
+    expert = [int(layer.get("expert_bytes") or 0) for layer in ordered]
+    count = len(expert)
+    suffix = [0] * (count + 1)
+    for index in range(count - 1, -1, -1):
+        suffix[index] = suffix[index + 1] + expert[index]
+    fixed = max(0, int(dense_bytes)) + max(0, int(kv_bytes))
+    for n_cpu in range(count + 1):
+        if fixed + suffix[n_cpu] <= max(0, int(vram_bytes)):
+            return n_cpu
+    return count
+
+
+def baseline_moe_argv(
+    llama_cli: str,
+    model: str,
+    *,
+    prompt_file: str | None = None,
+    prompt: str | None = None,
+    n_predict: int = 512,
+    n_ctx: int = 2048,
+    help_text: str = "",
+    n_cpu_moe: int = 0,
+) -> tuple[list[str], str]:
+    """Community default: ``-ngl 99`` and experts of the first N layers on CPU.
+
+    b13101 advertises ``--n-cpu-moe``. The ``-ot`` regex is the fallback when
+    that flag is absent, and it puts every expert tensor on CPU.
+    """
+    argv = [llama_cli, "-m", model, "-ngl", "99", "-c", str(n_ctx), "-n", str(n_predict)]
+    if "--fit" in (help_text or ""):
+        argv += ["--fit", "off"]
+    if prompt_file:
+        argv += ["-f", prompt_file]
+    elif prompt is not None:
+        argv += ["-p", prompt]
+    text = help_text or ""
+    if "--n-cpu-moe" in text:
+        argv += ["--n-cpu-moe", str(int(n_cpu_moe))]
+        method = "n-cpu-moe"
+    elif "-ot" in text or "--override-tensor" in text:
+        argv += ["-ot", r"\.ffn_.*_exps\.=CPU"]
+        method = "ot"
+    else:
+        method = "ngl-only"
+    return argv, method
+
+
+def stock_argv(
+    llama_cli: str,
+    model: str,
+    prompt: str | None = None,
+    *,
+    prompt_file: str | None = None,
+    n_predict: int = 32,
+    n_ctx: int = 2048,
+) -> list[str]:
+    argv = [
+        llama_cli,
+        "-m",
+        model,
+        "-ngl",
+        "99",
+        "--fit",
+        "on",
+        "-c",
+        str(n_ctx),
+        "-n",
+        str(n_predict),
+    ]
+    if prompt_file:
+        argv += ["-f", prompt_file]
+    elif prompt is not None:
+        argv += ["-p", prompt]
+    return argv
+
+
+def tuned_argv(
+    plan_argv: Iterable[str],
+    llama_cli: str,
+    prompt: str | None = None,
+    *,
+    prompt_file: str | None = None,
+    n_predict: int = 32,
+    help_text: str = "",
+) -> tuple[list[str], list[str]]:
+    """Reuse the plan's -ot and cache flags on llama-cli instead of llama-server."""
+    argv = list(plan_argv)
+    if argv:
+        argv[0] = llama_cli
+    cleaned: list[str] = []
+    drop_with_value = {"--host", "--port"}
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token in drop_with_value:
+            index += 2
+            continue
+        cleaned.append(token)
+        index += 1
+    cleaned += ["-n", str(n_predict)]
+    if prompt_file:
+        cleaned += ["-f", prompt_file]
+    elif prompt is not None:
+        cleaned += ["-p", prompt]
+    if help_text:
+        cleaned, dropped = filter_argv_for_binary(cleaned, help_text)
+    else:
+        dropped = []
+    return cleaned, dropped
+
+
+def bench_commands(
+    plan: dict,
+    llama_cli: str,
+    *,
+    hardware: dict | None = None,
+    prompt_file: str | None = None,
+    prompt: str | None = None,
+    help_text: str = "",
+    n_predict: int = 512,
+    n_ctx: int = 2048,
+) -> dict:
+    """Stock --fit command and the plan command, both filtered for this binary."""
+    argv = list(plan.get("argv") or [])
+    model = "model.gguf"
+    if "-m" in argv:
+        model = argv[argv.index("-m") + 1]
+    stock = stock_argv(
+        llama_cli, model, prompt, prompt_file=prompt_file, n_predict=n_predict, n_ctx=n_ctx
+    )
+    tuned, dropped = tuned_argv(
+        argv,
+        llama_cli,
+        prompt,
+        prompt_file=prompt_file,
+        n_predict=n_predict,
+        help_text=help_text,
+    )
+    if help_text:
+        stock, stock_dropped = filter_argv_for_binary(stock, help_text)
+        dropped = sorted(set(dropped + stock_dropped))
+    # Append only after filtering so a boolean flag is not eaten as a value.
+    extra = noninteractive_flags(help_text)
+    for flag in extra:
+        if flag not in stock:
+            stock.append(flag)
+        if flag not in tuned:
+            tuned.append(flag)
+    model_info = plan.get("model") or {}
+    n_cpu = cpu_moe_n(
+        list(plan.get("layers") or []),
+        dense_bytes=int(model_info.get("dense_bytes") or 0),
+        kv_bytes=int(plan.get("kv_bytes") or 0),
+        vram_bytes=vram_budget_bytes(hardware or {}),
+    )
+    baseline, baseline_method = baseline_moe_argv(
+        llama_cli,
+        model,
+        prompt_file=prompt_file,
+        prompt=prompt,
+        n_predict=n_predict,
+        n_ctx=n_ctx,
+        help_text=help_text,
+        n_cpu_moe=n_cpu,
+    )
+    for flag in extra:
+        if flag not in baseline:
+            baseline.append(flag)
+    commands = {
+        "stock": format_command(stock),
+        "baseline-moe": format_command(baseline),
+        "tuned": format_command(tuned),
+    }
+    return {
+        "stock": stock,
+        "baseline-moe": baseline,
+        "tuned": tuned,
+        "commands": commands,
+        "n_cpu_moe": n_cpu,
+        "baseline_method": baseline_method,
+        "dropped": dropped,
+        "noninteractive": extra,
+        "expert_us_estimate": expert_us_estimate(plan),
+        "units_note": (
+            "expert_us_estimate is the cost-model sum of per-layer expert-read microseconds. "
+            "prompt_tokens_per_second and gen_tokens_per_second come from the llama-cli log. "
+            "They are not the same unit and this estimate is not a tok/s prediction."
+        ),
+    }
+
+
+def _ms_to_s(match: re.Match[str] | None) -> float | None:
+    if match is None:
+        return None
+    return float(match.group(1)) / 1000.0
+
+
+def parse_llama_timings(text: str) -> dict:
+    body = text or ""
+    prompt = _PROMPT_TPS.search(body)
+    gen = _GEN_TPS.search(body)
+    return {
+        "prompt_tokens_per_second": float(prompt.group(1)) if prompt else None,
+        "gen_tokens_per_second": float(gen.group(1)) if gen else None,
+        "load_s": _ms_to_s(_LOAD_MS.search(body)),
+        "compute_s": _ms_to_s(_TOTAL_MS.search(body)),
+        "host_fallback_seen": bool(_FALLBACK.search(body)),
+        "allocation_failed": bool(_FIT_FAILURE.search(body)),
+        "source": "llama-cli log",
+        **parse_draft_acceptance(body),
+    }
+
+
+def repack_skip_reason(architecture: str | None, *, hot_cold: bool) -> str | None:
+    """None means this model can run the repacked bench. A string is why it cannot.
+
+    Patch 0003 splits hot and cold expert tensors for ``qwen3moe``. Patch 0005
+    does the same for ``qwen4exp`` (separate gate/up/down tensors; the shared
+    ``build_moe_ffn`` split already applies). ``olmoe`` is skipped with an
+    explicit reason so that model does not fail.
+    """
+    if not hot_cold:
+        return (
+            "patched_capabilities.hot_cold_tensors is false. "
+            "Skipping repacked. A stock llama.cpp build cannot load hot/cold expert tensors."
+        )
+    arch = (architecture or "").strip().lower()
+    if arch in REPACK_ARCHITECTURES:
+        return None
+    if arch == "olmoe":
+        return (
+            "olmoe does not support Patch 0003 hot/cold expert tensors yet. "
+            "Skipping repacked so this model does not fail."
+        )
+    label = arch or "unknown"
+    return (
+        f"{label} does not support Patch 0003 hot/cold expert repacking. "
+        "Skipping repacked."
+    )
+
+
+def coverage_ladder(start: float = 0.80) -> list[float]:
+    """Coverages to try, highest first, so the first fit is the largest that fits.
+
+    The fixed steps are 0.80, 0.75, 0.70, 0.65. A start that is not one of
+    those steps is tried first, then the fixed steps below it.
+    """
+    try:
+        value = float(start)
+    except (TypeError, ValueError) as exc:
+        raise UserFacingError(f"hot coverage must be a number between 0 and 1. Got {start!r}.") from exc
+    if value != value or value <= 0.0 or value >= 1.0:
+        raise UserFacingError(f"hot coverage must be between 0 and 1 (exclusive). Got {start}.")
+    ladder = [step for step in REPACK_COVERAGE_STEPS if step <= value + 1e-9]
+    if not any(abs(step - value) < 1e-9 for step in REPACK_COVERAGE_STEPS):
+        ladder = [value] + [step for step in ladder if step < value - 1e-9]
+    if not ladder:
+        ladder = [value]
+    return ladder
+
+
+def repack_fit_failed(text: str, *, timed_out: bool = False) -> bool:
+    """True when a repacked load should step down to a smaller hot coverage.
+
+    A timeout is not a VRAM fit failure. Host fallback and allocation errors are.
+    """
+    if timed_out:
+        return False
+    return bool(_FIT_FAILURE.search(text or ""))
+
+
+def mct1_trace_path(capture_root: str | Path, model: str, domain: str) -> Path:
+    """Where the heatmap capture pass writes ``<domain>.mct1`` for this model."""
+    return Path(capture_root) / model_slug(model) / f"{domain}.mct1"
+
+
+def order_bench_rows(rows: list[dict]) -> list[dict]:
+    """Keep model and prompt order, and put repacked beside the other modes."""
+    groups: list[list[dict]] = []
+    index: dict[tuple[str, str], int] = {}
+    for row in rows:
+        key = (str(row.get("model") or ""), str(row.get("prompt_name") or ""))
+        slot = index.get(key)
+        if slot is None:
+            index[key] = len(groups)
+            groups.append([row])
+        else:
+            groups[slot].append(row)
+    ordered: list[dict] = []
+    for group in groups:
+        ordered.extend(
+            sorted(group, key=lambda row: _MODE_ORDER.get(str(row.get("mode") or ""), 50))
+        )
+    return ordered
+
+
+def _percent_text(coverage) -> str | None:
+    try:
+        pct = float(coverage) * 100.0
+    except (TypeError, ValueError):
+        return None
+    if pct != pct:
+        return None
+    if abs(pct - round(pct)) < 1e-6:
+        return str(int(round(pct)))
+    return f"{pct:.1f}"
+
+
+def _pack_label(row: dict) -> str | None:
+    """Budget and coverage text that sits inside a mode label's parentheses.
+
+    A positive ``repack_vram_budget_mib`` is ``5400 MiB`` plus the fit percent
+    when ``hot_coverage`` was recorded. Coverage mode stays ``80%``.
+    """
+    try:
+        budget = normalize_budget_mib(row.get("repack_vram_budget_mib"))
+    except ValueError:
+        budget = None
+    percent = _percent_text(row.get("hot_coverage"))
+    if budget is not None:
+        if percent is not None:
+            return f"{budget} MiB, {percent}%"
+        return f"{budget} MiB"
+    mode = str(row.get("mode") or "")
+    if mode == "repacked" and percent is not None:
+        return f"{percent}%"
+    return None
+
+
+def _mode_label(row: dict) -> str:
+    mode = str(row.get("mode") or "")
+    pack = _pack_label(row)
+    if mode == "repacked-draft":
+        drafted = draft_mode_label(row) or "repacked-draft"
+        if not pack:
+            return drafted
+        prefix = "repacked-draft ("
+        if drafted.startswith(prefix) and drafted.endswith(")"):
+            inner = drafted[len(prefix):-1]
+            return f"repacked-draft ({pack}, {inner})"
+        return f"repacked-draft ({pack})"
+    if mode != "repacked":
+        return mode
+    if pack:
+        return f"repacked ({pack})"
+    return mode
+
+
+def expert_us_estimate(plan: dict) -> float | None:
+    layers = plan.get("layers") or []
+    if not layers:
+        return None
+    return float(sum(layer.get("time_us") or 0.0 for layer in layers))
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def normalize_commit(value: str | None) -> str | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    token = text.split()[0]
+    if _COMMIT.fullmatch(token):
+        return token.lower()
+    return None
+
+
+def normalize_runner(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return text or None
+
+
+def parse_llama_version(text: str) -> str | None:
+    """Pull a llama.cpp version line out of ``--version`` text.
+
+    Recognizes ``version: 13104 (abcdef0)`` and a build tag such as ``b13104``.
+    Other text is not stored, so a usage error does not become a version.
+    """
+    if not text:
+        return None
+    match = _LLAMA_VERSION.search(text)
+    if match:
+        return f"{match.group(1)} ({match.group(2)})"
+    tag = _LLAMA_BUILD_TAG.search(text)
+    if tag:
+        return tag.group(0)
+    return None
+
+
+def binary_advertises_patches(help_text: str, list_devices: str = "") -> bool:
+    """True when ``--help`` or ``--list-devices`` shows the TierWiseAI series.
+
+    ``0001`` prints ``pci=`` and ``--moe-cache-seed``. The Windows CUDA zip
+    applies ``0001`` through ``0004`` together, so either string means this
+    is a patched build rather than an official llama.cpp zip.
+    """
+    text = help_text or ""
+    devices = list_devices or ""
+    return ("pci=" in devices) or ("pci=" in text) or ("--moe-cache-seed" in text)
+
+
+def _cuda_devices(list_devices: str) -> bool:
+    """True when ``--list-devices`` names a CUDA device, as the Windows zip does."""
+    return re.search(r"\bCUDA\d*\b", list_devices or "", re.IGNORECASE) is not None
+
+
+def _host_fallback_observed(rows: Iterable[dict] | None) -> bool:
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("host_fallback_seen"):
+            return True
+    return False
+
+
+def patched_capabilities(
+    help_text: str,
+    list_devices: str = "",
+    *,
+    rows: Iterable[dict] | None = None,
+) -> dict[str, bool]:
+    """Which TierWiseAI patch features this binary has.
+
+    ``pci=`` and ``--moe-cache-seed`` are the flags the help text and the
+    device listing actually print.     ``GGML_GPU_HOST_FALLBACK`` (patch 0002) and Qwen3-MoE hot/cold tensors
+    (patch 0003) are compiled into that series, but neither string is in
+    ``--help``. Hot/cold is reported for every patched build. Host fallback
+    is reported when the help text names it, when a row saw
+    ``host_fallback_seen``, or when a patched build's device list names CUDA
+    (the Windows zip compiles 0002; the Linux CPU archive does not). A stock
+    zip stays false unless a row already recorded ``host_fallback_seen``.
+    """
+    help_text = help_text or ""
+    folded = help_text.lower()
+    devices = list_devices or ""
+    pci = ("pci=" in devices) or ("pci=" in help_text)
+    seed = "--moe-cache-seed" in help_text
+    series = pci or seed
+    text_fallback = (
+        "GGML_GPU_HOST_FALLBACK" in help_text
+        or "LLAMA_GPU_NO_HOST_FALLBACK" in help_text
+        or "host fallback" in folded
+        or "no-host-fallback" in folded
+    )
+    text_hot = (
+        "weight.cold" in folded
+        or "hot/cold" in folded
+        or "hot-cold" in folded
+        or "ffn_exps_cold" in folded
+        or "exps.weight.cold" in folded
+    )
+    return {
+        "pci_listing": pci,
+        "moe_cache_seed": seed,
+        "host_fallback": text_fallback or _host_fallback_observed(rows) or (series and _cuda_devices(devices)),
+        "hot_cold_tensors": text_hot or series,
+    }
+
+
+def ram_gib(hardware: dict | None) -> float | None:
+    if not hardware:
+        return None
+    total = (hardware.get("ram") or {}).get("total_bytes")
+    if total is None:
+        return None
+    try:
+        value = int(total)
+    except (TypeError, ValueError):
+        return None
+    return round(value / (1024 ** 3), 2)
+
+
+def gpu_summary(hardware: dict | None) -> list[dict]:
+    if not hardware:
+        return []
+    summary = []
+    for gpu in hardware.get("gpus") or []:
+        summary.append(
+            {
+                "name": gpu.get("name"),
+                "vendor": gpu.get("vendor"),
+                "vram_mib": gpu.get("vram_total_mib"),
+                "llama_device": gpu.get("llama_device"),
+                "pci_id": gpu.get("pci_id"),
+            }
+        )
+    return summary
+
+
+def resolve_domain_names(explicit: str | None, rows: list[dict]) -> list[str]:
+    """Prompt packs this run asked for. ``all`` is the AA domain suite."""
+    text = (explicit or "").strip()
+    if text == "all":
+        return list(PROMPT_PACKS)
+    if text:
+        names: list[str] = []
+        for part in text.split(","):
+            name = part.strip()
+            if name and name not in names:
+                names.append(name)
+        return names
+    seen: list[str] = []
+    for row in rows:
+        name = str(row.get("prompt_name") or "").strip()
+        if name and name not in seen:
+            seen.append(name)
     return seen
 
 
