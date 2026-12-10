@@ -1,10 +1,141 @@
+# Push runs only on main, and only the Linux test job. Feature branches are
+# covered by pull_request, so a branch push must not start a second full suite.
+# workflow_dispatch runs every job. Docs and benchmark results do not start
+# this workflow. Windows minutes are 2x; those jobs stay on pull_request when
+# their paths changed, and on a manual run.
 name: tests
 
 on:
   push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "benchmarks/runs/**"
+      - "LICENSE*"
+      - ".gitignore"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "benchmarks/runs/**"
+      - "LICENSE*"
+      - ".gitignore"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      patches: ${{ steps.filter.outputs.patches }}
+      windows: ${{ steps.filter.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eu
+          # A missing credential must fail the fetch, not wait at a prompt.
+          export GIT_TERMINAL_PROMPT=0
+
+          patches=false
+          windows=false
+
+          write_outputs() {
+            echo "patches=${patches}" >> "$GITHUB_OUTPUT"
+            echo "windows=${windows}" >> "$GITHUB_OUTPUT"
+            echo "patches=${patches} windows=${windows}"
+          }
+
+          classify() {
+            case "$1" in
+              patches/*|scripts/apply_llama_patches.sh|.github/workflows/ci.yml)
+                patches=true
+                ;;
+            esac
+            case "$1" in
+              scripts/windows/*|src/*|tests/*|pyproject.toml|.github/workflows/ci.yml)
+                windows=true
+                ;;
+            esac
+          }
+
+          open_gates() {
+            echo "$1" >&2
+            patches=true
+            windows=true
+            write_outputs
+            exit 0
+          }
+
+          case "${GITHUB_EVENT_NAME}" in
+            workflow_dispatch)
+              open_gates "workflow_dispatch runs the full suite"
+              ;;
+            push)
+              # Main pushes keep the gates closed. This job is also skipped on push.
+              write_outputs
+              exit 0
+              ;;
+            pull_request)
+              ;;
+            *)
+              open_gates "unexpected event ${GITHUB_EVENT_NAME}; running gated jobs"
+              ;;
+          esac
+
+          if [[ ! "${BASE_SHA:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            open_gates "pull_request base SHA is missing or not a commit id; running gated jobs"
+          fi
+
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            if ! git fetch --no-tags --depth=1 origin "${BASE_SHA}"; then
+              open_gates "could not fetch base ${BASE_SHA}; running gated jobs"
+            fi
+          fi
+
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            open_gates "base commit ${BASE_SHA} is not available; running gated jobs"
+          fi
+
+          # pull_request checkout is the merge commit, so diffing the base tip
+          # against HEAD is the PR diff. Two-dot against the branch head would
+          # also list files that landed on main after the branch point.
+          # --name-status keeps the old path when a file is renamed or copied.
+          if ! diff_out=$(git -c core.quotepath=false diff --name-status --find-renames "${BASE_SHA}" HEAD); then
+            open_gates "git diff against ${BASE_SHA} failed; running gated jobs"
+          fi
+          if [ -z "${diff_out}" ]; then
+            echo "empty diff against ${BASE_SHA}; gated jobs stay off"
+          else
+            echo "changed files:"
+            printf '%s\n' "${diff_out}"
+            # Process substitution, not a pipe, so classify updates this shell.
+            while IFS=$'\t' read -r status path1 path2; do
+              [ -n "${status}" ] || continue
+              if [ -n "${path1}" ]; then
+                classify "${path1}"
+              fi
+              if [ -n "${path2}" ]; then
+                classify "${path2}"
+              fi
+            done < <(printf '%s\n' "${diff_out}")
+          fi
+
+          write_outputs
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -18,6 +149,14 @@ jobs:
         run: pytest
 
   patch-apply:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request' && needs.changes.outputs.patches == 'true')
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +164,14 @@ jobs:
         run: bash scripts/ci/verify-llama-patches.sh
 
   windows-test:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request' && needs.changes.outputs.windows == 'true')
+      )
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,6 +191,14 @@ jobs:
         run: python -m pytest
 
   powershell:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request' && needs.changes.outputs.windows == 'true')
+      )
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
