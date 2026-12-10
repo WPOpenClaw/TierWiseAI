@@ -16,6 +16,12 @@ The patched Qwen3-MoE graph does that split. Grouped routing
 (``n_expert_groups > 1``) is refused, because a flat permutation breaks
 expert groups.
 
+An optional ``vram_budget_mib`` reserves non-expert GPU weights, a KV
+scratch margin, and a draft model (measured from the draft GGUF header, or
+passed as ``draft_vram_mib``) before the hottest experts are packed. Cold
+tails stay in CPU RAM. The default, with no budget, is still the coverage
+split and does not add a runtime hook.
+
 Quantized payloads (``Q4_K``, ``Q6_K``, ``Q5_K``, ``Q8_0``, ``Q4_0``,
 ``BF16``, and the other GGML block types) stay in their on-disk blocks.
 ``GGUFReader`` exposes those as ``uint8`` arrays: ``tensor.shape`` is the
@@ -38,8 +44,20 @@ import numpy as np
 
 from tierwiseai.concentration import hot_expert_count
 from tierwiseai.errors import UserFacingError
-from tierwiseai.gguf_model import _EXPERT, layer_of
+from tierwiseai.gguf_model import _EXPERT, is_expert_tensor, is_lookup_tensor, layer_of
+from tierwiseai.planner import estimate_cold_expert_execution
 from tierwiseai.profile import Profile
+from tierwiseai.units import MIB
+
+# KV cache and graph scratch for a draft GGUF that stays resident beside the
+# target. The tensor payload is measured from the header. This margin is not
+# a llama.cpp graph dump.
+DRAFT_KV_SCRATCH_MIB = 64.0
+_DRAFT_EXCLUSIVE = (
+    "--draft-model and --draft-vram-mib are mutually exclusive. "
+    "Pass --draft-model to measure tensor bytes from the GGUF header, "
+    "or --draft-vram-mib to reserve a fixed size."
+)
 
 _COLD_SUFFIX = ".weight.cold"
 _ROUTER = re.compile(r"^blk\.(\d+)\.ffn_gate_inp(?:\.weight)?$")
@@ -72,6 +90,229 @@ def write_cache_seed(profile: Profile, path: str | Path, *, hot_coverage: float 
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _mib_to_bytes(mib: float) -> int:
+    return int(round(float(mib) * MIB))
+
+
+def measure_draft_vram_mib(path: str | Path) -> dict:
+    """Tensor payload from the GGUF header, plus ``DRAFT_KV_SCRATCH_MIB``.
+
+    Payloads are not mapped. ``GGUFReader`` is not used.
+    """
+    from tierwiseai.gguf_model import _read_gguf_header
+
+    src = Path(path)
+    header = _read_gguf_header(src)
+    payload = sum(int(tensor.n_bytes) for tensor in header["tensors"])
+    margin = _mib_to_bytes(DRAFT_KV_SCRATCH_MIB)
+    total = payload + margin
+    return {
+        "payload_bytes": int(payload),
+        "kv_scratch_bytes": int(margin),
+        "kv_scratch_mib": float(DRAFT_KV_SCRATCH_MIB),
+        "draft_vram_bytes": int(total),
+        "draft_vram_mib": total / MIB,
+        "source": src.name,
+    }
+
+
+def _skipped_stat_tensor(name: str) -> bool:
+    return name.endswith(".counts") or name.endswith(".in_sum2") or name.endswith(".in_sum")
+
+
+def classify_resident_bytes(tensors) -> dict:
+    """Split a GGUF tensor list into GPU non-experts and per-layer expert bytes.
+
+    ``.weight.cold`` tails and lookup tables stay off the GPU sum. ``tensors``
+    only needs ``name`` and ``n_bytes``; the payload is not read.
+    """
+    non_expert = 0
+    by_layer: dict[int, int] = {}
+    for tensor in tensors:
+        name = str(tensor.name)
+        nbytes = int(tensor.n_bytes)
+        if _skipped_stat_tensor(name) or name.endswith(".cold") or is_lookup_tensor(name):
+            continue
+        if is_expert_tensor(name):
+            layer = layer_of(name)
+            if layer is None:
+                continue
+            by_layer[layer] = by_layer.get(layer, 0) + nbytes
+            continue
+        non_expert += nbytes
+    return {
+        "non_expert_gpu_bytes": int(non_expert),
+        "expert_bytes_by_layer": by_layer,
+    }
+
+
+def pack_hot_under_budget(layers: list[dict], *, hot_budget_bytes: int) -> dict[int, int]:
+    """Hottest-first prefixes that fit in ``hot_budget_bytes``.
+
+    Each layer starts with its single hottest expert, which is the smallest
+    legal hot tensor (llama.cpp rejects an empty hot prefix). Further experts
+    are added one at a time, always the hottest not-yet-taken expert that still
+    fits, and never past ``cap``. ``n_hot == n_expert`` means the layer stays
+    one tensor.
+    """
+    if hot_budget_bytes < 0:
+        raise RepackError("hot-expert budget is negative")
+    prepared: list[dict] = []
+    for layer in layers:
+        n_expert = int(layer["n_expert"])
+        expert_bytes = int(layer["expert_bytes"])
+        if n_expert <= 0 or expert_bytes % n_expert != 0:
+            raise RepackError(
+                f"layer {layer['layer']} expert bytes {expert_bytes} are not divisible "
+                f"by n_expert={n_expert}"
+            )
+        prepared.append(
+            {
+                "layer": int(layer["layer"]),
+                "order": list(layer["order"]),
+                "scores": layer["scores"],
+                "n_expert": n_expert,
+                "cap": int(layer["cap"]),
+                "per": expert_bytes // n_expert,
+            }
+        )
+    minimum = sum(item["per"] for item in prepared)
+    if minimum > hot_budget_bytes:
+        raise RepackError(
+            f"VRAM budget leaves {hot_budget_bytes} bytes for hot experts after "
+            "non-expert weights, the KV reserve, and the draft model. "
+            f"A legal hot prefix needs at least one expert on each split layer "
+            f"({minimum} bytes). Refusing to repack because that would require "
+            "GPU host fallback."
+        )
+    chosen = {item["layer"]: 1 for item in prepared}
+    remaining = hot_budget_bytes - minimum
+    while True:
+        best_key = None
+        best = None
+        for item in prepared:
+            taken = chosen[item["layer"]]
+            cap = min(int(item["cap"]), int(item["n_expert"]))
+            if taken >= cap or taken >= item["n_expert"]:
+                continue
+            per = int(item["per"])
+            if per > remaining:
+                continue
+            expert_id = item["order"][taken]
+            score = float(item["scores"][expert_id])
+            key = (score, -per, -item["layer"])
+            if best_key is None or key > best_key:
+                best_key = key
+                best = item
+        if best is None:
+            break
+        chosen[best["layer"]] += 1
+        remaining -= int(best["per"])
+    return chosen
+
+
+def _expert_split_bytes(plans: dict[int, dict], expert_bytes_by_layer: dict[int, int], n_expert: int) -> tuple[int, int]:
+    """GPU expert bytes, then CPU-RAM ``.weight.cold`` bytes."""
+    hot = 0
+    cold = 0
+    for layer, nbytes in expert_bytes_by_layer.items():
+        nbytes = int(nbytes)
+        plan = plans.get(int(layer))
+        if plan is None or n_expert <= 0 or nbytes % n_expert != 0:
+            hot += nbytes
+            continue
+        per = nbytes // n_expert
+        n_hot = int(plan["n_hot"])
+        hot += per * n_hot
+        cold += per * (n_expert - n_hot)
+    return hot, cold
+
+
+def _apply_vram_budget(
+    profile: Profile,
+    *,
+    n_expert: int,
+    hot_coverage: float,
+    expert_bytes_by_layer: dict[int, int],
+    non_expert_gpu_bytes: int,
+    vram_budget_mib: float,
+    vram_reserve_mib: float,
+    draft_vram_bytes: int,
+) -> tuple[dict[int, dict], int, dict]:
+    """Reserve fixed GPU bytes, then pack the hottest experts into what remains."""
+    if float(vram_budget_mib) <= 0:
+        raise RepackError("--vram-budget-mib must be positive.")
+    if float(vram_reserve_mib) < 0:
+        raise RepackError("--vram-reserve-mib cannot be negative.")
+    budget_bytes = _mib_to_bytes(vram_budget_mib)
+    reserve_bytes = _mib_to_bytes(vram_reserve_mib)
+    fixed = int(non_expert_gpu_bytes) + reserve_bytes + int(draft_vram_bytes)
+    pre = 0
+    pack_inputs: list[dict] = []
+    for layer, nbytes in sorted(expert_bytes_by_layer.items()):
+        counts = profile.layers.get(int(layer))
+        if counts is None:
+            pre += int(nbytes)
+            continue
+        cap = hot_expert_count(counts, hot_coverage)
+        if cap <= 0:
+            pre += int(nbytes)
+            continue
+        if cap > n_expert:
+            cap = n_expert
+        pack_inputs.append(
+            {
+                "layer": int(layer),
+                "order": expert_order(counts),
+                "scores": counts,
+                "n_expert": n_expert,
+                "cap": cap,
+                "expert_bytes": int(nbytes),
+            }
+        )
+    hot_budget = budget_bytes - fixed - pre
+    if hot_budget < 0:
+        raise RepackError(
+            f"VRAM budget is {float(vram_budget_mib):g} MiB ({budget_bytes} bytes), but "
+            f"non-expert GPU weights ({int(non_expert_gpu_bytes)} bytes), the KV reserve "
+            f"({reserve_bytes} bytes), the draft model ({int(draft_vram_bytes)} bytes), and "
+            f"expert tensors that stay whole ({pre} bytes) already use {fixed + pre} bytes. "
+            "No room is left for a hot-expert prefix without GPU host fallback."
+        )
+    chosen = pack_hot_under_budget(pack_inputs, hot_budget_bytes=hot_budget) if pack_inputs else {}
+    plans: dict[int, dict] = {}
+    n_hot_total = 0
+    gpu_expert = pre
+    for item in pack_inputs:
+        layer = item["layer"]
+        n_hot = int(chosen[layer])
+        per = int(item["expert_bytes"]) // n_expert
+        gpu_expert += per * n_hot
+        if n_hot >= n_expert:
+            n_hot_total += n_expert
+            continue
+        if n_hot <= 0:
+            continue
+        n_hot_total += n_hot
+        plans[layer] = {"order": list(item["order"]), "n_hot": n_hot}
+    estimated_gpu_bytes = int(non_expert_gpu_bytes) + reserve_bytes + gpu_expert
+    if estimated_gpu_bytes + int(draft_vram_bytes) > budget_bytes:
+        raise RepackError(
+            "internal: hot-expert packing exceeded the VRAM budget "
+            f"({estimated_gpu_bytes + int(draft_vram_bytes)} > {budget_bytes})"
+        )
+    accounting = {
+        "vram_budget_mib": budget_bytes / MIB,
+        "vram_reserve_mib": reserve_bytes / MIB,
+        "non_expert_gpu_bytes": int(non_expert_gpu_bytes),
+        "estimated_gpu_bytes": int(estimated_gpu_bytes),
+        "estimated_gpu_mib": estimated_gpu_bytes / MIB,
+        "draft_vram_bytes": int(draft_vram_bytes),
+        "draft_vram_mib": int(draft_vram_bytes) / MIB,
+    }
+    return plans, n_hot_total, accounting
+
+
 def expert_order(counts: list[float]) -> list[int]:
     """New index -> old index, hottest first."""
     return sorted(range(len(counts)), key=lambda i: (-float(counts[i]), i))
@@ -101,6 +342,27 @@ class _Piece:
     nbytes: int
 
 
+def _resolve_draft(
+    draft_model: str | Path | None,
+    draft_vram_mib: float | None,
+) -> tuple[float, int, str | None]:
+    """Return ``(draft_vram_mib, draft_vram_bytes, basename or None)``."""
+    if draft_model is not None and draft_vram_mib is not None:
+        raise RepackError(_DRAFT_EXCLUSIVE)
+    if draft_model is not None:
+        try:
+            measured = measure_draft_vram_mib(draft_model)
+        except UserFacingError as exc:
+            raise RepackError(str(exc)) from exc
+        return float(measured["draft_vram_mib"]), int(measured["draft_vram_bytes"]), str(measured["source"])
+    if draft_vram_mib is not None:
+        if float(draft_vram_mib) < 0:
+            raise RepackError("--draft-vram-mib cannot be negative.")
+        draft_bytes = _mib_to_bytes(draft_vram_mib)
+        return draft_bytes / MIB, draft_bytes, None
+    return 0.0, 0, None
+
+
 def repack_gguf(
     src: str | Path,
     dst: str | Path,
@@ -108,7 +370,21 @@ def repack_gguf(
     *,
     hot_coverage: float = 0.80,
     architecture: str | None = None,
+    vram_budget_mib: float | None = None,
+    vram_reserve_mib: float = 0.0,
+    draft_model: str | Path | None = None,
+    draft_vram_mib: float | None = None,
+    draft_max: int = 1,
 ) -> dict:
+    """Permute experts hot-first and split hot and cold tensors.
+
+    ``--vram-budget-mib`` is opt-in. When it is set, non-expert GPU weights,
+    ``vram_reserve_mib``, and the draft reservation are subtracted before any
+    hot expert is packed, so the repacked hot set plus the draft model fit
+    with no host fallback. Omitting the budget keeps the coverage split and
+    does not change the bytes that are written.
+    """
+    resolved_draft_mib, draft_bytes, draft_name = _resolve_draft(draft_model, draft_vram_mib)
     try:
         from gguf import GGUFReader, GGUFWriter
         from gguf.constants import GGUFValueType
@@ -146,6 +422,20 @@ def repack_gguf(
         n_hot_total += int(n_hot)
         plans[int(layer)] = {"order": order, "n_hot": n_hot}
 
+    layout = classify_resident_bytes(reader.tensors)
+    accounting = None
+    if vram_budget_mib is not None:
+        plans, n_hot_total, accounting = _apply_vram_budget(
+            profile,
+            n_expert=n_expert,
+            hot_coverage=hot_coverage,
+            expert_bytes_by_layer=layout["expert_bytes_by_layer"],
+            non_expert_gpu_bytes=layout["non_expert_gpu_bytes"],
+            vram_budget_mib=float(vram_budget_mib),
+            vram_reserve_mib=float(vram_reserve_mib),
+            draft_vram_bytes=draft_bytes,
+        )
+
     if not plans:
         raise RepackError("No layer has a hot set smaller than n_expert. Nothing to split.")
 
@@ -167,6 +457,31 @@ def repack_gguf(
         _write_pieces(writer, pieces)
     finally:
         writer.close()
+    hot_bytes, cold_bytes = _expert_split_bytes(plans, layout["expert_bytes_by_layer"], n_expert)
+    used = _scalar(reader, f"{arch}.expert_used_count")
+    try:
+        n_used = int(used) if used is not None else 1
+    except (TypeError, ValueError):
+        n_used = 1
+    estimate = estimate_cold_expert_execution(
+        expert_bytes=hot_bytes + cold_bytes,
+        hot_expert_bytes=hot_bytes,
+        n_expert=n_expert,
+        n_expert_used=max(1, n_used),
+        draft_max=draft_max,
+    )
+    if accounting is None:
+        reserve_bytes = _mib_to_bytes(vram_reserve_mib) if vram_reserve_mib else 0
+        estimated_gpu_bytes = int(layout["non_expert_gpu_bytes"]) + reserve_bytes + hot_bytes
+        accounting = {
+            "vram_budget_mib": None,
+            "vram_reserve_mib": reserve_bytes / MIB,
+            "non_expert_gpu_bytes": int(layout["non_expert_gpu_bytes"]),
+            "estimated_gpu_bytes": int(estimated_gpu_bytes),
+            "estimated_gpu_mib": estimated_gpu_bytes / MIB,
+            "draft_vram_bytes": int(draft_bytes),
+            "draft_vram_mib": float(resolved_draft_mib),
+        }
     return {
         "schema": "tierwiseai.repack.v1",
         "source": str(src),
@@ -177,9 +492,23 @@ def repack_gguf(
         "n_hot_total": int(n_hot_total),
         "n_experts_total": int(n_expert * considered),
         "layers": {str(i): {"n_hot": p["n_hot"], "order": p["order"]} for i, p in sorted(plans.items())},
+        "draft_vram_mib": float(accounting["draft_vram_mib"]),
+        "draft_model": draft_name,
+        "cold_compute_tier": "cpu_ram",
+        "cold_compute_mode": estimate["cold_compute_mode"],
+        "estimated_cold_expert_bytes": estimate["estimated_cold_expert_bytes"],
+        "estimated_hot_fraction": estimate["estimated_hot_fraction"],
+        "estimated_gpu_mib": accounting["estimated_gpu_mib"],
+        "estimated_gpu_bytes": accounting["estimated_gpu_bytes"],
+        "non_expert_gpu_bytes": accounting["non_expert_gpu_bytes"],
+        "vram_budget_mib": accounting["vram_budget_mib"],
+        "vram_reserve_mib": accounting["vram_reserve_mib"],
+        "cold_expert_estimate": estimate,
         "note": (
             "Hot experts occupy the low ids after this permutation. "
-            "Router rows were permuted with them. This is not a measured speedup."
+            "Router rows were permuted with them. This is not a measured speedup. "
+            "Cold experts are cold_compute_tier cpu_ram: they stay in system RAM "
+            "and are not staged through GPU host fallback."
         ),
     }
 

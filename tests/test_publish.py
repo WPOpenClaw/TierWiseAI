@@ -12,6 +12,7 @@ from tierwiseai.publish import (
     main,
     publish_run,
     rejection_reason,
+    _records_from_disk,
     render_runs_index,
     run_folder_name,
     run_gpu_slug,
@@ -234,9 +235,10 @@ def test_cli_dry_run_and_missing_results(tmp_path: Path, capsys):
     assert main(["--results", str(empty), "--repo", str(repo)]) == 2
 
 
-def test_checked_in_index_matches_the_empty_renderer():
-    text = (ROOT / "benchmarks" / "runs" / "README.md").read_text(encoding="utf-8")
-    assert text == render_runs_index([])
+def test_checked_in_index_matches_the_runs_on_disk():
+    runs = ROOT / "benchmarks" / "runs"
+    text = (runs / "README.md").read_text(encoding="utf-8")
+    assert text == render_runs_index(_records_from_disk(runs))
 
 
 def test_publish_scripts_are_opt_in_and_powershell_51():

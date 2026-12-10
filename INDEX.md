@@ -7,6 +7,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/__init__.py`](src/tierwiseai/__init__.py) — `__version__`, llama.cpp pin `LLAMA_CPP_REV`.
 - [`src/tierwiseai/__main__.py`](src/tierwiseai/__main__.py) — `python -m tierwiseai` calls `cli.console`.
 - [`src/tierwiseai/bench.py`](src/tierwiseai/bench.py) — `scenarios`, `report`, `attach_measurements`; cost-model commands, no invented tok/s.
+- [`src/tierwiseai/bench_summary.py`](src/tierwiseai/bench_summary.py) — `parse_draft_acceptance`, `draft_mode_label`, `draft_invocation`. `repacked-draft` rows and help-text flag checks.
 - [`src/tierwiseai/calibrate.py`](src/tierwiseai/calibrate.py) — `mock_calibration`, `calibrate_live`, `calibrate_flags`, `lookup_profile`.
 - [`src/tierwiseai/cli.py`](src/tierwiseai/cli.py) — `main`, `console`; subcommands listed below.
 - [`src/tierwiseai/concentration.py`](src/tierwiseai/concentration.py) — `gini`, `normalized_entropy`, `classify_layer`, `layer_report`.
@@ -23,7 +24,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/publish.py`](src/tierwiseai/publish.py) — `publish_run`, `gpu_slug`, `select_artifacts`, `render_runs_index`. Copies a finished bench into `benchmarks/runs` and skips weights, traces, and credentials.
 - [`src/tierwiseai/profile.py`](src/tierwiseai/profile.py) — `Profile`, `empty_profile`, `load_profile`, `save_profile`, `mock_profile`.
 - [`src/tierwiseai/prompt_packs.py`](src/tierwiseai/prompt_packs.py) — `PROMPT_PACKS`, `resolve_prompt_name`, custom prompt folders.
-- [`src/tierwiseai/repack.py`](src/tierwiseai/repack.py) — `repack_gguf`, `write_cache_seed`, `expert_order`.
+- [`src/tierwiseai/repack.py`](src/tierwiseai/repack.py) — `repack_gguf`, `measure_draft_vram_mib`, `pack_hot_under_budget`, `write_cache_seed`, `expert_order`.
 - [`src/tierwiseai/specs.py`](src/tierwiseai/specs.py) — `load_specs`, `match_gpu`, `match_hardware`, `match_memory`.
 - [`src/tierwiseai/telemetry.py`](src/tierwiseai/telemetry.py) — `parse_nvidia_smi`, `parse_amd_smi`, `summarize_window`, `annotate_rows`. 1 Hz power, thermals, fan, SM clock, tok/W, and J/token.
 - [`src/tierwiseai/textio.py`](src/tierwiseai/textio.py) — `decode_tool_output`, `read_text`, `read_json` (UTF-16 and UTF-8 BOM).

@@ -119,6 +119,39 @@ def main(argv: list[str] | None = None) -> int:
     repack.add_argument("--profile", type=Path, required=True)
     repack.add_argument("-o", "--output", type=Path, required=True)
     repack.add_argument("--hot-coverage", type=float, default=0.80)
+    repack.add_argument(
+        "--vram-budget-mib",
+        type=float,
+        default=None,
+        help=(
+            "opt-in GPU budget. Non-expert weights, --vram-reserve-mib, and the draft "
+            "reservation are subtracted before hot experts are packed"
+        ),
+    )
+    repack.add_argument(
+        "--vram-reserve-mib",
+        type=float,
+        default=0.0,
+        help="MiB held back for target KV and scratch. Used with --vram-budget-mib",
+    )
+    repack.add_argument(
+        "--draft-model",
+        type=Path,
+        default=None,
+        help="draft GGUF. Header tensor bytes plus a KV/scratch margin are reserved",
+    )
+    repack.add_argument(
+        "--draft-vram-mib",
+        type=float,
+        default=None,
+        help="reserve this many MiB for a draft model instead of measuring --draft-model",
+    )
+    repack.add_argument(
+        "--draft-max",
+        type=int,
+        default=1,
+        help="speculative batch size for the cold-expert estimate only. Default 1 does not draft",
+    )
     repack.add_argument("--report", type=Path, help="write the repack JSON summary to this path")
     repack.set_defaults(func=_cmd_repack)
 
@@ -558,10 +591,22 @@ def _apply_calibrated_args(plan: dict, hardware: dict, model, args: argparse.Nam
 
 
 def _cmd_repack(args: argparse.Namespace) -> int:
-    from tierwiseai.repack import repack_gguf
+    from tierwiseai.repack import _DRAFT_EXCLUSIVE, repack_gguf
 
+    if args.draft_model is not None and args.draft_vram_mib is not None:
+        raise UserFacingError(_DRAFT_EXCLUSIVE)
     profile = load_profile(args.profile)
-    report = repack_gguf(args.model, args.output, profile, hot_coverage=args.hot_coverage)
+    report = repack_gguf(
+        args.model,
+        args.output,
+        profile,
+        hot_coverage=args.hot_coverage,
+        vram_budget_mib=args.vram_budget_mib,
+        vram_reserve_mib=args.vram_reserve_mib,
+        draft_model=args.draft_model,
+        draft_vram_mib=args.draft_vram_mib,
+        draft_max=args.draft_max,
+    )
     text = json_summary(report)
     if args.report:
         args.report.write_text(text + "\n", encoding="utf-8")

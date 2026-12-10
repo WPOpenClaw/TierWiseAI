@@ -43,7 +43,7 @@ scripts/apply_llama_patches.sh /path/to/llama.cpp
 What the patches change:
 
 - `--list-devices` prints `pci=` so the probe can join GPUs by bus id.
-- Qwen3-MoE can load `blk.N.ffn_*_exps.weight` (hot prefix) and `blk.N.ffn_*_exps.weight.cold` on different devices. `tierwise repack` writes that GGUF. Grouped routing (`expert_group_count > 1`) is refused.
+- Qwen3-MoE can load `blk.N.ffn_*_exps.weight` (hot prefix) and `blk.N.ffn_*_exps.weight.cold` on different devices. `tierwise repack` writes that GGUF. The cold tail runs from CPU RAM. `--vram-budget-mib` can reserve a draft GGUF before the hot experts are packed. Grouped routing (`expert_group_count > 1`) is refused. Drafting stays off unless you opt in.
 - `--moe-cache-seed FILE` and `LLAMA_MOE_CACHE_SEED` preload hot experts into the MoE cache at startup. `POST /moe-cache/seed` and `SIGUSR1` re-read the file on the next batch. `-ot` tensors do not move until the process reloads the model.
 - A device allocation whose free VRAM barely changes is logged as `GGML_GPU_HOST_FALLBACK`. `LLAMA_GPU_NO_HOST_FALLBACK=1` makes that allocation fail instead of continuing from host or GTT memory.
 

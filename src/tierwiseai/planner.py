@@ -28,7 +28,7 @@ from tierwiseai.gguf_model import ModelShape, kv_bytes
 from tierwiseai.heatmap import format_plan_attachment
 from tierwiseai.profile import Profile
 from tierwiseai.specs import load_specs, match_hardware
-from tierwiseai.units import GIB, MIB, margin_mib
+from tierwiseai.units import GIB, MIB, margin_mib, pcie_peak_gbps
 
 EXPERT_BODY = r"ffn_(up|down|gate|gate_up)_(ch|)exps"
 # Unverified owner-report defaults for Qwen 4. Callers can override every one.
@@ -245,6 +245,141 @@ def retarget_rdna_argv(argv: list[str], backend: str) -> list[str]:
         return prefix + match.group(2)
 
     return [_RDNA.sub(repl, part) for part in argv]
+
+
+# DDR4-3200 dual-channel class, used only when the plan has no DRAM figure.
+# PCIe 4.0 x8 payload is the laptop-class link a host-fallback copy would cross.
+_DEFAULT_CPU_RAM_BPS = 50e9
+_DEFAULT_HOST_FALLBACK_BPS = pcie_peak_gbps(4, 8) * 1e9
+
+
+def estimate_cold_expert_execution(
+    *,
+    expert_bytes: int,
+    hot_expert_bytes: int,
+    n_expert: int,
+    n_expert_used: int = 1,
+    draft_max: int = 1,
+    dram_bytes_per_s: float | None = None,
+    pcie_bytes_per_s: float | None = None,
+) -> dict:
+    """Analytical cold-expert cost. No weights are read and no token is generated.
+
+    CPU-RAM execution reads the cold expert from system memory. GPU host
+    fallback streams that same expert across PCIe on every token. A speculative
+    verify of ``draft_max`` tokens (1 is plain decode) reads each participating
+    expert once on the CPU, so the CPU read per output token is ``1/draft_max``.
+    The host-fallback stream is not divided: the GPU still does not hold the
+    weights. Hot fraction is a byte share, which treats experts as equally
+    likely. A skewed router misses less often than this estimate.
+    """
+    try:
+        drafts = int(draft_max)
+    except (TypeError, ValueError):
+        drafts = 1
+    if drafts < 1:
+        drafts = 1
+    try:
+        total = max(0, int(expert_bytes))
+    except (TypeError, ValueError):
+        total = 0
+    try:
+        hot = max(0, int(hot_expert_bytes))
+    except (TypeError, ValueError):
+        hot = 0
+    if hot > total:
+        hot = total
+    cold = total - hot
+    hot_fraction = (hot / total) if total else 1.0
+    try:
+        experts = int(n_expert)
+    except (TypeError, ValueError):
+        experts = 0
+    try:
+        k = int(n_expert_used)
+    except (TypeError, ValueError):
+        k = 1
+    if k < 1:
+        k = 1
+    per_expert = (total / experts) if experts > 0 else 0.0
+    bytes_per_token = (1.0 - hot_fraction) * k * per_expert
+    read_factor = 1.0 / drafts
+    dram_source = "caller"
+    pcie_source = "caller"
+    try:
+        dram = float(dram_bytes_per_s) if dram_bytes_per_s is not None else 0.0
+    except (TypeError, ValueError):
+        dram = 0.0
+    try:
+        pcie = float(pcie_bytes_per_s) if pcie_bytes_per_s is not None else 0.0
+    except (TypeError, ValueError):
+        pcie = 0.0
+    if dram <= 0:
+        dram = _DEFAULT_CPU_RAM_BPS
+        dram_source = "default-ddr4-3200-dual"
+    if pcie <= 0:
+        pcie = _DEFAULT_HOST_FALLBACK_BPS
+        pcie_source = "default-pcie4-x8"
+    cpu_s = (bytes_per_token * read_factor) / dram
+    fallback_s = bytes_per_token / pcie
+    prefer = cold > 0 and cpu_s <= fallback_s
+    return {
+        "cold_compute_mode": "cpu_ram",
+        "estimated_cold_expert_bytes": int(cold),
+        "estimated_hot_fraction": float(hot_fraction),
+        "draft_max": drafts,
+        "batch_amortized_cold_read_factor": float(read_factor),
+        "bytes_per_token": float(bytes_per_token),
+        "cpu_ram_us_per_token": cpu_s * 1e6,
+        "host_fallback_us_per_token": fallback_s * 1e6,
+        "dram_bytes_per_s": dram,
+        "pcie_bytes_per_s": pcie,
+        "dram_bandwidth_source": dram_source,
+        "pcie_bandwidth_source": pcie_source,
+        "prefer_cpu_ram": bool(prefer),
+        "estimate": True,
+    }
+
+
+def format_cold_compute_note(estimate: dict) -> str:
+    """One paragraph for the plan text. It does not add a runtime flag."""
+    factor = float(estimate.get("batch_amortized_cold_read_factor") or 1.0)
+    drafts = int(estimate.get("draft_max") or 1)
+    cold = int(estimate.get("estimated_cold_expert_bytes") or 0)
+    fraction = float(estimate.get("estimated_hot_fraction") or 0.0)
+    if estimate.get("prefer_cpu_ram"):
+        head = (
+            "CPU-side cold-expert execution is preferred over GPU host-fallback / "
+            "PCIe weight streaming. Cold experts stay in system RAM, so decode does "
+            "not copy those weights across PCIe."
+        )
+    elif cold <= 0:
+        head = (
+            "No cold-expert bytes are parked in CPU RAM on this plan, so CPU-side "
+            "cold execution is not preferred over keeping the experts on a GPU."
+        )
+    else:
+        head = (
+            "GPU host-fallback / PCIe weight streaming is estimated cheaper than "
+            "CPU-RAM reads at these bandwidths. The cold experts are still the "
+            "CPU-RAM tier when a split or a CPU placement puts them there."
+        )
+    if drafts > 1:
+        tail = (
+            "This draft_max is an opt-in batch size. It does not load a separate "
+            "draft GGUF by itself."
+        )
+    else:
+        tail = "Drafting stays off unless you opt in."
+    return (
+        f"{head} "
+        f"Estimated cold-expert bytes {cold}, hot fraction {fraction:.3f}. "
+        f"At draft_max {drafts}, the batch-amortized cold-expert read factor is "
+        f"{factor:.3f} (1/draft_max: one batched verify reads each participating "
+        "expert once, and the host-fallback stream is not divided). "
+        "This is a bandwidth estimate, not a measured tok/s. "
+        f"{tail}"
+    )
 
 
 def layer_seconds(
@@ -530,6 +665,13 @@ def build_plan(
     has_amd = any((gpu.get("vendor") == "amd") for gpu in hardware.get("gpus", []))
     alternate = retarget_rdna_argv(argv, "rocm" if backend == "vulkan" else "vulkan") if has_amd else None
     layers_out = [assignments[i] for i in sorted(assignments)]
+    cold_compute = _cold_compute_for_plan(
+        model,
+        assignments,
+        cpu,
+        devices,
+        draft_max=drafts if drafts else 1,
+    )
     text = render_plan(
         model,
         devices,
@@ -542,6 +684,7 @@ def build_plan(
         warnings,
         shlex.join(argv),
     )
+    text = text.rstrip("\n") + "\n\n" + format_cold_compute_note(cold_compute) + "\n"
     if heatmap_placement:
         text = text.rstrip("\n") + "\n\n" + format_plan_attachment(heatmap_placement)
     payload = {
@@ -592,6 +735,7 @@ def build_plan(
         },
         "split_layers": sorted(split_layers),
         "seed_path": seed_path,
+        "cold_compute": cold_compute,
         "human": text,
     }
     if heatmap_placement:
@@ -1146,6 +1290,55 @@ def _cpu_share(cpu, devices, calibration, matched, override):
         0.0,
         "Effective DRAM bandwidth does not exceed PCIe, so the share stays at the llama.cpp default of 0.",
     )
+
+
+def _resident_expert_bytes(model: ModelShape, assignments: dict[int, dict]) -> tuple[int, int]:
+    """GPU-resident expert bytes, then CPU-RAM expert bytes.
+
+    A split layer keeps the hot tensor on its device and the ``.weight.cold``
+    tail in CPU RAM. An unsplit CPU layer counts its whole expert tensor as cold.
+    """
+    hot = 0
+    cold = 0
+    for index, rec in assignments.items():
+        layer = model.layers[index]
+        hot_tensor = max(0, int(layer.expert_bytes))
+        cold_tensor = max(0, int(layer.cold_expert_bytes))
+        if rec.get("split") and rec.get("device") != "CPU":
+            hot += hot_tensor
+            cold += cold_tensor
+        elif rec.get("device") == "CPU":
+            cold += hot_tensor + cold_tensor
+        else:
+            hot += hot_tensor + cold_tensor
+    return hot, cold
+
+
+def _cold_compute_for_plan(model, assignments, cpu, devices, *, draft_max: int) -> dict:
+    hot, cold = _resident_expert_bytes(model, assignments)
+    pcie = 0.0
+    for dev in devices:
+        try:
+            copy = float(dev.get("copy_bps") or 0.0)
+        except (TypeError, ValueError):
+            copy = 0.0
+        if copy > pcie:
+            pcie = copy
+    try:
+        dram = float(cpu.get("bandwidth_bps") or 0.0)
+    except (TypeError, ValueError):
+        dram = 0.0
+    estimate = estimate_cold_expert_execution(
+        expert_bytes=hot + cold,
+        hot_expert_bytes=hot,
+        n_expert=max(1, int(model.n_expert or 1)),
+        n_expert_used=max(1, int(model.n_expert_used or 1)),
+        draft_max=draft_max,
+        dram_bytes_per_s=dram if dram > 0 else None,
+        pcie_bytes_per_s=pcie if pcie > 0 else None,
+    )
+    estimate["cold_compute_tier"] = "cpu_ram"
+    return estimate
 
 
 def _public_device(dev: dict) -> dict:
