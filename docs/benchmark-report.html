@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TierWiseAI 5-Domain Benchmark</title>
+<title>TierWiseAI 5-Domain Benchmark (b13104)</title>
 <style>
   :root {
     color-scheme: light;
@@ -19,6 +19,7 @@
     --series-stock: #9a9488;
     --series-base: #3c627f;
     --series-tuned: #0e7a46;
+    --series-skew: #6b4c86;
     --seg-on: #1b1915;
     --seg-on-ink: #f6f2ea;
     --tooltip-bg: #1b1915;
@@ -151,7 +152,7 @@
 
   .metrics {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
     gap: 12px;
     margin-top: 16px;
   }
@@ -250,6 +251,17 @@
   svg.chart .bar.s0 { fill: var(--series-stock); }
   svg.chart .bar.s1 { fill: var(--series-base); }
   svg.chart .bar.s2 { fill: var(--series-tuned); }
+
+  svg.chart .bar.gini { fill: var(--series-base); }
+  svg.chart .bar.share { fill: var(--series-tuned); }
+  svg.chart .bar.skew { fill: var(--series-skew); }
+  .swatch.gini, .tip-swatch.gini { background: var(--series-base); }
+  .swatch.share, .tip-swatch.share { background: var(--series-tuned); }
+  .swatch.skew, .tip-swatch.skew { background: var(--series-skew); }
+  svg.chart text.heat-head { fill: var(--ink); font-size: 12px; font-weight: 650; }
+  td.wrap { white-space: normal; min-width: 220px; font-size: 0.82rem; color: var(--muted); }
+  td.mode-tuned { font-weight: 650; }
+  .heat-block { margin-top: 4px; }
   svg.chart .bar:hover,
   svg.chart .bar:focus { stroke: var(--ink); stroke-width: 1.5; }
 
@@ -405,6 +417,7 @@
     --series-stock: #a39e93;
     --series-base: #8eb4d0;
     --series-tuned: #6dcb96;
+    --series-skew: #d2b4e4;
     --seg-on: #f3efe6;
     --seg-on-ink: #161513;
     --tooltip-bg: #f3efe6;
@@ -435,42 +448,118 @@
 <script>
 /* ===================== BENCHMARK_DATA =====================
    Single source for this page. Charts, tables, deltas, and
-   tones are derived from it. When a new run arrives (for
-   example the patched llama.cpp b13104 bench), edit this
-   object and mirror the same values on the Grok Bot canvas.
-   Raise chart ceilings if a series exceeds them.
-   domains is DomainRow[]: one object per prompt pack.
+   tones are derived from it. Numbers are the RESULTS.json
+   medians from the patched b13104 Windows CUDA run
+   (2026-12-10T12:06:38Z). Raise chart ceilings if a series
+   exceeds them. Measured maxima in this file: decode 26.285,
+   prompt 119.19, wall 156.8.
    ========================================================== */
 const BENCHMARK_DATA = {
   meta: {
-    title: "TierWiseAI 5-Domain Benchmark",
-    summary: "Qwen3-30B-A3B Q4_K_M (18.56 GB) on RTX 3060 Laptop 6 GB / 32 GB RAM — Stock vs Baseline-MoE vs TierWiseAI across five domains.",
-    sources: ["RESULTS.json (2026-12-09T22:10:40Z, median of 2 repeats, upstream llama-completion.exe)"],
+    title: "TierWiseAI 5-Domain Benchmark (b13104)",
+    summary: "Qwen3-30B-A3B-Q4_K_M.gguf (18,556,685,824 bytes) on an RTX 3060 Laptop with 6,144 MiB VRAM and 32 GiB RAM. Stock, baseline-moe, and TierWiseAI across five prompt packs, measured with patched llama-patched-b13104 Windows CUDA (tierwise-llama-b13104-win-cuda-x64.zip). Heatmaps captured for all 10 model-domain pairs.",
+    sources: [
+      "RESULTS.json · 2026-12-10T12:06:38Z · median of 2 repeats · llama-patched-b13104 Windows CUDA"
+    ],
     keyHeading: "Key results",
-    keyResult: "On a 3× VRAM-oversubscribed 30B MoE model, TierWiseAI delivers 5.8× Stock decode speed, beats Baseline-MoE on prompt throughput in every domain (+6.8% to +19.3%), trims wall time to 29.0–29.5 s with RAM-gated load mode, and saves 86 MiB of VRAM on every run.",
+    keyResult: "Patched llama-patched-b13104 on the RTX 3060 Laptop (6,144 MiB) with 32 GiB RAM. Qwen3-30B-A3B wall time averages 31.07 s for TierWiseAI against 153.14 s for stock, about 4.9×. Host fallback is logged on 0 of 5 tuned runs and on 5 of 5 stock runs. Peak VRAM is 86 MiB lower than baseline-moe on every domain. Prompt throughput wins all 5 domains, up to +21.4% on writing_general (79.925 vs 65.86 tok/s) and +20.3% on agentic_tools (119.19 vs 99.05). Decode wins on agentic_tools by +14.8% (25.53 vs 22.24 tok/s). The same static blk.0 through blk.9 pin is slower on sysadmin_devops decode (21.91 vs 25.92 tok/s) and physics decode (24.10 vs 26.285 tok/s), where the hottest experts sit in L12 through L45 and baseline-moe keeps layers 38 through 47 on the GPU.",
     chartHeading: "Performance across five domains",
-    chartCaption: "Median of 2 repeats on Qwen3-30B-A3B Q4_K_M (-c 2048, -n 512). Higher is better for Decode TPS and Prompt TPS; lower is better for Wall Time.",
+    chartCaption: "Median of 2 repeats on Qwen3-30B-A3B-Q4_K_M (-c 2048, -n 512, --ignore-eos). Higher is better for Decode TPS and Prompt TPS. Lower is better for Wall Time.",
     tableHeading: "Exact measurements",
+    tableCaption: "Each cell is the RESULTS.json median of 2 repeats. A third decimal remains when the two repeats average halfway between hundredths; RESULTS.md prints those medians to two decimal places. Host fallback is the GGML_GPU_HOST_FALLBACK log line (yes or no). expert_us_estimate in RESULTS.md is a cost-model sum in microseconds per token.",
+    heatmapHeading: "10-domain MoE expert heatmap",
     notesHeading: "Technical notes",
     configHeading: "Run configuration",
+    generatedAt: "2026-12-10T12:06:38Z",
+    runner: "E:\\TierWise\\llama\\bin\\llama-completion.exe",
+    llamaVersion: null,
+    build: "llama-patched-b13104",
+    asset: "tierwise-llama-b13104-win-cuda-x64.zip",
+    ignoreEos: true,
+    repeats: 2,
+    context: 2048,
+    predict: 512
   },
-  defaults: { chart: "overview", table: "delta" },
+  defaults: {
+    chart: "overview",
+    table: "delta"
+  },
+  patchedCapabilities: {
+    pci_listing: true,
+    moe_cache_seed: true,
+    host_fallback: true,
+    hot_cold_tensors: true
+  },
+  heatmapStatus: {
+    status: "captured",
+    source: "heatmap",
+    method: "mct1",
+    domains: 10,
+    missing: []
+  },
   metrics: [
-    { value: "5.8×", label: "Decode TPS vs Stock", detail: "26.58 vs 4.57 tok/s avg", tone: "success" },
-    { value: "+14.6%", label: "Prompt TPS vs Baseline-MoE", detail: "Wins 5 of 5 domains", tone: "success" },
-    { value: "29.2 s", label: "Avg Wall Time", detail: "vs 30.6 s Baseline, 154.5 s Stock", tone: "success" },
-    { value: "-86 MiB", label: "VRAM vs Baseline-MoE", detail: "5,027–5,031 vs 5,113–5,117 MiB", tone: "success" },
+    {
+      value: "4.9×",
+      label: "Wall time vs stock",
+      detail: "Mean 31.07 s tuned, 153.14 s stock",
+      tone: "success"
+    },
+    {
+      value: "0",
+      label: "Host fallback, tuned",
+      detail: "Stock logged it on 5 of 5 Qwen3 runs",
+      tone: "success"
+    },
+    {
+      value: "5/5",
+      label: "Prompt wins vs baseline",
+      detail: "Up to +21.4% writing, +20.3% agentic",
+      tone: "success"
+    },
+    {
+      value: "-86 MiB",
+      label: "VRAM vs baseline-moe",
+      detail: "5,027-5,031 vs 5,113-5,117 MiB",
+      tone: "success"
+    },
+    {
+      value: "+14.8%",
+      label: "Decode vs baseline, agentic",
+      detail: "Sysadmin -15.5%, physics -8.3%",
+      tone: "success"
+    }
   ],
   series: [
-    { name: "Stock", key: "stock" },
-    { name: "Baseline-MoE", key: "base" },
-    { name: "TierWiseAI", key: "tuned" },
+    {
+      name: "Stock",
+      key: "stock"
+    },
+    {
+      name: "Baseline-MoE",
+      key: "base"
+    },
+    {
+      name: "TierWiseAI",
+      key: "tuned"
+    }
   ],
   chartViews: [
-    { id: "overview", label: "All 3" },
-    { id: "decode", label: "Decode TPS" },
-    { id: "prompt", label: "Prompt TPS" },
-    { id: "wall", label: "Wall Time" },
+    {
+      id: "overview",
+      label: "All 3"
+    },
+    {
+      id: "decode",
+      label: "Decode TPS"
+    },
+    {
+      id: "prompt",
+      label: "Prompt TPS"
+    },
+    {
+      id: "wall",
+      label: "Wall Time"
+    }
   ],
   charts: {
     decode: {
@@ -480,7 +569,7 @@ const BENCHMARK_DATA = {
       field: "Decode",
       overviewDigits: 1,
       detailDigits: 2,
-      note: "TierWiseAI sustains 26.46–26.71 tok/s across all five domains compared to 4.52–4.60 tok/s for Stock, and outperforms Baseline-MoE in 4 of 5 domains (peaking at +6.9% on sysadmin_devops).",
+      note: "Stock decode is 4.69, 4.70, 4.62, 4.66, and 4.67 tok/s on physics, code, agentic_tools, sysadmin_devops, and writing_general. Tuned decode is 21.91 to 25.83 tok/s. Against baseline-moe, tuned is ahead on agentic_tools (25.53 vs 22.24 tok/s, +14.8%). It is behind on sysadmin_devops (21.91 vs 25.92, -15.5%), physics (24.10 vs 26.285, -8.3%), writing_general (22.705 vs 23.495, -3.4%), and code (25.83 vs 26.26, -1.6%). Baseline-moe keeps layers 38-47 on the GPU. Tuned keeps blk.0-9 on the GPU."
     },
     prompt: {
       title: "Prompt TPS (tok/s, higher is better)",
@@ -489,7 +578,7 @@ const BENCHMARK_DATA = {
       field: "Prompt",
       overviewDigits: 0,
       detailDigits: 1,
-      note: "TierWiseAI wins prompt ingestion in every single domain—reaching 123.59 tok/s on agentic_tools (+15.0% over Baseline-MoE, +42.3% over Stock) and +19.3% over Baseline-MoE on writing_general.",
+      note: "Tuned prompt tok/s is higher on every domain versus baseline-moe: physics 60.81 vs 60.325 (+0.8%); code 55.53 vs 48.725 (+14.0%); agentic_tools 119.19 vs 99.05 (+20.3%); sysadmin_devops 77.72 vs 72.57 (+7.1%); writing_general 79.925 vs 65.86 (+21.4%)."
     },
     wall: {
       title: "Wall Time (seconds, lower is better)",
@@ -498,130 +587,1214 @@ const BENCHMARK_DATA = {
       field: "Wall",
       overviewDigits: 0,
       detailDigits: 1,
-      note: "RAM-gated --load-mode auto keeps mmap active on 32 GB RAM, dropping TierWiseAI wall time from ~39.4 s down to 29.00–29.45 s—5.3× faster end-to-end than Stock and faster than Baseline-MoE in 4 of 5 domains.",
-    },
+      note: "Mean tuned wall is 31.07 s and mean stock wall is 153.14 s (4.9×). Versus baseline-moe: physics 30.55 s vs 29.65 s (+0.90 s); code 28.80 s vs 29.95 s (-1.15 s); agentic_tools 30.30 s vs 34.70 s (-4.40 s); sysadmin_devops 33.40 s vs 30.85 s (+2.55 s); writing_general 32.30 s vs 33.40 s (-1.10 s). Lower is better. Physics and sysadmin_devops are the tuned rows that take longer."
+    }
   },
   tableViews: [
-    { id: "delta", label: "TierWiseAI vs Baseline" },
-    { id: "qwen", label: "All Qwen3 runs" },
-    { id: "olmoe", label: "OLMoE control" },
+    {
+      id: "delta",
+      label: "TierWiseAI vs Baseline"
+    },
+    {
+      id: "qwen",
+      label: "All Qwen3 runs"
+    },
+    {
+      id: "olmoe",
+      label: "OLMoE control"
+    }
   ],
-  domains: [
+  domainOrder: [
     {
       key: "physics",
-      label: "Physics",
-      stockDecode: 4.59,
-      baseDecode: 26.12,
-      tunedDecode: 26.71,
-      stockPrompt: 58.97,
-      basePrompt: 56.18,
-      tunedPrompt: 66.6,
-      stockWall: 155.9,
-      baseWall: 31.05,
-      tunedWall: 29.05,
-      stockVram: 5955,
-      baseVram: 5113,
-      tunedVram: 5027,
+      label: "Physics"
     },
     {
       key: "code",
-      label: "Code",
-      stockDecode: 4.6,
-      baseDecode: 27.09,
-      tunedDecode: 26.52,
-      stockPrompt: 54.53,
-      basePrompt: 51.32,
-      tunedPrompt: 54.81,
-      stockWall: 154.3,
-      baseWall: 28.9,
-      tunedWall: 29.0,
-      stockVram: 5955,
-      baseVram: 5113,
-      tunedVram: 5027,
+      label: "Code"
     },
     {
       key: "agentic_tools",
-      label: "Agentic",
-      stockDecode: 4.52,
-      baseDecode: 26.44,
-      tunedDecode: 26.46,
-      stockPrompt: 86.84,
-      basePrompt: 107.45,
-      tunedPrompt: 123.59,
-      stockWall: 153.3,
-      baseWall: 30.1,
-      tunedWall: 29.45,
-      stockVram: 5959,
-      baseVram: 5117,
-      tunedVram: 5031,
+      label: "Agentic"
     },
     {
       key: "sysadmin_devops",
-      label: "Sysadmin",
-      stockDecode: 4.56,
-      baseDecode: 24.79,
-      tunedDecode: 26.51,
-      stockPrompt: 75.37,
-      basePrompt: 73.89,
-      tunedPrompt: 83.62,
-      stockWall: 156.05,
-      baseWall: 32.0,
-      tunedWall: 29.4,
-      stockVram: 5957,
-      baseVram: 5115,
-      tunedVram: 5029,
+      label: "Sysadmin"
     },
     {
       key: "writing_general",
-      label: "Writing",
-      stockDecode: 4.58,
-      baseDecode: 26.5,
-      tunedDecode: 26.71,
-      stockPrompt: 72.39,
-      basePrompt: 65.91,
-      tunedPrompt: 78.61,
-      stockWall: 152.75,
-      baseWall: 30.8,
-      tunedWall: 29.1,
-      stockVram: 5957,
-      baseVram: 5115,
-      tunedVram: 5029,
-    },
+      label: "Writing"
+    }
   ],
-  olmoeNote: "OLMoE-1B-7B-0924 Q4_K_M fits completely inside 6 GB VRAM. Four domains sit within 1.6% of Stock/Baseline; the lower agentic_tools tuned decode rate (229.94 vs 242.46 tok/s) came from early EOS termination (4.0 s wall vs ~5.7 s for 512 tokens, while tuned prompt prefill was faster at 3,448 vs 2,968 tok/s).",
-  olmoe: [
-    { domain: "physics", stock: "250.01", base: "249.04", tuned: "248.49", vram: "4,477 MiB" },
-    { domain: "code", stock: "249.05", base: "248.33", tuned: "248.78", vram: "4,477 MiB" },
-    { domain: "agentic_tools", stock: "242.46", base: "241.86", tuned: "229.94", vram: "4,483 MiB" },
-    { domain: "sysadmin_devops", stock: "244.22", base: "244.36", tuned: "244.50", vram: "4,479 MiB" },
-    { domain: "writing_general", stock: "246.03", base: "245.64", tuned: "242.16", vram: "4,479 MiB" },
+  runs: [
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "physics",
+      mode: "stock",
+      status: "ok",
+      wall: 5.65,
+      prompt: 1435.05,
+      gen: 249.815,
+      vram: 4477,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "physics",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 5.05,
+      prompt: 1656.005,
+      gen: 249.1,
+      vram: 4477,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "physics",
+      mode: "tuned",
+      status: "ok",
+      wall: 5,
+      prompt: 1764.855,
+      gen: 249.655,
+      vram: 4477,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "code",
+      mode: "stock",
+      status: "ok",
+      wall: 5.1,
+      prompt: 1653.155,
+      gen: 248.66,
+      vram: 4477,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "code",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 5,
+      prompt: 1639.68,
+      gen: 248.995,
+      vram: 4477,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "code",
+      mode: "tuned",
+      status: "ok",
+      wall: 5.05,
+      prompt: 1674.11,
+      gen: 248.915,
+      vram: 4477,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "agentic_tools",
+      mode: "stock",
+      status: "ok",
+      wall: 5.05,
+      prompt: 2817.395,
+      gen: 240.395,
+      vram: 4483,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "agentic_tools",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 5,
+      prompt: 2991.635,
+      gen: 241.055,
+      vram: 4483,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "agentic_tools",
+      mode: "tuned",
+      status: "ok",
+      wall: 5,
+      prompt: 3088.38,
+      gen: 240.055,
+      vram: 4483,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "sysadmin_devops",
+      mode: "stock",
+      status: "ok",
+      wall: 5.1,
+      prompt: 2654.49,
+      gen: 244.31,
+      vram: 4479,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "sysadmin_devops",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 5.1,
+      prompt: 2630.62,
+      gen: 244.24,
+      vram: 4479,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "sysadmin_devops",
+      mode: "tuned",
+      status: "ok",
+      wall: 5.05,
+      prompt: 2595.38,
+      gen: 243.66,
+      vram: 4479,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "writing_general",
+      mode: "stock",
+      status: "ok",
+      wall: 5.05,
+      prompt: 2207.645,
+      gen: 243.93,
+      vram: 4479,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "writing_general",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 5.05,
+      prompt: 2152.475,
+      gen: 244.545,
+      vram: 4479,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "writing_general",
+      mode: "tuned",
+      status: "ok",
+      wall: 5.05,
+      prompt: 2250.8,
+      gen: 244.695,
+      vram: 4479,
+      hostFallback: false,
+      spillInferred: false
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "physics",
+      mode: "stock",
+      status: "ok",
+      wall: 156.8,
+      prompt: 56.52,
+      gen: 4.69,
+      vram: 5955,
+      hostFallback: true,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "physics",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 29.65,
+      prompt: 60.325,
+      gen: 26.285,
+      vram: 5113,
+      hostFallback: false,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "physics",
+      mode: "tuned",
+      status: "ok",
+      wall: 30.55,
+      prompt: 60.81,
+      gen: 24.1,
+      vram: 5027,
+      hostFallback: false,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "code",
+      mode: "stock",
+      status: "ok",
+      wall: 150.55,
+      prompt: 52.67,
+      gen: 4.7,
+      vram: 5955,
+      hostFallback: true,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "code",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 29.95,
+      prompt: 48.725,
+      gen: 26.26,
+      vram: 5113,
+      hostFallback: false,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "code",
+      mode: "tuned",
+      status: "ok",
+      wall: 28.8,
+      prompt: 55.53,
+      gen: 25.83,
+      vram: 5027,
+      hostFallback: false,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "agentic_tools",
+      mode: "stock",
+      status: "ok",
+      wall: 154.15,
+      prompt: 89.035,
+      gen: 4.62,
+      vram: 5959,
+      hostFallback: true,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "agentic_tools",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 34.7,
+      prompt: 99.05,
+      gen: 22.24,
+      vram: 5117,
+      hostFallback: false,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "agentic_tools",
+      mode: "tuned",
+      status: "ok",
+      wall: 30.3,
+      prompt: 119.19,
+      gen: 25.53,
+      vram: 5031,
+      hostFallback: false,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "sysadmin_devops",
+      mode: "stock",
+      status: "ok",
+      wall: 152.25,
+      prompt: 73.31,
+      gen: 4.66,
+      vram: 5957,
+      hostFallback: true,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "sysadmin_devops",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 30.85,
+      prompt: 72.57,
+      gen: 25.92,
+      vram: 5115,
+      hostFallback: false,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "sysadmin_devops",
+      mode: "tuned",
+      status: "ok",
+      wall: 33.4,
+      prompt: 77.72,
+      gen: 21.91,
+      vram: 5029,
+      hostFallback: false,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "writing_general",
+      mode: "stock",
+      status: "ok",
+      wall: 151.95,
+      prompt: 69.905,
+      gen: 4.67,
+      vram: 5957,
+      hostFallback: true,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "writing_general",
+      mode: "baseline-moe",
+      status: "ok",
+      wall: 33.4,
+      prompt: 65.86,
+      gen: 23.495,
+      vram: 5115,
+      hostFallback: false,
+      spillInferred: true
+    },
+    {
+      model: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "writing_general",
+      mode: "tuned",
+      status: "ok",
+      wall: 32.3,
+      prompt: 79.925,
+      gen: 22.705,
+      vram: 5029,
+      hostFallback: false,
+      spillInferred: true
+    }
+  ],
+  olmoeNote: "OLMoE-1B-7B-0924 Q4_K_M is 4,213,511,776 bytes and stays inside the 6,144 MiB GPU. Peak VRAM is 4,477 MiB on physics and code, 4,483 MiB on agentic_tools, and 4,479 MiB on sysadmin_devops and writing_general, the same peak for stock, baseline-moe, and tuned. Host fallback is no on all 15 runs. --ignore-eos is on every command, and every status is ok. Tuned decode runs from 240.055 to 249.655 tok/s. Prompt tok/s moves further: agentic_tools tuned is 3088.38 against 2817.395 stock, and sysadmin_devops tuned is 2595.38 against 2630.62 baseline-moe. The OLMoE tuned -ot places blk.0 through blk.15 on CUDA0, and baseline-moe passes --n-cpu-moe 0.",
+  heatmapIntro: "These ten maps are activation mass inside one domain, captured with mct1 on a pass that is separate from the timed rows. meta.heatmap.status is \"captured\", meta.heatmap.source is \"heatmap\", and missing_domains is []. Qwen3-30B-A3B has 6,144 experts across 48 layers. Gini is 0.7231 to 0.779 (0.72 to 0.78 at two decimals) and the hottest 20% of experts hold 72.54% to 79.92% of activations, with every layer skewed (48/48). OLMoE-1B-7B has 1,024 experts across 16 layers. Gini is 0.4865 to 0.5952 (0.49 to 0.60 at two decimals) and the top 20% share is 50.5% to 61.45% (about 51% to 61%), with 2 to 10 of 16 layers skewed.",
+  heatmapCaption: "Gini near 1 is concentrated. Top 20% is the activation share of the hottest fifth of experts (top_fraction 0.2). Skewed-layer fraction is skewed_layers / layers_observed. Bars use the same 0 to 1 scale.",
+  heatmapAria: "MoE expert concentration for 10 domains. Qwen3 Gini 0.7231 to 0.779, top 20 percent share 72.54% to 79.92%, 48 of 48 layers skewed. OLMoE Gini 0.4865 to 0.5952, top 20 percent share 50.5% to 61.45%, 2 to 10 of 16 layers skewed.",
+  heatmapWhy: "The five busiest Qwen3 layers in each domain hold 2.083% to 2.0995% of that domain. An even split of 48 layers is 100/48, which is 2.083% each, and those busiest layers sit on that line, so the mass is spread across depth. Ten whole layers are 10/48 of that map, 20.8%, about 21%. The tuned command pins blk.0 through blk.9 on CUDA0 and blk.10 through blk.47 on CPU, which is that slice. The hottest expert on every Qwen3 domain is deeper than blk.9: physics L12.expert_113 (0.2298), code L38.expert_55 (0.2451), agentic_tools L45.expert_1 (0.2482), sysadmin_devops L45.expert_1 (0.2451), writing_general L40.expert_115 (0.243).",
+  heatmapNext: "Per-expert hot/cold repacking is how a later run can cover the concentrated slice instead of ten early layers. tierwise repack orders experts hottest-first and writes blk.N.ffn_*_exps.weight for the hot prefix and blk.N.ffn_*_exps.weight.cold for the tail. Patch 0003 runs those two Qwen3-MoE tensors on the devices -ot names. The GPU can then hold hot experts from L12 through L45. This heatmap already measures that hot fifth at 72.54% to 79.92% of Qwen3 activations (about 73% to 80%). The tok/s above are the unrepacked whole-layer pin on the original GGUF names.",
+  heatmap: [
+    {
+      model: "Qwen3-30B-A3B",
+      short: "Qwen3",
+      gguf: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "physics",
+      label: "Physics",
+      experts: 6144,
+      layers: 48,
+      gini: 0.779,
+      topShare: 0.7992,
+      topFraction: 0.2,
+      skewed: 48,
+      spread: 0,
+      empty: 0,
+      hottest: "L12.expert_113",
+      hottestScore: 0.2298,
+      topExperts: [
+        {
+          id: "L12.expert_113",
+          score: 0.2298
+        },
+        {
+          id: "L15.expert_59",
+          score: 0.2298
+        },
+        {
+          id: "L19.expert_18",
+          score: 0.2298
+        },
+        {
+          id: "L31.expert_63",
+          score: 0.2298
+        },
+        {
+          id: "L36.expert_113",
+          score: 0.2298
+        },
+        {
+          id: "L38.expert_51",
+          score: 0.2298
+        },
+        {
+          id: "L39.expert_116",
+          score: 0.2298
+        },
+        {
+          id: "L4.expert_13",
+          score: 0.2298
+        }
+      ],
+      topLayers: [
+        {
+          layer: 21,
+          score: 2.0832
+        },
+        {
+          layer: 30,
+          score: 2.0831
+        },
+        {
+          layer: 3,
+          score: 2.083
+        },
+        {
+          layer: 19,
+          score: 2.083
+        },
+        {
+          layer: 32,
+          score: 2.083
+        }
+      ]
+    },
+    {
+      model: "Qwen3-30B-A3B",
+      short: "Qwen3",
+      gguf: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "code",
+      label: "Code",
+      experts: 6144,
+      layers: 48,
+      gini: 0.7621,
+      topShare: 0.774,
+      topFraction: 0.2,
+      skewed: 48,
+      spread: 0,
+      empty: 0,
+      hottest: "L38.expert_55",
+      hottestScore: 0.2451,
+      topExperts: [
+        {
+          id: "L38.expert_55",
+          score: 0.2451
+        },
+        {
+          id: "L47.expert_126",
+          score: 0.2451
+        },
+        {
+          id: "L16.expert_84",
+          score: 0.2298
+        },
+        {
+          id: "L21.expert_10",
+          score: 0.2298
+        },
+        {
+          id: "L36.expert_73",
+          score: 0.2298
+        },
+        {
+          id: "L43.expert_40",
+          score: 0.2298
+        },
+        {
+          id: "L45.expert_84",
+          score: 0.2298
+        },
+        {
+          id: "L46.expert_75",
+          score: 0.2298
+        }
+      ],
+      topLayers: [
+        {
+          layer: 36,
+          score: 2.0833
+        },
+        {
+          layer: 44,
+          score: 2.0832
+        },
+        {
+          layer: 6,
+          score: 2.0831
+        },
+        {
+          layer: 7,
+          score: 2.0831
+        },
+        {
+          layer: 31,
+          score: 2.0831
+        }
+      ]
+    },
+    {
+      model: "Qwen3-30B-A3B",
+      short: "Qwen3",
+      gguf: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "agentic_tools",
+      label: "Agentic",
+      experts: 6144,
+      layers: 48,
+      gini: 0.7585,
+      topShare: 0.7721,
+      topFraction: 0.2,
+      skewed: 48,
+      spread: 0,
+      empty: 0,
+      hottest: "L45.expert_1",
+      hottestScore: 0.2482,
+      topExperts: [
+        {
+          id: "L45.expert_1",
+          score: 0.2482
+        },
+        {
+          id: "L38.expert_55",
+          score: 0.2351
+        },
+        {
+          id: "L14.expert_36",
+          score: 0.222
+        },
+        {
+          id: "L27.expert_123",
+          score: 0.222
+        },
+        {
+          id: "L39.expert_123",
+          score: 0.222
+        },
+        {
+          id: "L6.expert_51",
+          score: 0.222
+        },
+        {
+          id: "L6.expert_80",
+          score: 0.222
+        },
+        {
+          id: "L19.expert_105",
+          score: 0.209
+        }
+      ],
+      topLayers: [
+        {
+          layer: 10,
+          score: 2.0911
+        },
+        {
+          layer: 11,
+          score: 2.0906
+        },
+        {
+          layer: 19,
+          score: 2.0906
+        },
+        {
+          layer: 36,
+          score: 2.0906
+        },
+        {
+          layer: 41,
+          score: 2.0906
+        }
+      ]
+    },
+    {
+      model: "Qwen3-30B-A3B",
+      short: "Qwen3",
+      gguf: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "sysadmin_devops",
+      label: "Sysadmin",
+      experts: 6144,
+      layers: 48,
+      gini: 0.7659,
+      topShare: 0.7726,
+      topFraction: 0.2,
+      skewed: 48,
+      spread: 0,
+      empty: 0,
+      hottest: "L45.expert_1",
+      hottestScore: 0.2451,
+      topExperts: [
+        {
+          id: "L45.expert_1",
+          score: 0.2451
+        },
+        {
+          id: "L47.expert_126",
+          score: 0.2451
+        },
+        {
+          id: "L32.expert_38",
+          score: 0.2298
+        },
+        {
+          id: "L36.expert_73",
+          score: 0.2298
+        },
+        {
+          id: "L38.expert_55",
+          score: 0.2298
+        },
+        {
+          id: "L39.expert_123",
+          score: 0.2298
+        },
+        {
+          id: "L41.expert_16",
+          score: 0.2298
+        },
+        {
+          id: "L42.expert_105",
+          score: 0.2298
+        }
+      ],
+      topLayers: [
+        {
+          layer: 23,
+          score: 2.0832
+        },
+        {
+          layer: 9,
+          score: 2.0831
+        },
+        {
+          layer: 21,
+          score: 2.0831
+        },
+        {
+          layer: 43,
+          score: 2.0831
+        },
+        {
+          layer: 46,
+          score: 2.0831
+        }
+      ]
+    },
+    {
+      model: "Qwen3-30B-A3B",
+      short: "Qwen3",
+      gguf: "Qwen3-30B-A3B-Q4_K_M.gguf",
+      domain: "writing_general",
+      label: "Writing",
+      experts: 6144,
+      layers: 48,
+      gini: 0.7231,
+      topShare: 0.7254,
+      topFraction: 0.2,
+      skewed: 48,
+      spread: 0,
+      empty: 0,
+      hottest: "L40.expert_115",
+      hottestScore: 0.243,
+      topExperts: [
+        {
+          id: "L40.expert_115",
+          score: 0.243
+        },
+        {
+          id: "L36.expert_73",
+          score: 0.2333
+        },
+        {
+          id: "L38.expert_55",
+          score: 0.2333
+        },
+        {
+          id: "L45.expert_1",
+          score: 0.2138
+        },
+        {
+          id: "L45.expert_84",
+          score: 0.2138
+        },
+        {
+          id: "L18.expert_75",
+          score: 0.1944
+        },
+        {
+          id: "L21.expert_0",
+          score: 0.1944
+        },
+        {
+          id: "L37.expert_91",
+          score: 0.1944
+        }
+      ],
+      topLayers: [
+        {
+          layer: 4,
+          score: 2.0995
+        },
+        {
+          layer: 26,
+          score: 2.0994
+        },
+        {
+          layer: 32,
+          score: 2.0994
+        },
+        {
+          layer: 45,
+          score: 2.0994
+        },
+        {
+          layer: 2,
+          score: 2.0993
+        }
+      ]
+    },
+    {
+      model: "OLMoE-1B-7B",
+      short: "OLMoE",
+      gguf: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "physics",
+      label: "Physics",
+      experts: 1024,
+      layers: 16,
+      gini: 0.5297,
+      topShare: 0.542,
+      topFraction: 0.2,
+      skewed: 6,
+      spread: 10,
+      empty: 0,
+      hottest: "L12.expert_43",
+      hottestScore: 0.8141,
+      topExperts: [
+        {
+          id: "L12.expert_43",
+          score: 0.8141
+        },
+        {
+          id: "L9.expert_5",
+          score: 0.8028
+        },
+        {
+          id: "L13.expert_20",
+          score: 0.7991
+        },
+        {
+          id: "L4.expert_17",
+          score: 0.7878
+        },
+        {
+          id: "L6.expert_57",
+          score: 0.7766
+        },
+        {
+          id: "L8.expert_14",
+          score: 0.7766
+        },
+        {
+          id: "L1.expert_47",
+          score: 0.7691
+        },
+        {
+          id: "L5.expert_0",
+          score: 0.7691
+        }
+      ],
+      topLayers: [
+        {
+          layer: 2,
+          score: 6.6331
+        },
+        {
+          layer: 3,
+          score: 6.6331
+        },
+        {
+          layer: 5,
+          score: 6.6331
+        },
+        {
+          layer: 4,
+          score: 6.633
+        },
+        {
+          layer: 6,
+          score: 6.633
+        }
+      ]
+    },
+    {
+      model: "OLMoE-1B-7B",
+      short: "OLMoE",
+      gguf: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "code",
+      label: "Code",
+      experts: 1024,
+      layers: 16,
+      gini: 0.554,
+      topShare: 0.5594,
+      topFraction: 0.2,
+      skewed: 7,
+      spread: 9,
+      empty: 0,
+      hottest: "L2.expert_40",
+      hottestScore: 0.8246,
+      topExperts: [
+        {
+          id: "L2.expert_40",
+          score: 0.8246
+        },
+        {
+          id: "L13.expert_6",
+          score: 0.8123
+        },
+        {
+          id: "L4.expert_55",
+          score: 0.7959
+        },
+        {
+          id: "L14.expert_36",
+          score: 0.7918
+        },
+        {
+          id: "L14.expert_6",
+          score: 0.7918
+        },
+        {
+          id: "L1.expert_25",
+          score: 0.7795
+        },
+        {
+          id: "L13.expert_11",
+          score: 0.7754
+        },
+        {
+          id: "L2.expert_5",
+          score: 0.7671
+        }
+      ],
+      topLayers: [
+        {
+          layer: 8,
+          score: 6.6297
+        },
+        {
+          layer: 4,
+          score: 6.6296
+        },
+        {
+          layer: 9,
+          score: 6.6296
+        },
+        {
+          layer: 0,
+          score: 6.6295
+        },
+        {
+          layer: 1,
+          score: 6.6295
+        }
+      ]
+    },
+    {
+      model: "OLMoE-1B-7B",
+      short: "OLMoE",
+      gguf: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "agentic_tools",
+      label: "Agentic",
+      experts: 1024,
+      layers: 16,
+      gini: 0.5952,
+      topShare: 0.6145,
+      topFraction: 0.2,
+      skewed: 10,
+      spread: 6,
+      empty: 0,
+      hottest: "L2.expert_40",
+      hottestScore: 0.8245,
+      topExperts: [
+        {
+          id: "L2.expert_40",
+          score: 0.8245
+        },
+        {
+          id: "L7.expert_17",
+          score: 0.8245
+        },
+        {
+          id: "L11.expert_13",
+          score: 0.8228
+        },
+        {
+          id: "L6.expert_42",
+          score: 0.8211
+        },
+        {
+          id: "L11.expert_27",
+          score: 0.8193
+        },
+        {
+          id: "L14.expert_36",
+          score: 0.8176
+        },
+        {
+          id: "L14.expert_6",
+          score: 0.8176
+        },
+        {
+          id: "L8.expert_3",
+          score: 0.8176
+        }
+      ],
+      topLayers: [
+        {
+          layer: 0,
+          score: 6.6514
+        },
+        {
+          layer: 13,
+          score: 6.6513
+        },
+        {
+          layer: 1,
+          score: 6.6512
+        },
+        {
+          layer: 2,
+          score: 6.6512
+        },
+        {
+          layer: 6,
+          score: 6.6512
+        }
+      ]
+    },
+    {
+      model: "OLMoE-1B-7B",
+      short: "OLMoE",
+      gguf: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "sysadmin_devops",
+      label: "Sysadmin",
+      experts: 1024,
+      layers: 16,
+      gini: 0.5311,
+      topShare: 0.5477,
+      topFraction: 0.2,
+      skewed: 6,
+      spread: 10,
+      empty: 0,
+      hottest: "L14.expert_36",
+      hottestScore: 0.8187,
+      topExperts: [
+        {
+          id: "L14.expert_36",
+          score: 0.8187
+        },
+        {
+          id: "L4.expert_55",
+          score: 0.814
+        },
+        {
+          id: "L2.expert_40",
+          score: 0.7926
+        },
+        {
+          id: "L1.expert_25",
+          score: 0.7878
+        },
+        {
+          id: "L11.expert_13",
+          score: 0.7854
+        },
+        {
+          id: "L13.expert_11",
+          score: 0.7807
+        },
+        {
+          id: "L14.expert_6",
+          score: 0.7807
+        },
+        {
+          id: "L13.expert_6",
+          score: 0.7711
+        }
+      ],
+      topLayers: [
+        {
+          layer: 0,
+          score: 6.6458
+        },
+        {
+          layer: 7,
+          score: 6.6453
+        },
+        {
+          layer: 9,
+          score: 6.6453
+        },
+        {
+          layer: 14,
+          score: 6.6453
+        },
+        {
+          layer: 1,
+          score: 6.6451
+        }
+      ]
+    },
+    {
+      model: "OLMoE-1B-7B",
+      short: "OLMoE",
+      gguf: "olmoe-1b-7b-0924-q4_k_m.gguf",
+      domain: "writing_general",
+      label: "Writing",
+      experts: 1024,
+      layers: 16,
+      gini: 0.4865,
+      topShare: 0.505,
+      topFraction: 0.2,
+      skewed: 2,
+      spread: 14,
+      empty: 0,
+      hottest: "L2.expert_40",
+      hottestScore: 0.7835,
+      topExperts: [
+        {
+          id: "L2.expert_40",
+          score: 0.7835
+        },
+        {
+          id: "L11.expert_63",
+          score: 0.745
+        },
+        {
+          id: "L13.expert_11",
+          score: 0.7395
+        },
+        {
+          id: "L14.expert_6",
+          score: 0.7285
+        },
+        {
+          id: "L1.expert_25",
+          score: 0.7038
+        },
+        {
+          id: "L14.expert_28",
+          score: 0.6983
+        },
+        {
+          id: "L13.expert_6",
+          score: 0.6653
+        },
+        {
+          id: "L14.expert_36",
+          score: 0.6625
+        }
+      ],
+      topLayers: [
+        {
+          layer: 0,
+          score: 6.642
+        },
+        {
+          layer: 11,
+          score: 6.642
+        },
+        {
+          layer: 1,
+          score: 6.6419
+        },
+        {
+          layer: 3,
+          score: 6.6419
+        },
+        {
+          layer: 8,
+          score: 6.6418
+        }
+      ]
+    }
   ],
   technicalNotes: [
     {
-      lead: "VRAM delta",
-      title: "Why every Qwen3 run saves exactly 86 MiB",
-      detail: "Both Baseline-MoE (--n-cpu-moe 38: CPU on layers 0–37, GPU on 38–47) and TierWiseAI (-ot layers 0–9 on CUDA0, 10–47 on CPU, plus --device CUDA0 --split-mode none --main-gpu 0 --parallel 1) keep the same 10 GPU / 38 CPU expert split. The deterministic 86 MiB reduction (5,027–5,031 vs 5,113–5,117 MiB) is CUDA buffer and graph allocation overhead from placement order and explicit single-slot flags, not fewer resident GPU experts.",
+      lead: "Host fallback",
+      title: "Stock Qwen3 logs GGML_GPU_HOST_FALLBACK on all 5 domains",
+      detail: "host_fallback_seen is yes on every Qwen3 stock row and no on baseline-moe, tuned, and all 15 OLMoE rows. The patched loader prints that CUDA log line when weights fall back to host memory. spill_inferred stays true on every Qwen3 row, tuned included, because the GGUF is 18,556,685,824 bytes and the sampled VRAM peak is lower. RESULTS.md treats that size check as separate from the host-fallback log line. OLMoE spill_inferred is false."
     },
     {
-      lead: "Control dip",
-      title: "OLMoE agentic_tools (229.94 vs 242.46 tok/s) is early EOS",
-      detail: "Full 512-token OLMoE runs take ~5.7 s wall time, whereas agentic_tools tuned stopped at 4.0 s on both repeats and Baseline-MoE repeat 1 stopped at 3.5 s with no decode phase (gen_tokens_per_second: null). Short decode windows pull reported decode TPS down even though tuned prompt prefill led at 3,448 vs 2,968 tok/s Stock. bench.ps1 now passes --ignore-eos so future runs generate all 512 tokens.",
+      lead: "VRAM",
+      title: "Tuned Qwen3 is 86 MiB under baseline-moe on every domain",
+      detail: "Both placements keep 10 Qwen3 expert layers on the GPU. baseline-moe passes --n-cpu-moe 38, so the GPU holds layers 38-47. Tuned passes one -ot with blk.0-9 on CUDA0 and blk.10-47 on CPU, plus --device CUDA0, --split-mode none, --main-gpu 0, and --parallel 1. Peaks are 5,027 vs 5,113 MiB on physics and code, 5,031 vs 5,117 MiB on agentic_tools, and 5,029 vs 5,115 MiB on sysadmin_devops and writing_general. The 86 MiB gap repeats on every domain with those two commands."
+    },
+    {
+      lead: "Decode",
+      title: "Static blk.0-9 is slower on sysadmin_devops and physics",
+      detail: "All 8 hottest sysadmin_devops experts are outside blk.0-9. 6 of them sit in layers 38-47 (L45.expert_1, L47.expert_126, L38.expert_55, L39.expert_123, L41.expert_16, L42.expert_105), the slice baseline-moe keeps on the GPU with --n-cpu-moe 38 and the tuned -ot leaves on CPU. Decode there is 21.91 tok/s tuned versus 25.92 tok/s baseline-moe (-15.5%). On physics the hottest expert is L12.expert_113 (0.2298). That layer is on CPU for both modes, because baseline-moe GPU layers are 38-47 and tuned GPU layers are 0-9. Of the 8 hottest, L4.expert_13 is the one inside blk.0-9, while baseline-moe still holds L38.expert_51, L39.expert_116 on the GPU. Decode there is 24.10 tok/s versus 26.285 tok/s (-8.3%). Code is behind by 1.6% (25.83 vs 26.26 tok/s) and writing_general by 3.4% (22.705 vs 23.495 tok/s). agentic_tools goes the other way: 25.53 vs 22.24 tok/s (+14.8%). That domain's top experts include L6.expert_51, L6.expert_80, which the blk.0-9 pin keeps on the GPU."
     },
     {
       lead: "Next step",
-      title: "Patched llama.cpp b13104 unlocks per-expert tiering",
-      detail: "These numbers are the upstream llama-completion.exe baseline (whole-layer offload only). Once the patched b13104 Windows CUDA release lands, TierWiseAI will test --moe-cache-seed and Qwen3-MoE per-expert hot/cold tensors across all 48 layers.",
-    },
+      title: "Deep-layer skew is the case for per-expert repack",
+      detail: "Whole-layer blk.0-9 covers about 21% of a flat 48-layer map (10/48 is 20.8%). The hottest 20% of Qwen3 experts hold 72.54% to 79.92% of activations, and the hottest expert in each domain is L12.expert_113, L38.expert_55, L40.expert_115, or L45.expert_1. tierwise repack plus patch 0003 puts that hot prefix on the GPU and the cold tail on CPU. The timed rows are the unrepacked whole-layer placement."
+    }
   ],
   properties: [
-    { label: "GPU", value: "NVIDIA GeForce RTX 3060 Laptop GPU (6,144 MiB VRAM)" },
-    { label: "System RAM", value: "32.0 GiB (RAM-gated --load-mode auto kept mmap)" },
-    { label: "Target model", value: "Qwen3-30B-A3B-Q4_K_M.gguf (18.56 GB, ~3× VRAM)" },
-    { label: "Runner", value: "Upstream llama-completion.exe (-c 2048, -n 512, f16 KV, median of 2)" },
-    { label: "Next milestone", value: "Patched llama.cpp b13104 (--moe-cache-seed + per-expert hot/cold tensors)" },
-  ],
+    {
+      label: "GPU",
+      value: "NVIDIA GeForce RTX 3060 Laptop GPU (6,144 MiB, CUDA0, PCI 0000:01:00.0)"
+    },
+    {
+      label: "System RAM",
+      value: "32.0 GiB"
+    },
+    {
+      label: "Fingerprint",
+      value: "8432e31c69c8f70c"
+    },
+    {
+      label: "Models",
+      value: "Qwen3-30B-A3B-Q4_K_M.gguf (18,556,685,824 bytes); olmoe-1b-7b-0924-q4_k_m.gguf (4,213,511,776 bytes)"
+    },
+    {
+      label: "Runner",
+      value: "E:\\TierWise\\llama\\bin\\llama-completion.exe from tierwise-llama-b13104-win-cuda-x64.zip (llama-patched-b13104). RESULTS.json records llama_version as null."
+    },
+    {
+      label: "Capabilities",
+      value: "pci_listing, moe_cache_seed, host_fallback, and hot_cold_tensors are all true."
+    },
+    {
+      label: "Binary note",
+      value: "This binary advertises TierWiseAI 0.2.0a1 features (pci= True, --moe-cache-seed True). GGML_GPU_HOST_FALLBACK is a CUDA log line from the patched build. Qwen3-MoE hot/cold tensors need this patched loader."
+    },
+    {
+      label: "Flags",
+      value: "Every row uses -c 2048, -n 512, --no-conversation, --single-turn, and --ignore-eos. Median of 2 repeats. Tuned also sets --device CUDA0, --split-mode none, --main-gpu 0, --parallel 1, --cache-type-k f16, and --cache-type-v f16."
+    },
+    {
+      label: "Qwen3 baseline",
+      value: "-ngl 99 --fit off --n-cpu-moe 38, so layers 38-47 stay on the GPU."
+    },
+    {
+      label: "Qwen3 tuned",
+      value: "-ngl all --fit off, one -ot, blk.0-9 on CUDA0 and blk.10-47 on CPU."
+    },
+    {
+      label: "Heatmap",
+      value: "status captured, 10 domains, method mct1, source field heatmap, missing_domains empty. Capture is outside the timed rows."
+    }
+  ]
 };
-
 const SVG_NS = "http://www.w3.org/2000/svg";
 const THEME_KEY = "tierwise-benchmark-theme";
 
@@ -668,9 +1841,38 @@ function formatSigned(value, digits, suffix) {
   return sign + value.toFixed(digits) + suffix;
 }
 
-function formatMeasure(value, digits, unit) {
-  const number = value.toFixed(digits);
-  return unit === "s" ? number + " s" : number + " " + unit;
+function formatRate(value) {
+  const thousandths = Math.round(value * 1000);
+  const text = (thousandths / 1000).toFixed(3);
+  if (thousandths % 10 === 0) return text.slice(0, -1);
+  return text;
+}
+
+function formatWall(value) {
+  if (Math.abs(value - Math.round(value)) < 1e-9) return String(Math.round(value));
+  return value.toFixed(2);
+}
+
+function formatRaw(value, digits) {
+  const scale = Math.pow(10, digits);
+  const rounded = Math.round(value * scale) / scale;
+  let text = rounded.toFixed(digits);
+  text = text.replace(/0+$/, "").replace(/\.$/, "");
+  return text;
+}
+
+function formatSharePct(fraction) {
+  const pct = Math.round(fraction * 10000) / 100;
+  return formatRaw(pct, 2) + "%";
+}
+
+function formatFallback(value) {
+  return value ? "yes" : "no";
+}
+
+function formatMeasure(value, unit) {
+  if (unit === "s") return formatWall(value) + " s";
+  return formatRate(value) + " " + unit;
 }
 
 function formatTick(value) {
@@ -700,6 +1902,33 @@ function fieldValue(row, seriesKey, field) {
   return row[seriesKey + field];
 }
 
+const QWEN_MODEL = "Qwen3-30B-A3B-Q4_K_M.gguf";
+const OLMOE_MODEL = "olmoe-1b-7b-0924-q4_k_m.gguf";
+
+function findRun(model, domain, mode) {
+  for (let i = 0; i < BENCHMARK_DATA.runs.length; i++) {
+    const run = BENCHMARK_DATA.runs[i];
+    if (run.model === model && run.domain === domain && run.mode === mode) return run;
+  }
+  throw new Error("missing run " + model + " " + domain + " " + mode);
+}
+
+function qwenRows() {
+  return BENCHMARK_DATA.domainOrder.map(function (domain) {
+    const row = { key: domain.key, label: domain.label };
+    ["stock", "baseline-moe", "tuned"].forEach(function (mode) {
+      const run = findRun(QWEN_MODEL, domain.key, mode);
+      const prefix = mode === "baseline-moe" ? "base" : mode;
+      row[prefix + "Decode"] = run.gen;
+      row[prefix + "Prompt"] = run.prompt;
+      row[prefix + "Wall"] = run.wall;
+      row[prefix + "Vram"] = run.vram;
+      row[prefix + "Fallback"] = run.hostFallback;
+    });
+    return row;
+  });
+}
+
 function themeMode() {
   const sheet = document.getElementById("theme-dark");
   if (!sheet) return "system";
@@ -724,7 +1953,7 @@ function showTooltip(clientX, clientY, payload) {
   const tip = document.getElementById("tooltip");
   tip.querySelector(".tip-domain").textContent = payload.domain;
   tip.querySelector(".tip-name").textContent = payload.series;
-  tip.querySelector(".tip-swatch").className = "tip-swatch s" + payload.seriesIndex;
+  tip.querySelector(".tip-swatch").className = "tip-swatch " + (payload.swatch || ("s" + payload.seriesIndex));
   tip.querySelector(".tip-value").textContent = payload.valueText;
   tip.hidden = false;
   const rect = tip.getBoundingClientRect();
@@ -744,12 +1973,13 @@ function hideTooltip() {
 
 function renderChart(chartId, digits, pixelWidth) {
   const spec = BENCHMARK_DATA.charts[chartId];
-  const labels = BENCHMARK_DATA.domains.map(function (row) { return row.label; });
+  const domainRows = qwenRows();
+  const labels = domainRows.map(function (row) { return row.label; });
   const series = BENCHMARK_DATA.series.map(function (item) {
     return {
       name: item.name,
       key: item.key,
-      values: BENCHMARK_DATA.domains.map(function (row) {
+      values: domainRows.map(function (row) {
         return fieldValue(row, item.key, spec.field);
       }),
     };
@@ -815,7 +2045,7 @@ function renderChart(chartId, digits, pixelWidth) {
       const x = groupX + seriesIndex * (barW + gap);
       const barH = Math.max((value / spec.ceiling) * plotH, 1);
       const y = pad.t + plotH - barH;
-      const valueText = formatMeasure(value, digits, spec.unit);
+      const valueText = formatMeasure(value, spec.unit);
       const rect = svgEl("rect", {
         class: "bar s" + seriesIndex,
         x: x,
@@ -882,11 +2112,17 @@ function layoutCharts() {
     const fresh = renderChart(block.getAttribute("data-chart-id"), Number(block.getAttribute("data-digits")), width);
     block.replaceWith(fresh);
   });
+  document.querySelectorAll(".heat-block").forEach(function (block) {
+    const width = heatPixelWidth();
+    if (block.getAttribute("data-width") === String(width) && block.querySelector("svg")) return;
+    block.replaceWith(renderHeatmapChart(width));
+  });
 }
 
 function cell(text, className) {
   return el("td", { class: className || "", text: text });
 }
+
 
 function renderDeltaTable() {
   const head = el("tr", {}, [
@@ -895,22 +2131,24 @@ function renderDeltaTable() {
     return el("th", { class: index === 0 ? "" : "num", text: name, scope: "col" });
   }));
   const body = el("tbody");
-  BENCHMARK_DATA.domains.forEach(function (row) {
+  qwenRows().forEach(function (row) {
     const decodePct = ((row.tunedDecode - row.baseDecode) / row.baseDecode) * 100;
     const promptPct = ((row.tunedPrompt - row.basePrompt) / row.basePrompt) * 100;
     const wallDiff = row.tunedWall - row.baseWall;
     const vramDiff = row.tunedVram - row.baseVram;
     const decodeTone = decodePct >= 0 ? "tone-success" : "tone-warning";
+    const promptTone = promptPct >= 0 ? "tone-success" : "tone-warning";
     const wallTone = wallDiff <= 0 ? "tone-success" : "tone-warning";
+    const vramTone = vramDiff < 0 ? "tone-success" : "";
     body.append(el("tr", {}, [
       cell(row.key, "domain"),
-      cell(row.tunedDecode.toFixed(2) + " tok/s", "num"),
+      cell(formatRate(row.tunedDecode) + " tok/s", "num"),
       cell(formatPct(decodePct), "num " + decodeTone),
-      cell(row.tunedPrompt.toFixed(2) + " tok/s", "num"),
-      cell(formatPct(promptPct), "num tone-success"),
-      cell(row.tunedWall.toFixed(2) + " s", "num"),
+      cell(formatRate(row.tunedPrompt) + " tok/s", "num"),
+      cell(formatPct(promptPct), "num " + promptTone),
+      cell(formatWall(row.tunedWall) + " s", "num"),
       cell(formatSigned(wallDiff, 2, " s"), "num " + wallTone),
-      cell(String(vramDiff) + " MiB", "num"),
+      cell(String(vramDiff) + " MiB", "num " + vramTone),
     ]));
   });
   const table = el("table", { class: "wide", "aria-label": "TierWiseAI versus Baseline-MoE" }, [
@@ -920,57 +2158,218 @@ function renderDeltaTable() {
   return el("div", { class: "table-wrap" }, [table]);
 }
 
-function renderQwenTable() {
-  const columns = ["Domain", "Mode", "Decode tok/s", "Prompt tok/s", "Wall Time", "Peak VRAM"];
+function renderRunsTable(model, ariaLabel) {
+  const columns = ["Domain", "Mode", "Decode tok/s", "Prompt tok/s", "Wall", "Peak VRAM", "Host fallback"];
   const head = el("tr", {}, columns.map(function (name, index) {
     return el("th", { class: index < 2 ? "" : "num", text: name, scope: "col" });
   }));
   const body = el("tbody");
   const modes = [
-    { name: "Stock", key: "stock", tone: false },
-    { name: "Baseline-MoE", key: "base", tone: false },
-    { name: "TierWiseAI", key: "tuned", tone: true },
+    { name: "Stock", mode: "stock" },
+    { name: "Baseline-MoE", mode: "baseline-moe" },
+    { name: "TierWiseAI", mode: "tuned" },
   ];
-  BENCHMARK_DATA.domains.forEach(function (row) {
-    modes.forEach(function (mode, modeIndex) {
-      const tone = mode.tone ? " tone-success" : "";
-      const trClass = modeIndex === 0 ? "group-start" : "";
-      body.append(el("tr", { class: trClass }, [
-        cell(row.key, "domain"),
-        cell(mode.name),
-        cell(fieldValue(row, mode.key, "Decode").toFixed(2), "num" + tone),
-        cell(fieldValue(row, mode.key, "Prompt").toFixed(2), "num" + tone),
-        cell(fieldValue(row, mode.key, "Wall").toFixed(2) + " s", "num" + tone),
-        cell(fieldValue(row, mode.key, "Vram").toLocaleString("en-US") + " MiB", "num"),
+  BENCHMARK_DATA.domainOrder.forEach(function (domain) {
+    modes.forEach(function (item, modeIndex) {
+      const run = findRun(model, domain.key, item.mode);
+      const fallbackClass = run.hostFallback ? "num tone-warning" : "num";
+      body.append(el("tr", { class: modeIndex === 0 ? "group-start" : "" }, [
+        cell(domain.key, "domain"),
+        cell(item.name, item.mode === "tuned" ? "mode-tuned" : ""),
+        cell(formatRate(run.gen), "num"),
+        cell(formatRate(run.prompt), "num"),
+        cell(formatWall(run.wall) + " s", "num"),
+        cell(run.vram.toLocaleString("en-US") + " MiB", "num"),
+        cell(formatFallback(run.hostFallback), fallbackClass),
       ]));
     });
   });
   return el("div", { class: "table-wrap" }, [
-    el("table", { "aria-label": "All Qwen3 runs" }, [el("thead", {}, [head]), body]),
+    el("table", { "aria-label": ariaLabel }, [el("thead", {}, [head]), body]),
   ]);
 }
 
+function renderQwenTable() {
+  return renderRunsTable(QWEN_MODEL, "All Qwen3 runs");
+}
+
 function renderOlmoeTable() {
-  const columns = ["Domain", "Stock", "Baseline-MoE", "TierWiseAI", "Peak VRAM"];
-  const head = el("tr", {}, columns.map(function (name, index) {
-    return el("th", { class: index === 0 ? "" : "num", text: name, scope: "col" });
-  }));
-  const body = el("tbody");
-  BENCHMARK_DATA.olmoe.forEach(function (row) {
-    body.append(el("tr", {}, [
-      cell(row.domain, "domain"),
-      cell(row.stock + " tok/s", "num"),
-      cell(row.base + " tok/s", "num"),
-      cell(row.tuned + " tok/s", "num"),
-      cell(row.vram, "num"),
-    ]));
-  });
   return el("div", {}, [
     el("p", { class: "prose", text: BENCHMARK_DATA.olmoeNote }),
-    el("div", { class: "table-wrap" }, [
-      el("table", { "aria-label": "OLMoE control" }, [el("thead", {}, [head]), body]),
+    renderRunsTable(OLMOE_MODEL, "OLMoE control"),
+  ]);
+}
+
+function renderHeatmapTable() {
+  const columns = ["Model", "Domain", "Experts", "Layers", "Gini", "Top 20%", "Skewed", "Hottest", "Score", "Busiest layers"];
+  const head = el("tr", {}, columns.map(function (name, index) {
+    const numeric = index >= 2 && index !== 7 && index !== 9;
+    return el("th", { class: numeric ? "num" : "", text: name, scope: "col" });
+  }));
+  const body = el("tbody");
+  BENCHMARK_DATA.heatmap.forEach(function (row, index) {
+    const prev = BENCHMARK_DATA.heatmap[index - 1];
+    const group = prev && prev.model !== row.model ? "group-start" : "";
+    const layers = row.topLayers.map(function (item) {
+      return "L" + item.layer + " " + formatRaw(item.score, 4) + "%";
+    }).join(", ");
+    body.append(el("tr", { class: group }, [
+      cell(row.short),
+      cell(row.domain, "domain"),
+      cell(row.experts.toLocaleString("en-US"), "num"),
+      cell(String(row.layers), "num"),
+      cell(formatRaw(row.gini, 4), "num"),
+      cell(formatSharePct(row.topShare), "num"),
+      cell(row.skewed + "/" + row.layers, "num"),
+      cell(row.hottest, "domain"),
+      cell(formatRaw(row.hottestScore, 4), "num"),
+      cell(layers, "wrap"),
+    ]));
+  });
+  return el("div", { class: "table-wrap" }, [
+    el("table", { class: "wide", "aria-label": "10-domain MoE expert heatmap" }, [
+      el("thead", {}, [head]),
+      body,
     ]),
   ]);
+}
+
+function heatLayout(width) {
+  const narrow = width < 640;
+  const pad = { l: narrow ? 86 : 118, r: 18, t: 4, b: 28 };
+  const rowH = 46;
+  const headH = 22;
+  const groupGap = 16;
+  const barH = 8;
+  const barGap = 3;
+  const groups = [];
+  BENCHMARK_DATA.heatmap.forEach(function (row) {
+    const last = groups[groups.length - 1];
+    if (!last || last.model !== row.model) groups.push({ model: row.model, rows: [row] });
+    else last.rows.push(row);
+  });
+  let bodyH = 0;
+  groups.forEach(function (group, index) {
+    bodyH += headH + group.rows.length * rowH;
+    if (index < groups.length - 1) bodyH += groupGap;
+  });
+  return {
+    narrow: narrow,
+    pad: pad,
+    rowH: rowH,
+    headH: headH,
+    groupGap: groupGap,
+    barH: barH,
+    barGap: barGap,
+    groups: groups,
+    bodyH: bodyH,
+    width: width,
+    height: pad.t + bodyH + pad.b,
+    plotW: width - pad.l - pad.r,
+  };
+}
+
+function renderHeatmapChart(pixelWidth) {
+  const width = Math.max(320, Math.round(pixelWidth || 720));
+  const layout = heatLayout(width);
+  const pad = layout.pad;
+  const svg = svgEl("svg", {
+    class: "chart",
+    viewBox: "0 0 " + layout.width + " " + layout.height,
+    role: "group",
+    "aria-label": BENCHMARK_DATA.heatmapAria,
+  });
+  [0, 0.25, 0.5, 0.75, 1].forEach(function (tick) {
+    const x = pad.l + tick * layout.plotW;
+    svg.append(svgEl("line", {
+      class: "grid",
+      x1: x,
+      x2: x,
+      y1: pad.t,
+      y2: pad.t + layout.bodyH,
+    }));
+    const label = svgEl("text", { x: x, y: layout.height - 8, "text-anchor": "middle" });
+    label.textContent = tick === 0 || tick === 1 ? String(tick) : tick.toFixed(2);
+    svg.append(label);
+  });
+  svg.append(svgEl("line", {
+    class: "axis",
+    x1: pad.l,
+    x2: pad.l,
+    y1: pad.t,
+    y2: pad.t + layout.bodyH,
+  }));
+  const readout = el("p", { class: "readout", text: "Hover or focus a bar to read Gini, top-20% share, or skewed layers." });
+  let y = pad.t;
+  layout.groups.forEach(function (group, groupIndex) {
+    const sample = group.rows[0];
+    const head = svgEl("text", { class: "heat-head", x: 0, y: y + 14 });
+    head.textContent = layout.narrow
+      ? sample.short
+      : sample.model + " · " + sample.experts.toLocaleString("en-US") + " experts · " + sample.layers + " layers";
+    svg.append(head);
+    y += layout.headH;
+    group.rows.forEach(function (row) {
+      const label = svgEl("text", {
+        x: pad.l - 8,
+        y: y + layout.rowH / 2,
+        "text-anchor": "end",
+        "dominant-baseline": "middle",
+      });
+      label.textContent = row.label;
+      svg.append(label);
+      const metrics = [
+        { cls: "gini", name: "Gini", value: row.gini, text: formatRaw(row.gini, 4) },
+        { cls: "share", name: "Top 20% share", value: row.topShare, text: formatSharePct(row.topShare) },
+        { cls: "skew", name: "Skewed layers", value: row.skewed / row.layers, text: row.skewed + "/" + row.layers },
+      ];
+      const block = layout.barH * metrics.length + layout.barGap * (metrics.length - 1);
+      const y0 = y + (layout.rowH - block) / 2;
+      metrics.forEach(function (metric, index) {
+        const by = y0 + index * (layout.barH + layout.barGap);
+        const bw = Math.max(metric.value * layout.plotW, 1);
+        const rect = svgEl("rect", {
+          class: "bar " + metric.cls,
+          x: pad.l,
+          y: by,
+          width: bw,
+          height: layout.barH,
+          rx: 1,
+          tabindex: "0",
+          role: "img",
+          "aria-label": row.short + ", " + row.label + ", " + metric.name + ", " + metric.text,
+        });
+        function reveal(clientX, clientY) {
+          readout.textContent = row.short + " · " + row.label + " · " + metric.name + " · " + metric.text;
+          showTooltip(clientX, clientY, {
+            domain: row.short + " · " + row.label,
+            series: metric.name,
+            swatch: metric.cls,
+            valueText: metric.text,
+          });
+        }
+        rect.addEventListener("pointerenter", function (event) { reveal(event.clientX, event.clientY); });
+        rect.addEventListener("pointermove", function (event) { reveal(event.clientX, event.clientY); });
+        rect.addEventListener("pointerleave", hideTooltip);
+        rect.addEventListener("focus", function () {
+          const box = rect.getBoundingClientRect();
+          reveal(box.left + box.width / 2, box.top);
+        });
+        rect.addEventListener("blur", hideTooltip);
+        svg.append(rect);
+      });
+      y += layout.rowH;
+    });
+    if (groupIndex < layout.groups.length - 1) y += layout.groupGap;
+  });
+  return el("div", { class: "heat-block", "data-width": String(width) }, [svg, readout]);
+}
+
+function heatPixelWidth() {
+  const heading = document.getElementById("heatmap-heading");
+  const section = heading ? heading.closest("section") : null;
+  const full = section ? section.clientWidth : 720;
+  return Math.max(320, full);
 }
 
 function segmented(views, attr, label, onSelect) {
@@ -1115,7 +2514,22 @@ function renderPage() {
           selectByAttr("data-table", "data-table-panel", id);
         }),
       ]),
+      el("p", { class: "caption", text: data.meta.tableCaption }),
       tablePanels,
+    ]),
+    el("section", { class: "section", "aria-labelledby": "heatmap-heading" }, [
+      el("h2", { id: "heatmap-heading", text: data.meta.heatmapHeading }),
+      el("p", { class: "prose", text: data.heatmapIntro }),
+      el("ul", { class: "legend" }, [
+        el("li", {}, [el("span", { class: "swatch gini", "aria-hidden": "true" }), el("span", { text: "Gini" })]),
+        el("li", {}, [el("span", { class: "swatch share", "aria-hidden": "true" }), el("span", { text: "Top 20% share" })]),
+        el("li", {}, [el("span", { class: "swatch skew", "aria-hidden": "true" }), el("span", { text: "Skewed-layer fraction" })]),
+      ]),
+      el("div", { class: "heat-block" }),
+      el("p", { class: "caption", text: data.heatmapCaption }),
+      renderHeatmapTable(),
+      el("p", { class: "prose", text: data.heatmapWhy }),
+      el("p", { class: "prose", text: data.heatmapNext }),
     ]),
     el("section", { class: "section", "aria-labelledby": "notes-heading" }, [
       el("h2", { id: "notes-heading", text: data.meta.notesHeading }),
@@ -1127,7 +2541,7 @@ function renderPage() {
     ]),
     el("p", {
       class: "foot",
-      text: "Offline copy of the five-domain benchmark. Edit BENCHMARK_DATA at the top of the script in this file when the next run lands, and keep the Grok Bot canvas on the same object.",
+      text: "Offline copy of the patched b13104 bench. Numbers in BENCHMARK_DATA are the RESULTS.json medians from 2026-12-10T12:06:38Z. Open this file directly. It does not fetch a network resource.",
     })
   );
 
