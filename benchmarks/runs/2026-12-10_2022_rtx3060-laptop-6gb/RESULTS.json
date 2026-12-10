@@ -1,0 +1,4208 @@
+{
+  "meta": {
+    "generated_at": "2026-12-10T20:22:19Z",
+    "repo_commit": "0da508d",
+    "llama_runner": "E:\\TierWise\\llama\\bin\\llama-completion.exe",
+    "llama_version": null,
+    "patched_capabilities": {
+      "pci_listing": true,
+      "moe_cache_seed": true,
+      "host_fallback": true,
+      "hot_cold_tensors": true
+    },
+    "hardware_fingerprint": "8432e31c69c8f70c",
+    "ram_gib": 32.0,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3060 Laptop GPU",
+        "vendor": "nvidia",
+        "vram_mib": 6144,
+        "llama_device": "CUDA0",
+        "pci_id": "0000:01:00.0"
+      }
+    ],
+    "prompts": [
+      "physics",
+      "code"
+    ],
+    "domain_catalog": [
+      {
+        "id": "coding",
+        "aa_category": "Coding",
+        "aa_benchmark_family": "LiveCodeBench / SciCode",
+        "aa_taxonomy_reference": true,
+        "description": "Software engineering, algorithms, and debugging."
+      },
+      {
+        "id": "math",
+        "aa_category": "Math",
+        "aa_benchmark_family": "AIME / MATH-500",
+        "aa_taxonomy_reference": true,
+        "description": "Proofs, symbolic math, and competition math."
+      },
+      {
+        "id": "science",
+        "aa_category": "Science",
+        "aa_benchmark_family": "GPQA Diamond",
+        "aa_taxonomy_reference": true,
+        "description": "Physics, chemistry, biology, and scientific reasoning."
+      },
+      {
+        "id": "agentic",
+        "aa_category": "Agentic",
+        "aa_benchmark_family": "Tau-Bench",
+        "aa_taxonomy_reference": true,
+        "description": "Tool calling, JSON schemas, and multi-step planning."
+      },
+      {
+        "id": "reasoning",
+        "aa_category": "General Reasoning",
+        "aa_benchmark_family": "MMLU-Pro",
+        "aa_taxonomy_reference": true,
+        "description": "Logic, structured analysis, and multi-constraint problems."
+      },
+      {
+        "id": "terminal_sysadmin",
+        "aa_category": "Terminal-Bench",
+        "aa_benchmark_family": "Terminal-Bench",
+        "aa_taxonomy_reference": true,
+        "description": "Linux, Bash, PowerShell, SQL, DevOps, and GPU or PCIe diagnostics."
+      },
+      {
+        "id": "writing",
+        "aa_category": "Writing",
+        "aa_benchmark_family": "",
+        "aa_taxonomy_reference": false,
+        "description": "Long-form general writing, synthesis, and technical communication. Not an Artificial Analysis benchmark family."
+      }
+    ],
+    "domain_catalog_note": "aa_category and aa_benchmark_family name the public Artificial Analysis capability taxonomy. They are an upstream reference only, not a local quality score and not an AA measurement.",
+    "heatmap": {
+      "status": "captured",
+      "domains": {
+        "agentic": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L45.expert_1",
+              "score": 0.2451
+            },
+            {
+              "id": "L47.expert_126",
+              "score": 0.2451
+            },
+            {
+              "id": "L29.expert_113",
+              "score": 0.2298
+            },
+            {
+              "id": "L31.expert_117",
+              "score": 0.2298
+            },
+            {
+              "id": "L43.expert_89",
+              "score": 0.2298
+            },
+            {
+              "id": "L44.expert_97",
+              "score": 0.2298
+            },
+            {
+              "id": "L6.expert_80",
+              "score": 0.2298
+            },
+            {
+              "id": "L7.expert_117",
+              "score": 0.2298
+            }
+          ],
+          "hottest": {
+            "id": "L45.expert_1",
+            "score": 0.2451
+          },
+          "top_layers": [
+            {
+              "layer": 47,
+              "score": 2.0835
+            },
+            {
+              "layer": 6,
+              "score": 2.0833
+            },
+            {
+              "layer": 13,
+              "score": 2.0833
+            },
+            {
+              "layer": 14,
+              "score": 2.0833
+            },
+            {
+              "layer": 2,
+              "score": 2.0832
+            }
+          ],
+          "concentration": {
+            "gini": 0.7736,
+            "top_share": 0.7945,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 18.7998,
+                  "cumulative_activation_pct": 18.7998,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 39.9975,
+                  "cumulative_activation_pct": 58.7973,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 1735,
+                  "activation_pct": 41.2027,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 105745612800,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 9.5297,
+                  "cumulative_activation_pct": 9.5297,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 27.5614,
+                  "cumulative_activation_pct": 37.0911,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2107,
+                  "activation_pct": 62.9089,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 288941506560,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "agentic_tools": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L45.expert_1",
+              "score": 0.2482
+            },
+            {
+              "id": "L38.expert_55",
+              "score": 0.2351
+            },
+            {
+              "id": "L14.expert_36",
+              "score": 0.222
+            },
+            {
+              "id": "L27.expert_123",
+              "score": 0.222
+            },
+            {
+              "id": "L39.expert_123",
+              "score": 0.222
+            },
+            {
+              "id": "L6.expert_51",
+              "score": 0.222
+            },
+            {
+              "id": "L6.expert_80",
+              "score": 0.222
+            },
+            {
+              "id": "L19.expert_105",
+              "score": 0.209
+            }
+          ],
+          "hottest": {
+            "id": "L45.expert_1",
+            "score": 0.2482
+          },
+          "top_layers": [
+            {
+              "layer": 10,
+              "score": 2.0911
+            },
+            {
+              "layer": 11,
+              "score": 2.0906
+            },
+            {
+              "layer": 19,
+              "score": 2.0906
+            },
+            {
+              "layer": 36,
+              "score": 2.0906
+            },
+            {
+              "layer": 41,
+              "score": 2.0906
+            }
+          ],
+          "concentration": {
+            "gini": 0.7585,
+            "top_share": 0.7721,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 17.8383,
+                  "cumulative_activation_pct": 17.8383,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 39.0881,
+                  "cumulative_activation_pct": 56.9264,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 1923,
+                  "activation_pct": 43.0736,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 117203927040,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 9.05,
+                  "cumulative_activation_pct": 9.05,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 26.6281,
+                  "cumulative_activation_pct": 35.678,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2295,
+                  "activation_pct": 64.322,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 314722713600,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "code": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L38.expert_55",
+              "score": 0.2451
+            },
+            {
+              "id": "L47.expert_126",
+              "score": 0.2451
+            },
+            {
+              "id": "L16.expert_84",
+              "score": 0.2298
+            },
+            {
+              "id": "L21.expert_10",
+              "score": 0.2298
+            },
+            {
+              "id": "L36.expert_73",
+              "score": 0.2298
+            },
+            {
+              "id": "L43.expert_40",
+              "score": 0.2298
+            },
+            {
+              "id": "L45.expert_84",
+              "score": 0.2298
+            },
+            {
+              "id": "L46.expert_75",
+              "score": 0.2298
+            }
+          ],
+          "hottest": {
+            "id": "L38.expert_55",
+            "score": 0.2451
+          },
+          "top_layers": [
+            {
+              "layer": 36,
+              "score": 2.0833
+            },
+            {
+              "layer": 44,
+              "score": 2.0832
+            },
+            {
+              "layer": 6,
+              "score": 2.0831
+            },
+            {
+              "layer": 7,
+              "score": 2.0831
+            },
+            {
+              "layer": 31,
+              "score": 2.0831
+            }
+          ],
+          "concentration": {
+            "gini": 0.7621,
+            "top_share": 0.774,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 18.0813,
+                  "cumulative_activation_pct": 18.0813,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 39.6019,
+                  "cumulative_activation_pct": 57.6832,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 1837,
+                  "activation_pct": 42.3168,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 111962357760,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 9.5307,
+                  "cumulative_activation_pct": 9.5307,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 26.5825,
+                  "cumulative_activation_pct": 36.1132,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2209,
+                  "activation_pct": 63.8868,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 302929182720,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "coding": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L47.expert_126",
+              "score": 0.2451
+            },
+            {
+              "id": "L38.expert_55",
+              "score": 0.2298
+            },
+            {
+              "id": "L43.expert_40",
+              "score": 0.2298
+            },
+            {
+              "id": "L45.expert_84",
+              "score": 0.2298
+            },
+            {
+              "id": "L21.expert_10",
+              "score": 0.2145
+            },
+            {
+              "id": "L30.expert_80",
+              "score": 0.2145
+            },
+            {
+              "id": "L33.expert_10",
+              "score": 0.2145
+            },
+            {
+              "id": "L39.expert_76",
+              "score": 0.2145
+            }
+          ],
+          "hottest": {
+            "id": "L47.expert_126",
+            "score": 0.2451
+          },
+          "top_layers": [
+            {
+              "layer": 18,
+              "score": 2.0832
+            },
+            {
+              "layer": 22,
+              "score": 2.0832
+            },
+            {
+              "layer": 25,
+              "score": 2.0832
+            },
+            {
+              "layer": 31,
+              "score": 2.0832
+            },
+            {
+              "layer": 3,
+              "score": 2.0831
+            }
+          ],
+          "concentration": {
+            "gini": 0.7466,
+            "top_share": 0.7513,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 16.4087,
+                  "cumulative_activation_pct": 16.4087,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 37.7791,
+                  "cumulative_activation_pct": 54.1878,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 1888,
+                  "activation_pct": 45.8122,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 115070730240,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 8.7178,
+                  "cumulative_activation_pct": 8.7178,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 24.2835,
+                  "cumulative_activation_pct": 33.0014,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2260,
+                  "activation_pct": 66.9986,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 309923020800,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "math": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L6.expert_76",
+              "score": 0.2366
+            },
+            {
+              "id": "L7.expert_18",
+              "score": 0.2366
+            },
+            {
+              "id": "L9.expert_10",
+              "score": 0.2366
+            },
+            {
+              "id": "L14.expert_70",
+              "score": 0.2241
+            },
+            {
+              "id": "L18.expert_106",
+              "score": 0.2241
+            },
+            {
+              "id": "L21.expert_10",
+              "score": 0.2241
+            },
+            {
+              "id": "L33.expert_10",
+              "score": 0.2241
+            },
+            {
+              "id": "L4.expert_109",
+              "score": 0.2241
+            }
+          ],
+          "hottest": {
+            "id": "L6.expert_76",
+            "score": 0.2366
+          },
+          "top_layers": [
+            {
+              "layer": 0,
+              "score": 2.0943
+            },
+            {
+              "layer": 1,
+              "score": 2.094
+            },
+            {
+              "layer": 10,
+              "score": 2.0939
+            },
+            {
+              "layer": 35,
+              "score": 2.0939
+            },
+            {
+              "layer": 40,
+              "score": 2.0939
+            }
+          ],
+          "concentration": {
+            "gini": 0.7453,
+            "top_share": 0.7517,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 47,
+            "spread_layers": 1,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 17.9647,
+                  "cumulative_activation_pct": 17.9647,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 38.2745,
+                  "cumulative_activation_pct": 56.2392,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2114,
+                  "activation_pct": 43.7608,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 128845086720,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 9.3183,
+                  "cumulative_activation_pct": 9.3183,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 26.116,
+                  "cumulative_activation_pct": 35.4343,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2486,
+                  "activation_pct": 64.5657,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 340915322880,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "physics": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L12.expert_113",
+              "score": 0.2298
+            },
+            {
+              "id": "L15.expert_59",
+              "score": 0.2298
+            },
+            {
+              "id": "L19.expert_18",
+              "score": 0.2298
+            },
+            {
+              "id": "L31.expert_63",
+              "score": 0.2298
+            },
+            {
+              "id": "L36.expert_113",
+              "score": 0.2298
+            },
+            {
+              "id": "L38.expert_51",
+              "score": 0.2298
+            },
+            {
+              "id": "L39.expert_116",
+              "score": 0.2298
+            },
+            {
+              "id": "L4.expert_13",
+              "score": 0.2298
+            }
+          ],
+          "hottest": {
+            "id": "L12.expert_113",
+            "score": 0.2298
+          },
+          "top_layers": [
+            {
+              "layer": 21,
+              "score": 2.0832
+            },
+            {
+              "layer": 30,
+              "score": 2.0831
+            },
+            {
+              "layer": 3,
+              "score": 2.083
+            },
+            {
+              "layer": 19,
+              "score": 2.083
+            },
+            {
+              "layer": 32,
+              "score": 2.083
+            }
+          ],
+          "concentration": {
+            "gini": 0.779,
+            "top_share": 0.7992,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 21.0697,
+                  "cumulative_activation_pct": 21.0697,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 40.616,
+                  "cumulative_activation_pct": 61.6857,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 1798,
+                  "activation_pct": 38.3143,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 109585367040,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 10.1607,
+                  "cumulative_activation_pct": 10.1607,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 30.6735,
+                  "cumulative_activation_pct": 40.8343,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2170,
+                  "activation_pct": 59.1657,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 297580953600,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "reasoning": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L21.expert_10",
+              "score": 0.2317
+            },
+            {
+              "id": "L36.expert_73",
+              "score": 0.2317
+            },
+            {
+              "id": "L38.expert_55",
+              "score": 0.2317
+            },
+            {
+              "id": "L15.expert_59",
+              "score": 0.2173
+            },
+            {
+              "id": "L26.expert_110",
+              "score": 0.2173
+            },
+            {
+              "id": "L40.expert_115",
+              "score": 0.2173
+            },
+            {
+              "id": "L6.expert_27",
+              "score": 0.2173
+            },
+            {
+              "id": "L27.expert_59",
+              "score": 0.2028
+            }
+          ],
+          "hottest": {
+            "id": "L21.expert_10",
+            "score": 0.2317
+          },
+          "top_layers": [
+            {
+              "layer": 0,
+              "score": 2.0876
+            },
+            {
+              "layer": 2,
+              "score": 2.0873
+            },
+            {
+              "layer": 1,
+              "score": 2.087
+            },
+            {
+              "layer": 11,
+              "score": 2.087
+            },
+            {
+              "layer": 35,
+              "score": 2.087
+            }
+          ],
+          "concentration": {
+            "gini": 0.7323,
+            "top_share": 0.7366,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 14.5658,
+                  "cumulative_activation_pct": 14.5658,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 37.6915,
+                  "cumulative_activation_pct": 52.2573,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2005,
+                  "activation_pct": 47.7427,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 122201702400,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 7.977,
+                  "cumulative_activation_pct": 7.977,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 22.455,
+                  "cumulative_activation_pct": 30.432,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2377,
+                  "activation_pct": 69.568,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 325967708160,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "science": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L10.expert_26",
+              "score": 0.2451
+            },
+            {
+              "id": "L22.expert_98",
+              "score": 0.2451
+            },
+            {
+              "id": "L9.expert_96",
+              "score": 0.2451
+            },
+            {
+              "id": "L16.expert_103",
+              "score": 0.2298
+            },
+            {
+              "id": "L18.expert_25",
+              "score": 0.2298
+            },
+            {
+              "id": "L19.expert_59",
+              "score": 0.2298
+            },
+            {
+              "id": "L20.expert_3",
+              "score": 0.2298
+            },
+            {
+              "id": "L21.expert_64",
+              "score": 0.2298
+            }
+          ],
+          "hottest": {
+            "id": "L10.expert_26",
+            "score": 0.2451
+          },
+          "top_layers": [
+            {
+              "layer": 25,
+              "score": 2.0833
+            },
+            {
+              "layer": 3,
+              "score": 2.0832
+            },
+            {
+              "layer": 41,
+              "score": 2.0832
+            },
+            {
+              "layer": 37,
+              "score": 2.0831
+            },
+            {
+              "layer": 42,
+              "score": 2.0831
+            }
+          ],
+          "concentration": {
+            "gini": 0.8206,
+            "top_share": 0.8759,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 19.9339,
+                  "cumulative_activation_pct": 19.9339,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 48.5561,
+                  "cumulative_activation_pct": 68.4901,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 1372,
+                  "activation_pct": 31.5099,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 83621314560,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 9.9291,
+                  "cumulative_activation_pct": 9.9291,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 32.4164,
+                  "cumulative_activation_pct": 42.3455,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 1744,
+                  "activation_pct": 57.6545,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 239161835520,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "sysadmin_devops": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L45.expert_1",
+              "score": 0.2451
+            },
+            {
+              "id": "L47.expert_126",
+              "score": 0.2451
+            },
+            {
+              "id": "L32.expert_38",
+              "score": 0.2298
+            },
+            {
+              "id": "L36.expert_73",
+              "score": 0.2298
+            },
+            {
+              "id": "L38.expert_55",
+              "score": 0.2298
+            },
+            {
+              "id": "L39.expert_123",
+              "score": 0.2298
+            },
+            {
+              "id": "L41.expert_16",
+              "score": 0.2298
+            },
+            {
+              "id": "L42.expert_105",
+              "score": 0.2298
+            }
+          ],
+          "hottest": {
+            "id": "L45.expert_1",
+            "score": 0.2451
+          },
+          "top_layers": [
+            {
+              "layer": 23,
+              "score": 2.0832
+            },
+            {
+              "layer": 9,
+              "score": 2.0831
+            },
+            {
+              "layer": 21,
+              "score": 2.0831
+            },
+            {
+              "layer": 43,
+              "score": 2.0831
+            },
+            {
+              "layer": 46,
+              "score": 2.0831
+            }
+          ],
+          "concentration": {
+            "gini": 0.7659,
+            "top_share": 0.7726,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 20.0411,
+                  "cumulative_activation_pct": 20.0411,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 37.8284,
+                  "cumulative_activation_pct": 57.8695,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 1820,
+                  "activation_pct": 42.1305,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 110926233600,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 9.791,
+                  "cumulative_activation_pct": 9.791,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 28.8503,
+                  "cumulative_activation_pct": 38.6413,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2192,
+                  "activation_pct": 61.3587,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 300597903360,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "terminal_sysadmin": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L38.expert_55",
+              "score": 0.2451
+            },
+            {
+              "id": "L36.expert_73",
+              "score": 0.2298
+            },
+            {
+              "id": "L6.expert_80",
+              "score": 0.2298
+            },
+            {
+              "id": "L19.expert_9",
+              "score": 0.2145
+            },
+            {
+              "id": "L45.expert_1",
+              "score": 0.2145
+            },
+            {
+              "id": "L11.expert_39",
+              "score": 0.1991
+            },
+            {
+              "id": "L4.expert_78",
+              "score": 0.1991
+            },
+            {
+              "id": "L43.expert_20",
+              "score": 0.1991
+            }
+          ],
+          "hottest": {
+            "id": "L38.expert_55",
+            "score": 0.2451
+          },
+          "top_layers": [
+            {
+              "layer": 15,
+              "score": 2.0831
+            },
+            {
+              "layer": 19,
+              "score": 2.0831
+            },
+            {
+              "layer": 18,
+              "score": 2.083
+            },
+            {
+              "layer": 21,
+              "score": 2.083
+            },
+            {
+              "layer": 31,
+              "score": 2.083
+            }
+          ],
+          "concentration": {
+            "gini": 0.7457,
+            "top_share": 0.7545,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 16.1809,
+                  "cumulative_activation_pct": 16.1809,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 39.5726,
+                  "cumulative_activation_pct": 55.7535,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 1969,
+                  "activation_pct": 44.2465,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 120007557120,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 8.2129,
+                  "cumulative_activation_pct": 8.2129,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 25.9087,
+                  "cumulative_activation_pct": 34.1216,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2341,
+                  "activation_pct": 65.8784,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 321030881280,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "writing": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L36.expert_73",
+              "score": 0.243
+            },
+            {
+              "id": "L38.expert_55",
+              "score": 0.2333
+            },
+            {
+              "id": "L40.expert_115",
+              "score": 0.2333
+            },
+            {
+              "id": "L45.expert_1",
+              "score": 0.2333
+            },
+            {
+              "id": "L45.expert_84",
+              "score": 0.2236
+            },
+            {
+              "id": "L13.expert_77",
+              "score": 0.2041
+            },
+            {
+              "id": "L17.expert_18",
+              "score": 0.2041
+            },
+            {
+              "id": "L22.expert_69",
+              "score": 0.2041
+            }
+          ],
+          "hottest": {
+            "id": "L36.expert_73",
+            "score": 0.243
+          },
+          "top_layers": [
+            {
+              "layer": 33,
+              "score": 2.0996
+            },
+            {
+              "layer": 45,
+              "score": 2.0996
+            },
+            {
+              "layer": 7,
+              "score": 2.0994
+            },
+            {
+              "layer": 16,
+              "score": 2.0994
+            },
+            {
+              "layer": 13,
+              "score": 2.0993
+            }
+          ],
+          "concentration": {
+            "gini": 0.7282,
+            "top_share": 0.7343,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 47,
+            "spread_layers": 1,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 15.0103,
+                  "cumulative_activation_pct": 15.0103,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 37.4959,
+                  "cumulative_activation_pct": 52.5063,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2293,
+                  "activation_pct": 47.4937,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 139754864640,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 8.0401,
+                  "cumulative_activation_pct": 8.0401,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 23.2395,
+                  "cumulative_activation_pct": 31.2795,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2665,
+                  "activation_pct": 68.7205,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 365462323200,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "writing_general": {
+          "expert_count": 6144,
+          "top_experts": [
+            {
+              "id": "L40.expert_115",
+              "score": 0.243
+            },
+            {
+              "id": "L36.expert_73",
+              "score": 0.2333
+            },
+            {
+              "id": "L38.expert_55",
+              "score": 0.2333
+            },
+            {
+              "id": "L45.expert_1",
+              "score": 0.2138
+            },
+            {
+              "id": "L45.expert_84",
+              "score": 0.2138
+            },
+            {
+              "id": "L18.expert_75",
+              "score": 0.1944
+            },
+            {
+              "id": "L21.expert_0",
+              "score": 0.1944
+            },
+            {
+              "id": "L37.expert_91",
+              "score": 0.1944
+            }
+          ],
+          "hottest": {
+            "id": "L40.expert_115",
+            "score": 0.243
+          },
+          "top_layers": [
+            {
+              "layer": 4,
+              "score": 2.0995
+            },
+            {
+              "layer": 26,
+              "score": 2.0994
+            },
+            {
+              "layer": 32,
+              "score": 2.0994
+            },
+            {
+              "layer": 45,
+              "score": 2.0994
+            },
+            {
+              "layer": 2,
+              "score": 2.0993
+            }
+          ],
+          "concentration": {
+            "gini": 0.7231,
+            "top_share": 0.7254,
+            "top_fraction": 0.2,
+            "layers_observed": 48,
+            "flat_keys": 0,
+            "skewed_layers": 48,
+            "spread_layers": 0,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 14.5437,
+                  "cumulative_activation_pct": 14.5437,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 37.1148,
+                  "cumulative_activation_pct": 51.6585,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2312,
+                  "activation_pct": 48.3415,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 140912885760,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 7.6804,
+                  "cumulative_activation_pct": 7.6804,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 22.8876,
+                  "cumulative_activation_pct": 30.568,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 2684,
+                  "activation_pct": 69.432,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 368067870720,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__agentic": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L11.expert_13",
+              "score": 0.8216
+            },
+            {
+              "id": "L14.expert_36",
+              "score": 0.8216
+            },
+            {
+              "id": "L14.expert_6",
+              "score": 0.8216
+            },
+            {
+              "id": "L2.expert_40",
+              "score": 0.8216
+            },
+            {
+              "id": "L7.expert_17",
+              "score": 0.8216
+            },
+            {
+              "id": "L11.expert_27",
+              "score": 0.8193
+            },
+            {
+              "id": "L6.expert_42",
+              "score": 0.8171
+            },
+            {
+              "id": "L8.expert_3",
+              "score": 0.8171
+            }
+          ],
+          "hottest": {
+            "id": "L11.expert_13",
+            "score": 0.8216
+          },
+          "top_layers": [
+            {
+              "layer": 8,
+              "score": 6.6461
+            },
+            {
+              "layer": 0,
+              "score": 6.646
+            },
+            {
+              "layer": 1,
+              "score": 6.646
+            },
+            {
+              "layer": 4,
+              "score": 6.646
+            },
+            {
+              "layer": 5,
+              "score": 6.646
+            }
+          ],
+          "concentration": {
+            "gini": 0.5972,
+            "top_share": 0.6183,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 10,
+            "spread_layers": 6,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 46.1712,
+                  "cumulative_activation_pct": 46.1712,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 49.4138,
+                  "cumulative_activation_pct": 95.585,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 280,
+                  "activation_pct": 4.415,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 17065574400,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 30.5806,
+                  "cumulative_activation_pct": 30.5806,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 41.4391,
+                  "cumulative_activation_pct": 72.0197,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 652,
+                  "activation_pct": 27.9803,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 89411420160,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__agentic_tools": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L2.expert_40",
+              "score": 0.8245
+            },
+            {
+              "id": "L7.expert_17",
+              "score": 0.8245
+            },
+            {
+              "id": "L11.expert_13",
+              "score": 0.8228
+            },
+            {
+              "id": "L6.expert_42",
+              "score": 0.8211
+            },
+            {
+              "id": "L11.expert_27",
+              "score": 0.8193
+            },
+            {
+              "id": "L14.expert_36",
+              "score": 0.8176
+            },
+            {
+              "id": "L14.expert_6",
+              "score": 0.8176
+            },
+            {
+              "id": "L8.expert_3",
+              "score": 0.8176
+            }
+          ],
+          "hottest": {
+            "id": "L2.expert_40",
+            "score": 0.8245
+          },
+          "top_layers": [
+            {
+              "layer": 0,
+              "score": 6.6514
+            },
+            {
+              "layer": 13,
+              "score": 6.6513
+            },
+            {
+              "layer": 1,
+              "score": 6.6512
+            },
+            {
+              "layer": 2,
+              "score": 6.6512
+            },
+            {
+              "layer": 6,
+              "score": 6.6512
+            }
+          ],
+          "concentration": {
+            "gini": 0.5952,
+            "top_share": 0.6145,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 10,
+            "spread_layers": 6,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 45.6709,
+                  "cumulative_activation_pct": 45.6709,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 50.0172,
+                  "cumulative_activation_pct": 95.6881,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 286,
+                  "activation_pct": 4.3119,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 17431265280,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 30.5102,
+                  "cumulative_activation_pct": 30.5102,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 41.1878,
+                  "cumulative_activation_pct": 71.698,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 658,
+                  "activation_pct": 28.302,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 90234224640,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__code": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L2.expert_40",
+              "score": 0.8246
+            },
+            {
+              "id": "L13.expert_6",
+              "score": 0.8123
+            },
+            {
+              "id": "L4.expert_55",
+              "score": 0.7959
+            },
+            {
+              "id": "L14.expert_36",
+              "score": 0.7918
+            },
+            {
+              "id": "L14.expert_6",
+              "score": 0.7918
+            },
+            {
+              "id": "L1.expert_25",
+              "score": 0.7795
+            },
+            {
+              "id": "L13.expert_11",
+              "score": 0.7754
+            },
+            {
+              "id": "L2.expert_5",
+              "score": 0.7671
+            }
+          ],
+          "hottest": {
+            "id": "L2.expert_40",
+            "score": 0.8246
+          },
+          "top_layers": [
+            {
+              "layer": 8,
+              "score": 6.6297
+            },
+            {
+              "layer": 4,
+              "score": 6.6296
+            },
+            {
+              "layer": 9,
+              "score": 6.6296
+            },
+            {
+              "layer": 0,
+              "score": 6.6295
+            },
+            {
+              "layer": 1,
+              "score": 6.6295
+            }
+          ],
+          "concentration": {
+            "gini": 0.554,
+            "top_share": 0.5594,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 7,
+            "spread_layers": 9,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 39.9866,
+                  "cumulative_activation_pct": 39.9866,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 55.1671,
+                  "cumulative_activation_pct": 95.1537,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 280,
+                  "activation_pct": 4.8463,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 17065574400,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 25.9935,
+                  "cumulative_activation_pct": 25.9935,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 41.741,
+                  "cumulative_activation_pct": 67.7346,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 652,
+                  "activation_pct": 32.2654,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 89411420160,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__coding": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L2.expert_40",
+              "score": 0.8223
+            },
+            {
+              "id": "L13.expert_6",
+              "score": 0.8143
+            },
+            {
+              "id": "L14.expert_6",
+              "score": 0.8143
+            },
+            {
+              "id": "L14.expert_36",
+              "score": 0.8064
+            },
+            {
+              "id": "L4.expert_55",
+              "score": 0.8037
+            },
+            {
+              "id": "L12.expert_43",
+              "score": 0.7798
+            },
+            {
+              "id": "L1.expert_25",
+              "score": 0.7664
+            },
+            {
+              "id": "L13.expert_11",
+              "score": 0.7611
+            }
+          ],
+          "hottest": {
+            "id": "L2.expert_40",
+            "score": 0.8223
+          },
+          "top_layers": [
+            {
+              "layer": 7,
+              "score": 6.6429
+            },
+            {
+              "layer": 2,
+              "score": 6.6428
+            },
+            {
+              "layer": 0,
+              "score": 6.6427
+            },
+            {
+              "layer": 1,
+              "score": 6.6427
+            },
+            {
+              "layer": 8,
+              "score": 6.6427
+            }
+          ],
+          "concentration": {
+            "gini": 0.5614,
+            "top_share": 0.5658,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 8,
+            "spread_layers": 8,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 40.5788,
+                  "cumulative_activation_pct": 40.5788,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 54.9709,
+                  "cumulative_activation_pct": 95.5496,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 283,
+                  "activation_pct": 4.4504,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 17248419840,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 26.6311,
+                  "cumulative_activation_pct": 26.6311,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 41.5742,
+                  "cumulative_activation_pct": 68.2053,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 655,
+                  "activation_pct": 31.7947,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 89822822400,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__math": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L12.expert_43",
+              "score": 0.8214
+            },
+            {
+              "id": "L4.expert_17",
+              "score": 0.8185
+            },
+            {
+              "id": "L5.expert_0",
+              "score": 0.8185
+            },
+            {
+              "id": "L9.expert_5",
+              "score": 0.8157
+            },
+            {
+              "id": "L11.expert_47",
+              "score": 0.8099
+            },
+            {
+              "id": "L1.expert_47",
+              "score": 0.7926
+            },
+            {
+              "id": "L6.expert_57",
+              "score": 0.7724
+            },
+            {
+              "id": "L0.expert_0",
+              "score": 0.7551
+            }
+          ],
+          "hottest": {
+            "id": "L12.expert_43",
+            "score": 0.8214
+          },
+          "top_layers": [
+            {
+              "layer": 2,
+              "score": 6.6407
+            },
+            {
+              "layer": 6,
+              "score": 6.6407
+            },
+            {
+              "layer": 9,
+              "score": 6.6407
+            },
+            {
+              "layer": 7,
+              "score": 6.6406
+            },
+            {
+              "layer": 0,
+              "score": 6.6405
+            }
+          ],
+          "concentration": {
+            "gini": 0.5499,
+            "top_share": 0.5582,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 7,
+            "spread_layers": 9,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 39.5694,
+                  "cumulative_activation_pct": 39.5694,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 55.9423,
+                  "cumulative_activation_pct": 95.5118,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 270,
+                  "activation_pct": 4.4882,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 16456089600,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 24.68,
+                  "cumulative_activation_pct": 24.68,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 42.6303,
+                  "cumulative_activation_pct": 67.3103,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 642,
+                  "activation_pct": 32.6897,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 88040079360,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__physics": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L12.expert_43",
+              "score": 0.8141
+            },
+            {
+              "id": "L9.expert_5",
+              "score": 0.8028
+            },
+            {
+              "id": "L13.expert_20",
+              "score": 0.7991
+            },
+            {
+              "id": "L4.expert_17",
+              "score": 0.7878
+            },
+            {
+              "id": "L6.expert_57",
+              "score": 0.7766
+            },
+            {
+              "id": "L8.expert_14",
+              "score": 0.7766
+            },
+            {
+              "id": "L1.expert_47",
+              "score": 0.7691
+            },
+            {
+              "id": "L5.expert_0",
+              "score": 0.7691
+            }
+          ],
+          "hottest": {
+            "id": "L12.expert_43",
+            "score": 0.8141
+          },
+          "top_layers": [
+            {
+              "layer": 2,
+              "score": 6.6331
+            },
+            {
+              "layer": 3,
+              "score": 6.6331
+            },
+            {
+              "layer": 5,
+              "score": 6.6331
+            },
+            {
+              "layer": 4,
+              "score": 6.633
+            },
+            {
+              "layer": 6,
+              "score": 6.633
+            }
+          ],
+          "concentration": {
+            "gini": 0.5297,
+            "top_share": 0.542,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 6,
+            "spread_layers": 10,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 38.0611,
+                  "cumulative_activation_pct": 38.0611,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 56.3217,
+                  "cumulative_activation_pct": 94.3828,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 284,
+                  "activation_pct": 5.6172,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 17309368320,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 24.2714,
+                  "cumulative_activation_pct": 24.2714,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 41.3788,
+                  "cumulative_activation_pct": 65.6501,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 656,
+                  "activation_pct": 34.3499,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 89959956480,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__reasoning": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L12.expert_43",
+              "score": 0.8183
+            },
+            {
+              "id": "L4.expert_17",
+              "score": 0.8133
+            },
+            {
+              "id": "L9.expert_5",
+              "score": 0.8109
+            },
+            {
+              "id": "L5.expert_0",
+              "score": 0.7814
+            },
+            {
+              "id": "L11.expert_47",
+              "score": 0.7249
+            },
+            {
+              "id": "L6.expert_5",
+              "score": 0.7126
+            },
+            {
+              "id": "L6.expert_57",
+              "score": 0.6979
+            },
+            {
+              "id": "L8.expert_54",
+              "score": 0.6757
+            }
+          ],
+          "hottest": {
+            "id": "L12.expert_43",
+            "score": 0.8183
+          },
+          "top_layers": [
+            {
+              "layer": 6,
+              "score": 6.6447
+            },
+            {
+              "layer": 9,
+              "score": 6.6446
+            },
+            {
+              "layer": 2,
+              "score": 6.6444
+            },
+            {
+              "layer": 11,
+              "score": 6.6444
+            },
+            {
+              "layer": 12,
+              "score": 6.6444
+            }
+          ],
+          "concentration": {
+            "gini": 0.4927,
+            "top_share": 0.507,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 1,
+            "spread_layers": 15,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 34.0849,
+                  "cumulative_activation_pct": 34.0849,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 59.0072,
+                  "cumulative_activation_pct": 93.0921,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 326,
+                  "activation_pct": 6.9079,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 19869204480,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 21.3167,
+                  "cumulative_activation_pct": 21.3167,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 41.6284,
+                  "cumulative_activation_pct": 62.9451,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 698,
+                  "activation_pct": 37.0549,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 95719587840,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__science": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L12.expert_43",
+              "score": 0.8102
+            },
+            {
+              "id": "L9.expert_5",
+              "score": 0.8045
+            },
+            {
+              "id": "L13.expert_20",
+              "score": 0.7932
+            },
+            {
+              "id": "L4.expert_17",
+              "score": 0.7903
+            },
+            {
+              "id": "L6.expert_57",
+              "score": 0.7818
+            },
+            {
+              "id": "L8.expert_14",
+              "score": 0.7761
+            },
+            {
+              "id": "L1.expert_47",
+              "score": 0.7534
+            },
+            {
+              "id": "L3.expert_35",
+              "score": 0.7505
+            }
+          ],
+          "hottest": {
+            "id": "L12.expert_43",
+            "score": 0.8102
+          },
+          "top_layers": [
+            {
+              "layer": 10,
+              "score": 6.6412
+            },
+            {
+              "layer": 1,
+              "score": 6.6411
+            },
+            {
+              "layer": 2,
+              "score": 6.641
+            },
+            {
+              "layer": 13,
+              "score": 6.641
+            },
+            {
+              "layer": 0,
+              "score": 6.6409
+            }
+          ],
+          "concentration": {
+            "gini": 0.5278,
+            "top_share": 0.5396,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 5,
+            "spread_layers": 11,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 37.7676,
+                  "cumulative_activation_pct": 37.7676,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 56.5308,
+                  "cumulative_activation_pct": 94.2984,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 299,
+                  "activation_pct": 5.7016,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 18223595520,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 24.0368,
+                  "cumulative_activation_pct": 24.0368,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 41.5142,
+                  "cumulative_activation_pct": 65.5509,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 671,
+                  "activation_pct": 34.4491,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 92016967680,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__sysadmin_devops": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L14.expert_36",
+              "score": 0.8187
+            },
+            {
+              "id": "L4.expert_55",
+              "score": 0.814
+            },
+            {
+              "id": "L2.expert_40",
+              "score": 0.7926
+            },
+            {
+              "id": "L1.expert_25",
+              "score": 0.7878
+            },
+            {
+              "id": "L11.expert_13",
+              "score": 0.7854
+            },
+            {
+              "id": "L13.expert_11",
+              "score": 0.7807
+            },
+            {
+              "id": "L14.expert_6",
+              "score": 0.7807
+            },
+            {
+              "id": "L13.expert_6",
+              "score": 0.7711
+            }
+          ],
+          "hottest": {
+            "id": "L14.expert_36",
+            "score": 0.8187
+          },
+          "top_layers": [
+            {
+              "layer": 0,
+              "score": 6.6458
+            },
+            {
+              "layer": 7,
+              "score": 6.6453
+            },
+            {
+              "layer": 9,
+              "score": 6.6453
+            },
+            {
+              "layer": 14,
+              "score": 6.6453
+            },
+            {
+              "layer": 1,
+              "score": 6.6451
+            }
+          ],
+          "concentration": {
+            "gini": 0.5311,
+            "top_share": 0.5477,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 6,
+            "spread_layers": 10,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 39.9629,
+                  "cumulative_activation_pct": 39.9629,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 54.0223,
+                  "cumulative_activation_pct": 93.9852,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 294,
+                  "activation_pct": 6.0148,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 17918853120,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 26.8872,
+                  "cumulative_activation_pct": 26.8872,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 38.4543,
+                  "cumulative_activation_pct": 65.3416,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 666,
+                  "activation_pct": 34.6584,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 91331297280,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__terminal_sysadmin": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L14.expert_36",
+              "score": 0.8187
+            },
+            {
+              "id": "L4.expert_55",
+              "score": 0.814
+            },
+            {
+              "id": "L2.expert_40",
+              "score": 0.7926
+            },
+            {
+              "id": "L1.expert_25",
+              "score": 0.7878
+            },
+            {
+              "id": "L11.expert_13",
+              "score": 0.7854
+            },
+            {
+              "id": "L14.expert_6",
+              "score": 0.783
+            },
+            {
+              "id": "L13.expert_11",
+              "score": 0.7807
+            },
+            {
+              "id": "L13.expert_6",
+              "score": 0.7711
+            }
+          ],
+          "hottest": {
+            "id": "L14.expert_36",
+            "score": 0.8187
+          },
+          "top_layers": [
+            {
+              "layer": 3,
+              "score": 6.6453
+            },
+            {
+              "layer": 14,
+              "score": 6.6453
+            },
+            {
+              "layer": 7,
+              "score": 6.6452
+            },
+            {
+              "layer": 9,
+              "score": 6.6452
+            },
+            {
+              "layer": 10,
+              "score": 6.6452
+            }
+          ],
+          "concentration": {
+            "gini": 0.5333,
+            "top_share": 0.5498,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 6,
+            "spread_layers": 10,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 40.1749,
+                  "cumulative_activation_pct": 40.1749,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 53.8789,
+                  "cumulative_activation_pct": 94.0538,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 298,
+                  "activation_pct": 5.9462,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 18162647040,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 27.0492,
+                  "cumulative_activation_pct": 27.0492,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 38.4897,
+                  "cumulative_activation_pct": 65.5389,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 670,
+                  "activation_pct": 34.4611,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 91879833600,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__writing": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L2.expert_40",
+              "score": 0.7835
+            },
+            {
+              "id": "L11.expert_63",
+              "score": 0.7477
+            },
+            {
+              "id": "L13.expert_11",
+              "score": 0.7422
+            },
+            {
+              "id": "L14.expert_6",
+              "score": 0.7285
+            },
+            {
+              "id": "L14.expert_28",
+              "score": 0.701
+            },
+            {
+              "id": "L1.expert_25",
+              "score": 0.6983
+            },
+            {
+              "id": "L13.expert_6",
+              "score": 0.668
+            },
+            {
+              "id": "L14.expert_36",
+              "score": 0.6598
+            }
+          ],
+          "hottest": {
+            "id": "L2.expert_40",
+            "score": 0.7835
+          },
+          "top_layers": [
+            {
+              "layer": 1,
+              "score": 6.6421
+            },
+            {
+              "layer": 0,
+              "score": 6.642
+            },
+            {
+              "layer": 3,
+              "score": 6.642
+            },
+            {
+              "layer": 2,
+              "score": 6.6418
+            },
+            {
+              "layer": 9,
+              "score": 6.6418
+            }
+          ],
+          "concentration": {
+            "gini": 0.4855,
+            "top_share": 0.5044,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 2,
+            "spread_layers": 14,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 35.3672,
+                  "cumulative_activation_pct": 35.3672,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 57.1295,
+                  "cumulative_activation_pct": 92.4967,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 316,
+                  "activation_pct": 7.5033,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 19259719680,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 22.5895,
+                  "cumulative_activation_pct": 22.5895,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 39.1952,
+                  "cumulative_activation_pct": 61.7847,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 688,
+                  "activation_pct": 38.2153,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 94348247040,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        },
+        "olmoe-1b-7b-0924-q4_k_m__writing_general": {
+          "expert_count": 1024,
+          "top_experts": [
+            {
+              "id": "L2.expert_40",
+              "score": 0.7835
+            },
+            {
+              "id": "L11.expert_63",
+              "score": 0.745
+            },
+            {
+              "id": "L13.expert_11",
+              "score": 0.7395
+            },
+            {
+              "id": "L14.expert_6",
+              "score": 0.7285
+            },
+            {
+              "id": "L1.expert_25",
+              "score": 0.7038
+            },
+            {
+              "id": "L14.expert_28",
+              "score": 0.6983
+            },
+            {
+              "id": "L13.expert_6",
+              "score": 0.6653
+            },
+            {
+              "id": "L14.expert_36",
+              "score": 0.6625
+            }
+          ],
+          "hottest": {
+            "id": "L2.expert_40",
+            "score": 0.7835
+          },
+          "top_layers": [
+            {
+              "layer": 0,
+              "score": 6.642
+            },
+            {
+              "layer": 11,
+              "score": 6.642
+            },
+            {
+              "layer": 1,
+              "score": 6.6419
+            },
+            {
+              "layer": 3,
+              "score": 6.6419
+            },
+            {
+              "layer": 8,
+              "score": 6.6418
+            }
+          ],
+          "concentration": {
+            "gini": 0.4865,
+            "top_share": 0.505,
+            "top_fraction": 0.2,
+            "layers_observed": 16,
+            "flat_keys": 0,
+            "skewed_layers": 2,
+            "spread_layers": 14,
+            "empty_layers": 0
+          },
+          "placements": [
+            {
+              "model": "olmoe-1b-7b-0924-q4_k_m.gguf",
+              "expert_bytes": 60948480,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 105,
+                  "activation_pct": 35.428,
+                  "cumulative_activation_pct": 35.428,
+                  "used_bytes": 6399590400,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 563,
+                  "activation_pct": 57.1658,
+                  "cumulative_activation_pct": 92.5938,
+                  "used_bytes": 34313994240,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 322,
+                  "activation_pct": 7.4062,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 19625410560,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            },
+            {
+              "model": "Qwen3-30B-A3B-Q4_K_M.gguf",
+              "expert_bytes": 137134080,
+              "estimate": true,
+              "tiers": [
+                {
+                  "level": 1,
+                  "name": "3060",
+                  "kind": "gpu",
+                  "expert_count": 46,
+                  "activation_pct": 22.705,
+                  "cumulative_activation_pct": 22.705,
+                  "used_bytes": 6308167680,
+                  "capacity_bytes": 6442450944
+                },
+                {
+                  "level": 2,
+                  "name": "ram",
+                  "kind": "ram",
+                  "expert_count": 250,
+                  "activation_pct": 39.1026,
+                  "cumulative_activation_pct": 61.8076,
+                  "used_bytes": 34283520000,
+                  "capacity_bytes": 34359738368
+                },
+                {
+                  "level": 3,
+                  "name": "nvme",
+                  "kind": "nvme",
+                  "expert_count": 694,
+                  "activation_pct": 38.1924,
+                  "cumulative_activation_pct": 100.0,
+                  "used_bytes": 95171051520,
+                  "capacity_bytes": 1026357026816
+                }
+              ],
+              "overflow_count": 0,
+              "unplaced_activation_pct": 0.0
+            }
+          ]
+        }
+      },
+      "missing_domains": [],
+      "source": "heatmap",
+      "path": "E:\\TierWise\\results\\heatmap.json"
+    },
+    "telemetry": {
+      "enabled": true,
+      "csv_path": "E:\\TierWise\\results\\gpu-telemetry.csv",
+      "sample_count": 8
+    }
+  },
+  "domains": {
+    "physics": [
+      {
+        "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "mode": "stock",
+        "status": "skipped: split shard missing",
+        "wall_s": 0,
+        "load_s": null,
+        "compute_s": null,
+        "prompt_tokens_per_second": null,
+        "gen_tokens_per_second": null,
+        "vram_peak_mib": null,
+        "host_fallback_seen": false,
+        "spill_inferred": false,
+        "expert_us_estimate": null,
+        "hot_coverage": null,
+        "n_hot_total": null,
+        "n_experts_total": null,
+        "exit_code": null,
+        "efficiency": {
+          "samples": 0,
+          "avg_power_w": null,
+          "peak_power_w": null,
+          "avg_temp_c": null,
+          "peak_temp_c": null,
+          "avg_fan_pct": null,
+          "peak_fan_pct": null,
+          "avg_sm_clock_mhz": null,
+          "peak_sm_clock_mhz": null,
+          "avg_gpu_util_pct": null,
+          "tok_per_watt": null,
+          "joules_per_token": null
+        },
+        "draft_max": null,
+        "drafted": null,
+        "accepted": null,
+        "acceptance_rate": null
+      },
+      {
+        "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "mode": "baseline-moe",
+        "status": "skipped: split shard missing",
+        "wall_s": 0,
+        "load_s": null,
+        "compute_s": null,
+        "prompt_tokens_per_second": null,
+        "gen_tokens_per_second": null,
+        "vram_peak_mib": null,
+        "host_fallback_seen": false,
+        "spill_inferred": false,
+        "expert_us_estimate": null,
+        "hot_coverage": null,
+        "n_hot_total": null,
+        "n_experts_total": null,
+        "exit_code": null,
+        "efficiency": {
+          "samples": 0,
+          "avg_power_w": null,
+          "peak_power_w": null,
+          "avg_temp_c": null,
+          "peak_temp_c": null,
+          "avg_fan_pct": null,
+          "peak_fan_pct": null,
+          "avg_sm_clock_mhz": null,
+          "peak_sm_clock_mhz": null,
+          "avg_gpu_util_pct": null,
+          "tok_per_watt": null,
+          "joules_per_token": null
+        },
+        "draft_max": null,
+        "drafted": null,
+        "accepted": null,
+        "acceptance_rate": null
+      },
+      {
+        "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "mode": "tuned",
+        "status": "skipped: split shard missing",
+        "wall_s": 0,
+        "load_s": null,
+        "compute_s": null,
+        "prompt_tokens_per_second": null,
+        "gen_tokens_per_second": null,
+        "vram_peak_mib": null,
+        "host_fallback_seen": false,
+        "spill_inferred": false,
+        "expert_us_estimate": null,
+        "hot_coverage": null,
+        "n_hot_total": null,
+        "n_experts_total": null,
+        "exit_code": null,
+        "efficiency": {
+          "samples": 0,
+          "avg_power_w": null,
+          "peak_power_w": null,
+          "avg_temp_c": null,
+          "peak_temp_c": null,
+          "avg_fan_pct": null,
+          "peak_fan_pct": null,
+          "avg_sm_clock_mhz": null,
+          "peak_sm_clock_mhz": null,
+          "avg_gpu_util_pct": null,
+          "tok_per_watt": null,
+          "joules_per_token": null
+        },
+        "draft_max": null,
+        "drafted": null,
+        "accepted": null,
+        "acceptance_rate": null
+      }
+    ],
+    "code": [
+      {
+        "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "mode": "stock",
+        "status": "skipped: split shard missing",
+        "wall_s": 0,
+        "load_s": null,
+        "compute_s": null,
+        "prompt_tokens_per_second": null,
+        "gen_tokens_per_second": null,
+        "vram_peak_mib": null,
+        "host_fallback_seen": false,
+        "spill_inferred": false,
+        "expert_us_estimate": null,
+        "hot_coverage": null,
+        "n_hot_total": null,
+        "n_experts_total": null,
+        "exit_code": null,
+        "efficiency": {
+          "samples": 0,
+          "avg_power_w": null,
+          "peak_power_w": null,
+          "avg_temp_c": null,
+          "peak_temp_c": null,
+          "avg_fan_pct": null,
+          "peak_fan_pct": null,
+          "avg_sm_clock_mhz": null,
+          "peak_sm_clock_mhz": null,
+          "avg_gpu_util_pct": null,
+          "tok_per_watt": null,
+          "joules_per_token": null
+        },
+        "draft_max": null,
+        "drafted": null,
+        "accepted": null,
+        "acceptance_rate": null
+      },
+      {
+        "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "mode": "baseline-moe",
+        "status": "skipped: split shard missing",
+        "wall_s": 0,
+        "load_s": null,
+        "compute_s": null,
+        "prompt_tokens_per_second": null,
+        "gen_tokens_per_second": null,
+        "vram_peak_mib": null,
+        "host_fallback_seen": false,
+        "spill_inferred": false,
+        "expert_us_estimate": null,
+        "hot_coverage": null,
+        "n_hot_total": null,
+        "n_experts_total": null,
+        "exit_code": null,
+        "efficiency": {
+          "samples": 0,
+          "avg_power_w": null,
+          "peak_power_w": null,
+          "avg_temp_c": null,
+          "peak_temp_c": null,
+          "avg_fan_pct": null,
+          "peak_fan_pct": null,
+          "avg_sm_clock_mhz": null,
+          "peak_sm_clock_mhz": null,
+          "avg_gpu_util_pct": null,
+          "tok_per_watt": null,
+          "joules_per_token": null
+        },
+        "draft_max": null,
+        "drafted": null,
+        "accepted": null,
+        "acceptance_rate": null
+      },
+      {
+        "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "mode": "tuned",
+        "status": "skipped: split shard missing",
+        "wall_s": 0,
+        "load_s": null,
+        "compute_s": null,
+        "prompt_tokens_per_second": null,
+        "gen_tokens_per_second": null,
+        "vram_peak_mib": null,
+        "host_fallback_seen": false,
+        "spill_inferred": false,
+        "expert_us_estimate": null,
+        "hot_coverage": null,
+        "n_hot_total": null,
+        "n_experts_total": null,
+        "exit_code": null,
+        "efficiency": {
+          "samples": 0,
+          "avg_power_w": null,
+          "peak_power_w": null,
+          "avg_temp_c": null,
+          "peak_temp_c": null,
+          "avg_fan_pct": null,
+          "peak_fan_pct": null,
+          "avg_sm_clock_mhz": null,
+          "peak_sm_clock_mhz": null,
+          "avg_gpu_util_pct": null,
+          "tok_per_watt": null,
+          "joules_per_token": null
+        },
+        "draft_max": null,
+        "drafted": null,
+        "accepted": null,
+        "acceptance_rate": null
+      }
+    ]
+  },
+  "rows": [
+    {
+      "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "prompt_name": "physics",
+      "mode": "stock",
+      "status": "skipped: split shard missing",
+      "wall_s": 0,
+      "load_s": null,
+      "compute_s": null,
+      "prompt_tokens_per_second": null,
+      "gen_tokens_per_second": null,
+      "vram_peak_mib": null,
+      "host_fallback_seen": false,
+      "spill_inferred": false,
+      "expert_us_estimate": null,
+      "hot_coverage": null,
+      "n_hot_total": null,
+      "n_experts_total": null,
+      "exit_code": null,
+      "model_bytes": 18574356420,
+      "runner": "E:\\TierWise\\llama\\bin\\llama-completion.exe",
+      "efficiency": {
+        "samples": 0,
+        "avg_power_w": null,
+        "peak_power_w": null,
+        "avg_temp_c": null,
+        "peak_temp_c": null,
+        "avg_fan_pct": null,
+        "peak_fan_pct": null,
+        "avg_sm_clock_mhz": null,
+        "peak_sm_clock_mhz": null,
+        "avg_gpu_util_pct": null,
+        "tok_per_watt": null,
+        "joules_per_token": null
+      }
+    },
+    {
+      "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "prompt_name": "physics",
+      "mode": "baseline-moe",
+      "status": "skipped: split shard missing",
+      "wall_s": 0,
+      "load_s": null,
+      "compute_s": null,
+      "prompt_tokens_per_second": null,
+      "gen_tokens_per_second": null,
+      "vram_peak_mib": null,
+      "host_fallback_seen": false,
+      "spill_inferred": false,
+      "expert_us_estimate": null,
+      "hot_coverage": null,
+      "n_hot_total": null,
+      "n_experts_total": null,
+      "exit_code": null,
+      "model_bytes": 18574356420,
+      "runner": "E:\\TierWise\\llama\\bin\\llama-completion.exe",
+      "efficiency": {
+        "samples": 0,
+        "avg_power_w": null,
+        "peak_power_w": null,
+        "avg_temp_c": null,
+        "peak_temp_c": null,
+        "avg_fan_pct": null,
+        "peak_fan_pct": null,
+        "avg_sm_clock_mhz": null,
+        "peak_sm_clock_mhz": null,
+        "avg_gpu_util_pct": null,
+        "tok_per_watt": null,
+        "joules_per_token": null
+      }
+    },
+    {
+      "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "prompt_name": "physics",
+      "mode": "tuned",
+      "status": "skipped: split shard missing",
+      "wall_s": 0,
+      "load_s": null,
+      "compute_s": null,
+      "prompt_tokens_per_second": null,
+      "gen_tokens_per_second": null,
+      "vram_peak_mib": null,
+      "host_fallback_seen": false,
+      "spill_inferred": false,
+      "expert_us_estimate": null,
+      "hot_coverage": null,
+      "n_hot_total": null,
+      "n_experts_total": null,
+      "exit_code": null,
+      "model_bytes": 18574356420,
+      "runner": "E:\\TierWise\\llama\\bin\\llama-completion.exe",
+      "efficiency": {
+        "samples": 0,
+        "avg_power_w": null,
+        "peak_power_w": null,
+        "avg_temp_c": null,
+        "peak_temp_c": null,
+        "avg_fan_pct": null,
+        "peak_fan_pct": null,
+        "avg_sm_clock_mhz": null,
+        "peak_sm_clock_mhz": null,
+        "avg_gpu_util_pct": null,
+        "tok_per_watt": null,
+        "joules_per_token": null
+      }
+    },
+    {
+      "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "prompt_name": "code",
+      "mode": "stock",
+      "status": "skipped: split shard missing",
+      "wall_s": 0,
+      "load_s": null,
+      "compute_s": null,
+      "prompt_tokens_per_second": null,
+      "gen_tokens_per_second": null,
+      "vram_peak_mib": null,
+      "host_fallback_seen": false,
+      "spill_inferred": false,
+      "expert_us_estimate": null,
+      "hot_coverage": null,
+      "n_hot_total": null,
+      "n_experts_total": null,
+      "exit_code": null,
+      "model_bytes": 18574356420,
+      "runner": "E:\\TierWise\\llama\\bin\\llama-completion.exe",
+      "efficiency": {
+        "samples": 0,
+        "avg_power_w": null,
+        "peak_power_w": null,
+        "avg_temp_c": null,
+        "peak_temp_c": null,
+        "avg_fan_pct": null,
+        "peak_fan_pct": null,
+        "avg_sm_clock_mhz": null,
+        "peak_sm_clock_mhz": null,
+        "avg_gpu_util_pct": null,
+        "tok_per_watt": null,
+        "joules_per_token": null
+      }
+    },
+    {
+      "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "prompt_name": "code",
+      "mode": "baseline-moe",
+      "status": "skipped: split shard missing",
+      "wall_s": 0,
+      "load_s": null,
+      "compute_s": null,
+      "prompt_tokens_per_second": null,
+      "gen_tokens_per_second": null,
+      "vram_peak_mib": null,
+      "host_fallback_seen": false,
+      "spill_inferred": false,
+      "expert_us_estimate": null,
+      "hot_coverage": null,
+      "n_hot_total": null,
+      "n_experts_total": null,
+      "exit_code": null,
+      "model_bytes": 18574356420,
+      "runner": "E:\\TierWise\\llama\\bin\\llama-completion.exe",
+      "efficiency": {
+        "samples": 0,
+        "avg_power_w": null,
+        "peak_power_w": null,
+        "avg_temp_c": null,
+        "peak_temp_c": null,
+        "avg_fan_pct": null,
+        "peak_fan_pct": null,
+        "avg_sm_clock_mhz": null,
+        "peak_sm_clock_mhz": null,
+        "avg_gpu_util_pct": null,
+        "tok_per_watt": null,
+        "joules_per_token": null
+      }
+    },
+    {
+      "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "prompt_name": "code",
+      "mode": "tuned",
+      "status": "skipped: split shard missing",
+      "wall_s": 0,
+      "load_s": null,
+      "compute_s": null,
+      "prompt_tokens_per_second": null,
+      "gen_tokens_per_second": null,
+      "vram_peak_mib": null,
+      "host_fallback_seen": false,
+      "spill_inferred": false,
+      "expert_us_estimate": null,
+      "hot_coverage": null,
+      "n_hot_total": null,
+      "n_experts_total": null,
+      "exit_code": null,
+      "model_bytes": 18574356420,
+      "runner": "E:\\TierWise\\llama\\bin\\llama-completion.exe",
+      "efficiency": {
+        "samples": 0,
+        "avg_power_w": null,
+        "peak_power_w": null,
+        "avg_temp_c": null,
+        "peak_temp_c": null,
+        "avg_fan_pct": null,
+        "peak_fan_pct": null,
+        "avg_sm_clock_mhz": null,
+        "peak_sm_clock_mhz": null,
+        "avg_gpu_util_pct": null,
+        "tok_per_watt": null,
+        "joules_per_token": null
+      }
+    }
+  ],
+  "patches": {
+    "pci_in_list_devices": true,
+    "moe_cache_seed": true,
+    "load_mode": true,
+    "moe_cache_mib": true,
+    "patches_expected": false,
+    "note": "This binary advertises TierWiseAI 0.2.0a1 features (pci= True, --moe-cache-seed True). GGML_GPU_HOST_FALLBACK is a CUDA log line from the patched build. Qwen3-MoE hot/cold tensors need this patched loader."
+  }
+}
