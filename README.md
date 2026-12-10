@@ -213,10 +213,27 @@ LLAMA_MOE_CACHE_TRACE=serve.trace ./build/bin/llama-server ...
 tierwise profile learn --trace serve.trace --plan plan.json --idle -o proposal.json
 ```
 
-Prompt packs live in `src/tierwiseai/prompts/`: `physics`, `code`,
-`agentic_tools`, `sysadmin_devops`, `long_context_rag`, and `writing_general`.
-They are original prompts, not a benchmark corpus. `long_context_rag` is the
-long prefill pack. The file map is [INDEX.md](INDEX.md).
+That command is one trace window. It writes an EMA and an idle replan proposal.
+It does not watch a live harness, and it does not call `tierwise repack`.
+
+A later loop is planned in
+[ROADMAP.md](ROADMAP.md#next-up-planned-not-shipped) and is not in this tree.
+Opt-in `--learn` would track expert hits across real sessions (a Hermes run,
+or any coding and tool workflow), export the converged map, and pass it to
+`tierwise repack --vram-budget-mib`. Default inference then loads that GGUF
+with tracking off. The same plan includes a portable routing profile of tens
+of kilobytes: a model fingerprint, a workflow label such as `hermes-python`
+or `science`, and normalized per-layer frequencies, with no weights and no
+prompt text. Someone with the same base GGUF could pack that file for their
+own budget without a calibration pass, or start `--learn` from it and export
+an adapted profile. `--learn` is not a flag you can pass today.
+
+Prompt packs live in `src/tierwiseai/prompts/`. The AA suite is `coding`,
+`math`, `science`, `agentic`, `reasoning`, `terminal_sysadmin`, and `writing`.
+Legacy packs (`physics`, `code`, `agentic_tools`, `sysadmin_devops`,
+`long_context_rag`, `writing_general`) still resolve. They are original
+prompts, not a benchmark corpus. `long_context_rag` is the long prefill pack.
+The file map is [INDEX.md](INDEX.md).
 
 ## Command shape
 
@@ -238,7 +255,11 @@ smaller probed machine. `tierwise plan` accepts `--heatmap`, `--domain`, and
 `--moe-cache-seed`. Leaving them off keeps the existing layer plan, including
 its single comma-separated `-ot` list. `scripts/windows/bench.ps1` captures
 one heatmap per model and prompt after the timed runs. Schema, commands, and
-the seed file are in [docs/HEATMAPS.md](docs/HEATMAPS.md). The same bench logs
+the seed file are in [docs/HEATMAPS.md](docs/HEATMAPS.md). Those heatmaps are
+local bench or trace files. A shareable routing profile, and an export from
+a live `--learn` pass into `--vram-budget-mib`, are planned in
+[ROADMAP.md](ROADMAP.md#next-up-planned-not-shipped). Neither is a command.
+The same bench logs
 GPU power and temperature at 1 Hz and reports average watts and tokens per watt.
 
 After that bench finishes, an interactive PowerShell window asks

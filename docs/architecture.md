@@ -104,6 +104,19 @@ It only contains layers whose experts are already in the MoE cache. The
 aggregator keeps an EMA with a 50 000 token half-life. A layer that beats its
 incumbent by 15% for three windows becomes a proposal. The proposal is applied
 by restarting the server when it is idle, because `-ot` is fixed at load.
+`tierwise profile learn` folds one `MCT1` window into that EMA and writes
+the idle proposal. It does not export a heatmap and it does not call
+`tierwise repack`.
+
+**Planned (next up).** A live opt-in `--learn` pass would track a real harness
+(Hermes, or a custom coding and tool workflow) until the EMA settles, export
+the converged per-layer map, and pack it with the caller's
+`--vram-budget-mib`. Default inference would then load that GGUF with
+tracking off. A portable profile of tens of kilobytes would carry a model
+fingerprint, a workflow label, and normalized per-layer frequencies, and
+would contain no weights and no prompt text. The same base GGUF could apply
+it directly, or use it as a warm start for another learn pass. `--learn` is
+not a flag. The specification is [ROADMAP.md](../ROADMAP.md#next-up-planned-not-shipped).
 
 ## One server
 
@@ -115,11 +128,18 @@ start a process. A live spill check watches free VRAM and AMD GTT
 response in code is to demote the coldest layer on that device back to CPU
 and restart at idle. That live loop has not been run on the target GPUs.
 
-## What the alpha does not do
+## What is still open
 
-- It does not repack a GGUF into hot and cold expert tensors.
-- It does not seed the MoE cache (`LLAMA_MOE_CACHE_SEED` does not exist).
-- It does not add a second engine for Phase 2 (more R9700s or 3090s).
-- It does not report a measured tokens/s. The bench harness writes commands
-  and cost-model microseconds, and it copies `avg_ts` only from a llama-bench
-  JSON file you already have.
+`tierwise repack` writes the hot prefix and `.weight.cold` tail. `--moe-cache-seed`
+and `LLAMA_MOE_CACHE_SEED` preload the MoE cache. Both are in this tree.
+[docs/HEATMAPS.md](HEATMAPS.md) and [docs/concentration.md](concentration.md)
+describe them.
+
+- Opt-in `--learn` on a live session, an export of that EMA into
+  `tierwise repack --vram-budget-mib`, and a portable routing profile are
+  planned in [ROADMAP.md](../ROADMAP.md#next-up-planned-not-shipped).
+  `tierwise profile learn` is the offline EMA window.
+- A second engine for more R9700s or 3090s is not in this tree.
+- Planner timings stay cost-model microseconds. Measured tokens/s are the
+  laptop logs in `docs/results/` and `benchmarks/runs/`. The bench copies
+  `avg_ts` only from a llama-bench JSON you already have.

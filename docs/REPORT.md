@@ -419,6 +419,16 @@ tokens and proposes a replan when a candidate beats the incumbent by more than
 15% for 3 windows. Applying a new `-ot` map still means reloading the process.
 `POST /moe-cache/seed` and `SIGUSR1` only re-seed the cache.
 
+That EMA is one trace window. `tierwise profile learn` does not follow a live
+harness, and it does not write the file `tierwise repack` reads. The planned
+session loop and the portable profile are in
+[ROADMAP.md](../ROADMAP.md#next-up-planned-not-shipped). Opt-in `--learn` would
+track day-to-day sessions, export the converged map into the caller's
+`--vram-budget-mib`, and leave tracking off for default inference. The
+portable file would hold a model fingerprint, a workflow label, and normalized
+per-layer frequencies, with no weights and no prompt text. Neither piece is a
+command in this tree.
+
 With several agents at once, the union of hot sets grows. Profile at the
 concurrency you actually serve.
 
@@ -483,7 +493,7 @@ later point it at a running server. Spill handling calls `demote_coldest`.
 | M2 Specs and calibration | Spec table is in the repo. Calibration runs the tools if they exist and records a warning if they do not. |
 | M3 Planner | Implemented, including GGUF inspect and a dry-run memory check against free VRAM minus a 1024 MiB or 8% margin. |
 | M4 Profiles | Concentration metrics, task-profile import, and prompt packs for physics and code are in the tree. They have not been run against a real imatrix. |
-| M5 Learning | EMA and hysteresis are implemented. The cache-seed patch shipped in 0.2.0a1. A live idle restart has not been done. |
+| M5 Learning | EMA and hysteresis are implemented for one trace window. The cache-seed patch shipped in 0.2.0a1. A live idle restart has not been done. Exporting that EMA into a VRAM-budget repack, and a shareable routing profile, are planned in `ROADMAP.md` and are not in this tree. |
 | M6 Gate | Not started. The design asked for tg/pp at 1, 4, and 8 slots against an all-4080 baseline, and for cost-model error under 20% before unattended use. There are no measured tokens/s in this repo. |
 
 ### 4.8 Phase 2 scope
@@ -1115,7 +1125,10 @@ Skewed layers should be on `CPU` with a non-zero `--moe-cache-mib`. Spread
 layers should be on GPUs. If you also have a code prompt file, build
 `code-profile.json` the same way and compare the top experts before you build
 profile switching. Overlap of the hottest 20% is the design note's check; the
-repo does not compute that overlap for you yet.
+repo does not compute that overlap for you yet. A portable profile another
+machine could apply to its own `--vram-budget-mib`, with no weights and no
+prompt text, is specified in
+[ROADMAP.md](../ROADMAP.md#next-up-planned-not-shipped). It is not this local JSON.
 
 For a trace from a running server instead of imatrix:
 
