@@ -7,19 +7,22 @@ patch series, pinned to llama.cpp release `b13104`
 (`60caf033b86575d49e4f8455c4f793d60fab9217`),
 that the planner can use. The full write-up is [docs/REPORT.md](docs/REPORT.md).
 Where things stand is [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+The roadmap is [ROADMAP.md](ROADMAP.md).
+The technical whitepaper is [docs/WHITEPAPER.md](docs/WHITEPAPER.md).
+It keeps measured laptop tokens/s, cost-model microseconds, and the
+unbenchmarked EPYC + R9700 target in separate labels.
 See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md),
 [CHANGELOG.md](CHANGELOG.md), [REPRODUCIBILITY.md](REPRODUCIBILITY.md),
 and the file map [INDEX.md](INDEX.md).
 The verified RTX 3060 Laptop 3-way numbers are in
 [docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md).
-The later five-domain run (same laptop, `main` with PR #15) is the
-**[Interactive 5-Domain Benchmark Report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/)**.
-The same page, fully offline, is
+The live interactive 7-domain benchmark page for the 2026-12-10 run
+(AA suite, repacked mode, and the 1 Hz GPU log) is
 [docs/benchmark-report.html](docs/benchmark-report.html)
-(open that file directly from the repo; it does not need a network).
-The technical whitepaper is [docs/WHITEPAPER.md](docs/WHITEPAPER.md).
-It keeps measured laptop tokens/s, cost-model microseconds, and the
-unbenchmarked EPYC + R9700 target in separate labels.
+(open that file directly; it does not need a network).
+The numbers on that page are summarized in [ROADMAP.md](ROADMAP.md).
+The hosted page from the earlier bench remains
+[the interactive 5-domain report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).
 
 The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI
 PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of

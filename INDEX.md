@@ -94,7 +94,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`scripts/windows/fetch-models.ps1`](scripts/windows/fetch-models.ps1) — resume GGUF downloads and check byte lengths in `models.json`.
 - [`scripts/windows/models.json`](scripts/windows/models.json) — OLMoE Q4 and Qwen3-30B-A3B Q4/Q5 lengths and hashes.
 - [`scripts/windows/bench.ps1`](scripts/windows/bench.ps1) — stock vs baseline-moe vs tuned; `-Prompts`, `-Heatmap`, `-SkipHeatmap`, resumable `-Force`, per-domain heatmap capture, 1 Hz GPU telemetry (`-NoTelemetry` to skip). `-PublishResults` publishes the run; otherwise an interactive shell asks first. `-NoPublishPrompt` skips that question.
-- [`scripts/windows/publish-results.ps1`](scripts/windows/publish-results.ps1) — copy safe bench artifacts into `benchmarks/runs/<run-id>/`, commit on `results/<run-id>`, push, and open a pull request. `-DryRun` prints the plan. `-PushToMain` is the only way onto `main`. `-Yes` skips the confirmation.
+- [`scripts/windows/publish-results.ps1`](scripts/windows/publish-results.ps1) — copy safe bench artifacts into `benchmarks/runs/<run-id>/`, commit on `results/<run-id>`, push, and open a pull request. `-DryRun` prints the plan. `-PushToMain` is the only way onto `main`. `-Yes` skips the confirmation. A zip install with no `.git` under `$Root\repo` clones `-RepoUrl` into `$Root\git-repo` and fast-forwards `main` before branching.
 - [`scripts/windows/prompts.ps1`](scripts/windows/prompts.ps1) — `Get-TierwisePromptCatalog`, `Resolve-TierwisePromptSet` (`all` or a comma list).
 - [`scripts/windows/calibrate.ps1`](scripts/windows/calibrate.ps1) — flag sweep into `results\profiles.json`.
 - [`scripts/windows/build-patched.ps1`](scripts/windows/build-patched.ps1) — optional CUDA build of the pinned llama.cpp; refuses to download a compiler.
@@ -110,6 +110,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`patches/llama.cpp/0002-fail-loud-on-gpu-host-or-gtt-fallback.patch`](patches/llama.cpp/0002-fail-loud-on-gpu-host-or-gtt-fallback.patch) — `GGML_GPU_HOST_FALLBACK`, `LLAMA_GPU_NO_HOST_FALLBACK`.
 - [`patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch`](patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch) — Qwen3-MoE hot prefix and `.weight.cold`.
 - [`patches/llama.cpp/0004-moe-cache-seed-and-runtime-reseed.patch`](patches/llama.cpp/0004-moe-cache-seed-and-runtime-reseed.patch) — seed preload, `POST /moe-cache/seed`, `SIGUSR1`.
+- [`patches/llama.cpp/0005-qwen4exp-hot-cold-expert-tensors.patch`](patches/llama.cpp/0005-qwen4exp-hot-cold-expert-tensors.patch) — Qwen4-MoE (`qwen4exp`) hot prefix and `.weight.cold`.
 - [`patches/llama.cpp/README.md`](patches/llama.cpp/README.md) — how to apply the series.
 - [`scripts/apply_llama_patches.sh`](scripts/apply_llama_patches.sh) — `git apply` the series, or `--check`.
 
@@ -123,7 +124,8 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — what is verified in source.
 - [`docs/REPORT.md`](docs/REPORT.md) — full design write-up.
 - [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) — sourced technical whitepaper.
-- [`docs/benchmark-report.html`](docs/benchmark-report.html) — offline interactive five-domain benchmark. Open the file directly; it does not need a network.
+- [`ROADMAP.md`](ROADMAP.md) — public roadmap. Measured laptop numbers, in-progress work, the unbenchmarked EPYC target, and research are separate labels.
+- [`docs/benchmark-report.html`](docs/benchmark-report.html) — offline interactive report for the 2026-12-10 seven-domain run. Open the file directly; it does not need a network.
 - [`docs/results/2026-12-09-laptop-3060.md`](docs/results/2026-12-09-laptop-3060.md) — first owner paste; not a planner input.
 - [`docs/results/2026-12-09-laptop-3060-3way.md`](docs/results/2026-12-09-laptop-3060-3way.md) — pre-fix 512-token 3-way paste.
 - [`docs/results/2026-12-09-laptop-3060-3way-fixed.md`](docs/results/2026-12-09-laptop-3060-3way-fixed.md) — verified post-fix laptop numbers.

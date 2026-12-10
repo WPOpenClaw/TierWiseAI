@@ -118,21 +118,32 @@ def main(argv: list[str] | None = None) -> int:
     repack.add_argument("--model", type=Path, required=True)
     repack.add_argument("--profile", type=Path, required=True)
     repack.add_argument("-o", "--output", type=Path, required=True)
-    repack.add_argument("--hot-coverage", type=float, default=0.80)
+    repack.add_argument(
+        "--hot-coverage",
+        type=float,
+        default=None,
+        help=(
+            "fraction of expert hits to keep hot on each layer (default 0.80). "
+            "Mutually exclusive with --vram-budget-mib."
+        ),
+    )
     repack.add_argument(
         "--vram-budget-mib",
         type=float,
         default=None,
         help=(
-            "opt-in GPU budget. Non-expert weights, --vram-reserve-mib, and the draft "
-            "reservation are subtracted before hot experts are packed"
+            "pack the hottest experts into this many MiB, after --vram-reserve-mib "
+            "and any draft reservation. Mutually exclusive with --hot-coverage."
         ),
     )
     repack.add_argument(
         "--vram-reserve-mib",
         type=float,
-        default=0.0,
-        help="MiB held back for target KV and scratch. Used with --vram-budget-mib",
+        default=768,
+        help=(
+            "MiB held back for the KV cache and CUDA graph scratch (default 768). "
+            "Counted in the VRAM budget and in estimated_gpu_mib."
+        ),
     )
     repack.add_argument(
         "--draft-model",
@@ -595,12 +606,18 @@ def _cmd_repack(args: argparse.Namespace) -> int:
 
     if args.draft_model is not None and args.draft_vram_mib is not None:
         raise UserFacingError(_DRAFT_EXCLUSIVE)
+    if args.vram_budget_mib is not None and args.hot_coverage is not None:
+        raise UserFacingError(
+            "--vram-budget-mib and --hot-coverage are mutually exclusive. "
+            "Pass --vram-budget-mib to pack experts into a VRAM budget."
+        )
+    hot_coverage = 0.80 if args.hot_coverage is None else args.hot_coverage
     profile = load_profile(args.profile)
     report = repack_gguf(
         args.model,
         args.output,
         profile,
-        hot_coverage=args.hot_coverage,
+        hot_coverage=hot_coverage,
         vram_budget_mib=args.vram_budget_mib,
         vram_reserve_mib=args.vram_reserve_mib,
         draft_model=args.draft_model,

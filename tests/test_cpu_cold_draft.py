@@ -157,6 +157,7 @@ def test_vram_budget_reserves_draft_before_hot_experts(tmp_path):
         profile,
         hot_coverage=0.99,
         vram_budget_mib=tight,
+        vram_reserve_mib=0,
         draft_model=src,
     )
     assert named_report["draft_model"] == "src.gguf"
@@ -176,12 +177,13 @@ def test_budget_too_small_for_one_hot_expert_is_refused(tmp_path):
     per = next(iter(layout["expert_bytes_by_layer"].values())) // 4
     # One byte short of a legal hot prefix, after the draft reservation.
     budget_bytes = layout["non_expert_gpu_bytes"] + 2048 + per - 1
-    with pytest.raises(RepackError, match="host fallback"):
+    with pytest.raises(RepackError, match="cannot fit one hot expert"):
         repack_gguf(
             src,
             tmp_path / "out.gguf",
             Profile("t", "test", {0: [1.0, 9.0, 1.0, 1.0]}),
             vram_budget_mib=budget_bytes / MIB,
+            vram_reserve_mib=0,
             draft_vram_mib=2048 / MIB,
         )
 

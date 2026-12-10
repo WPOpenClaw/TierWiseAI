@@ -31,7 +31,15 @@ def test_pin_and_series_exist():
         "0002-fail-loud-on-gpu-host-or-gtt-fallback.patch",
         "0003-qwen3moe-hot-cold-expert-tensors.patch",
         "0004-moe-cache-seed-and-runtime-reseed.patch",
+        "0005-qwen4exp-hot-cold-expert-tensors.patch",
     ]
+    qwen4 = (PATCHES / "0005-qwen4exp-hot-cold-expert-tensors.patch").read_text(encoding="utf-8")
+    assert "src/models/qwen4exp.cpp" in qwen4
+    assert "ffn_gate_exps_cold" in qwen4
+    assert "ffn_up_exps_cold" in qwen4
+    assert "ffn_down_exps_cold" in qwen4
+    assert 'gguf_find_tensor(ml.metadata, gate_name.c_str())' in qwen4
+    assert "weight.cold" in qwen4
     # b13104 is 36 lines above the old hunk locations in llama-moe-cache.cpp.
     seed = (PATCHES / "0004-moe-cache-seed-and-runtime-reseed.patch").read_text(encoding="utf-8")
     assert "@@ -867,6 +869,24 @@ struct moe_cache_pins {" in seed

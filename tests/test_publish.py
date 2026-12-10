@@ -8,11 +8,11 @@ from tierwiseai.cli import main as cli_main
 from tierwiseai.publish import (
     MAX_PUBLISH_BYTES,
     PublishError,
+    _records_from_disk,
     gpu_slug,
     main,
     publish_run,
     rejection_reason,
-    _records_from_disk,
     render_runs_index,
     run_folder_name,
     run_gpu_slug,
@@ -235,7 +235,8 @@ def test_cli_dry_run_and_missing_results(tmp_path: Path, capsys):
     assert main(["--results", str(empty), "--repo", str(repo)]) == 2
 
 
-def test_checked_in_index_matches_the_runs_on_disk():
+def test_checked_in_index_matches_the_renderer():
+    assert "No runs published yet." in render_runs_index([])
     runs = ROOT / "benchmarks" / "runs"
     text = (runs / "README.md").read_text(encoding="utf-8")
     assert text == render_runs_index(_records_from_disk(runs))
@@ -249,6 +250,14 @@ def test_publish_scripts_are_opt_in_and_powershell_51():
     assert banned.search(bench) is None
     assert "E:\\TierWise" in publish
     assert "-RepoDir" in publish
+    assert "-RepoUrl" in publish
+    assert "https://github.com/WPOpenClaw/TierWiseAI.git" in publish
+    assert 'Join-Path $Root "git-repo"' in publish
+    assert "git clone" in publish
+    assert "git fetch origin" in publish
+    assert "git checkout main" in publish
+    assert "git pull --ff-only origin main" in publish
+    assert "is not a git checkout" in publish
     assert "-ResultsDir" in publish
     assert "-DryRun" in publish
     assert "-PushToMain" in publish

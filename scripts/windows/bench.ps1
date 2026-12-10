@@ -10,9 +10,9 @@
 #   -SkipHeatmap   do not run the per-domain capture pass
 #   -SkipRepack    do not build or time a hot/cold GGUF
 #   -RepackHotCoverage 0.80   first coverage; steps down 0.80, 0.75, 0.70, 0.65
+#   -RepackVramBudgetMiB 6144   pack experts into this VRAM budget; overrides -RepackHotCoverage
 #   -KeepRepacked  leave the temporary repacked GGUF on disk
-#   -RepackVramBudgetMiB 6144   opt-in. Reserves the draft model before hot experts
-#   -DraftModel D:\draft.gguf   extra repacked-draft mode when the runner lists -md
+#   -DraftModel D:\draft.gguf   extra repacked-draft mode; reserved inside -RepackVramBudgetMiB
 #   -DraftMax 4   speculative tokens verified per batch. Default 4 when -DraftModel is set
 #   -NoTelemetry   do not start the 1 Hz nvidia-smi logger
 #   -PublishResults   copy the run into the git repo and push a results branch
@@ -361,11 +361,44 @@ function Clear-RepackedGguf {
     }
 }
 
+function Add-PleShardArgument {
+    param([string]$SourceModel, [System.Collections.Generic.List[string]]$Argv)
+    # llama.cpp --ple (alias --shard) loads a PLE-only sibling. Numbered
+    # discovery looks beside a file named <prefix>-00001-of-000NN.gguf.
+    # The repacked output is not that name, so pass the sibling explicitly.
+    # Append onto the list. Returning an array from a function nests it.
+    if ([string]::IsNullOrWhiteSpace($SourceModel)) { return }
+    $name = Split-Path -Path $SourceModel -Leaf
+    $match = [regex]::Match($name, '^(?<prefix>.*)-(?<idx>\d{5})-of-(?<count>\d{5})\.gguf$')
+    if (-not $match.Success) { return }
+    $idx = [int]$match.Groups['idx'].Value
+    $count = [int]$match.Groups['count'].Value
+    if ($idx -ne 1 -or $count -lt 2) { return }
+    $dir = Split-Path -Path $SourceModel -Parent
+    if ([string]::IsNullOrWhiteSpace($dir)) { $dir = "." }
+    $prefix = [string]$match.Groups['prefix'].Value
+    $countText = $count.ToString("00000")
+    $shards = New-Object System.Collections.Generic.List[string]
+    for ($n = 2; $n -le $count; $n++) {
+        $shardName = "{0}-{1}-of-{2}.gguf" -f $prefix, $n.ToString("00000"), $countText
+        $shardPath = Join-Path $dir $shardName
+        if (Test-Path -LiteralPath $shardPath) {
+            [void]$shards.Add($shardPath)
+        }
+    }
+    if ($shards.Count -eq 0) { return }
+    [void]$Argv.Add("--ple")
+    [void]$Argv.Add(($shards -join ","))
+}
+
 function Get-RepackArgv {
-    param([string]$Exe, [string]$Model, [string]$PromptFile)
-    $argv = @(
-        $Exe,
-        "-m", $Model,
+    param([string]$Exe, [string]$Model, [string]$PromptFile, [string]$SourceModel)
+    $argv = New-Object System.Collections.Generic.List[string]
+    [void]$argv.Add($Exe)
+    [void]$argv.Add("-m")
+    [void]$argv.Add($Model)
+    Add-PleShardArgument -SourceModel $SourceModel -Argv $argv
+    foreach ($part in @(
         "-ngl", "99",
         "--fit", "off",
         "--load-mode", "none",
@@ -376,8 +409,10 @@ function Get-RepackArgv {
         "--no-conversation",
         "--single-turn",
         "-f", $PromptFile
-    )
-    return ,$argv
+    )) {
+        [void]$argv.Add([string]$part)
+    }
+    return ,$argv.ToArray()
 }
 
 function Get-DraftInvocation {
@@ -867,7 +902,6 @@ if ($Heatmap) {
 if ($SkipRepack) {
     $notes += "Repacked mode skipped (-SkipRepack)."
 } else {
-    $notes += "Repacked mode runs after heatmap capture. It requires patched_capabilities.hot_cold_tensors and architecture qwen3moe (Patch 0003). olmoe and other architectures are skipped with a reason. Coverage starts at $RepackHotCoverage and steps down through 0.80, 0.75, 0.70, 0.65 when the load reports GGML_GPU_HOST_FALLBACK, failed to allocate, or out of memory. LLAMA_GPU_NO_HOST_FALLBACK=1 is set only for these runs."
     $DraftActive = $false
     $DraftExtra = @()
     $ReserveDraft = $false
@@ -899,16 +933,32 @@ if ($SkipRepack) {
             }
         }
     }
+    $budgetMode = -not [string]::IsNullOrWhiteSpace($RepackVramBudgetMiB)
+    if ($budgetMode) {
+        $notes += "Repacked mode runs after heatmap capture. It requires patched_capabilities.hot_cold_tensors and architecture qwen3moe (Patch 0003) or qwen4exp (Patch 0005). olmoe and other architectures are skipped with a reason. -RepackVramBudgetMiB $RepackVramBudgetMiB overrides -RepackHotCoverage and packs experts into that budget, including the KV and CUDA reserve. A draft model passed with -DraftModel is reserved before hot experts. A split GGUF whose sibling shard is beside the source is passed with --ple. LLAMA_GPU_NO_HOST_FALLBACK=1 is set only for these runs."
+    } else {
+        $notes += "Repacked mode runs after heatmap capture. It requires patched_capabilities.hot_cold_tensors and architecture qwen3moe (Patch 0003) or qwen4exp (Patch 0005). olmoe and other architectures are skipped with a reason. Coverage starts at $RepackHotCoverage and steps down through 0.80, 0.75, 0.70, 0.65 when the load reports GGML_GPU_HOST_FALLBACK, failed to allocate, or out of memory. LLAMA_GPU_NO_HOST_FALLBACK=1 is set only for these runs."
+    }
     if ($SkipHeatmap -or -not $captureRan) {
         $notes += "Repacked mode needs a per-domain MCT1 trace from heatmap capture. This run did not capture one, so repacked rows are skipped unless a trace is already on disk."
     }
-    $ladderPath = Join-Path $results "repack-ladder.json"
-    & $py -m tierwiseai.windows_bench coverage-ladder --start $RepackHotCoverage --out $ladderPath
-    if ($LASTEXITCODE -ne 0) {
-        $notes += "Repacked mode skipped: -RepackHotCoverage $RepackHotCoverage was rejected."
+    $ladderOk = $false
+    $coverages = @()
+    if ($budgetMode) {
+        $ladderOk = $true
+        $coverages = @("budget")
     } else {
-        $ladderDoc = Read-JsonFile $ladderPath
-        $coverages = @(Expand-JsonValue $ladderDoc.coverages)
+        $ladderPath = Join-Path $results "repack-ladder.json"
+        & $py -m tierwiseai.windows_bench coverage-ladder --start $RepackHotCoverage --out $ladderPath
+        if ($LASTEXITCODE -ne 0) {
+            $notes += "Repacked mode skipped: -RepackHotCoverage $RepackHotCoverage was rejected."
+        } else {
+            $ladderDoc = Read-JsonFile $ladderPath
+            $coverages = @(Expand-JsonValue $ladderDoc.coverages)
+            $ladderOk = $true
+        }
+    }
+    if ($ladderOk) {
         $repackTotal = @($heatmapModels).Count * @($prompts).Count
         $repackIndex = 0
         foreach ($heatModel in $heatmapModels) {
@@ -1065,29 +1115,35 @@ if ($SkipRepack) {
                 try {
                     foreach ($cov in $coverages) {
                         Clear-RepackedGguf -Path $tmpGguf -Always
-                        $covText = Format-InvariantNumber ([double]$cov)
-                        $repackCmd = @(
-                            "-m", "tierwiseai", "repack",
-                            "--model", $modelPath,
-                            "--profile", $profilePath,
-                            "--hot-coverage", $covText,
-                            "--report", $reportPath,
-                            "-o", $tmpGguf
-                        )
-                        if (-not [string]::IsNullOrWhiteSpace($RepackVramBudgetMiB)) {
-                            $repackCmd += @("--vram-budget-mib", ([string]$RepackVramBudgetMiB))
+                        if ($budgetMode) {
+                            $covText = Format-InvariantNumber ([double]$RepackVramBudgetMiB)
+                            $repackCmd = @(
+                                "-m", "tierwiseai", "repack",
+                                "--model", $modelPath,
+                                "--profile", $profilePath,
+                                "--vram-budget-mib", $covText,
+                                "--report", $reportPath,
+                                "-o", $tmpGguf
+                            )
                             if ($ReserveDraft) {
                                 $repackCmd += @("--draft-model", $DraftModel)
                             }
+                            & $py @repackCmd
+                        } else {
+                            $covText = Format-InvariantNumber ([double]$cov)
+                            & $py -m tierwiseai repack --model $modelPath --profile $profilePath --hot-coverage $covText --report $reportPath -o $tmpGguf
                         }
-                        & $py @repackCmd
                         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tmpGguf)) {
                             $hardError = $true
-                            $notes += ("{0} {1} repack failed at coverage {2}." -f $modelName, $prompt.Name, $covText)
+                            if ($budgetMode) {
+                                $notes += ("{0} {1} repack failed at VRAM budget {2} MiB." -f $modelName, $prompt.Name, $covText)
+                            } else {
+                                $notes += ("{0} {1} repack failed at coverage {2}." -f $modelName, $prompt.Name, $covText)
+                            }
                             break
                         }
                         $report = Read-JsonFile $reportPath
-                        $argvKept = Get-RepackArgv -Exe $runner -Model $tmpGguf -PromptFile $prompt.File
+                        $argvKept = Get-RepackArgv -Exe $runner -Model $tmpGguf -PromptFile $prompt.File -SourceModel $modelPath
                         $quoted = @()
                         foreach ($part in $argvKept) { $quoted += (Format-ProcessArgument ([string]$part)) }
                         $commandText = $quoted -join " "
@@ -1114,7 +1170,11 @@ if ($SkipRepack) {
                             break
                         }
                         if ($sample.allocation_failed) {
-                            $notes += ("{0} {1} coverage {2} did not fit without host fallback. Stepping down." -f $modelName, $prompt.Name, $covText)
+                            if ($budgetMode) {
+                                $notes += ("{0} {1} VRAM budget {2} MiB did not fit without host fallback." -f $modelName, $prompt.Name, $covText)
+                            } else {
+                                $notes += ("{0} {1} coverage {2} did not fit without host fallback. Stepping down." -f $modelName, $prompt.Name, $covText)
+                            }
                             continue
                         }
                         if ($null -ne $measured.Exit -and [string]$measured.Exit -ne "0") {
@@ -1124,7 +1184,11 @@ if ($SkipRepack) {
                             break
                         }
                         $fit = $true
-                        $usedCoverage = [double]$cov
+                        if ($budgetMode -and $null -ne $report.effective_hot_coverage) {
+                            $usedCoverage = [double]$report.effective_hot_coverage
+                        } else {
+                            $usedCoverage = [double]$cov
+                        }
                         if ($null -ne $report.n_hot_total) { $nHot = $report.n_hot_total }
                         if ($null -ne $report.n_experts_total) { $nExp = $report.n_experts_total }
                         if ($sample.host_fallback_seen) { $anyFallback = $true }
