@@ -5,18 +5,27 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\publish-results.ps1 -Root E:\TierWise
 #
 # -Root        install root (default E:\TierWise)
-# -RepoDir     git checkout (default $Root\repo)
+# -RepoDir     git checkout. Default: $Root\repo when that directory has .git,
+#              otherwise $Root\git-repo (cloned on demand for a zip install)
+# -RepoUrl     clone URL for $Root\git-repo (default https://github.com/WPOpenClaw/TierWiseAI.git)
 # -ResultsDir  bench output (default $Root\results)
 # -DryRun      print the run id and file list; do not copy, commit, or push
 # -PushToMain  commit on main and push origin/main. Default is branch results/<run-id>
 # -Yes         do not ask for confirmation
+#
+# update.ps1 unpacks a GitHub zip into $Root\repo, so that folder has no .git.
+# When -RepoDir is omitted and $Root\repo is not a checkout, publishing uses
+# $Root\git-repo: clone -RepoUrl if needed, or fast-forward main if it is
+# already a clone, then branch results/<run-id> from that main.
 param()
 $Root = "E:\TierWise"
 $RepoDir = ""
+$RepoUrl = "https://github.com/WPOpenClaw/TierWiseAI.git"
 $ResultsDir = ""
 $DryRun = $false
 $PushToMain = $false
 $Yes = $false
+$RepoDirPassed = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" {
@@ -26,6 +35,12 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-RepoDir" {
             if (($i + 1) -ge $args.Count) { throw "Missing value for -RepoDir" }
             $RepoDir = [string]$args[++$i]
+            $RepoDirPassed = $true
+        }
+        "-RepoUrl" {
+            if (($i + 1) -ge $args.Count) { throw "Missing value for -RepoUrl" }
+            $RepoUrl = [string]$args[++$i]
+            if ([string]::IsNullOrWhiteSpace($RepoUrl)) { throw "Missing value for -RepoUrl" }
         }
         "-ResultsDir" {
             if (($i + 1) -ge $args.Count) { throw "Missing value for -ResultsDir" }
@@ -47,6 +62,22 @@ if ($PSVersionTable.PSEdition -eq "Desktop" -or $PSVersionTable.Platform -eq "Wi
 
 if ([string]::IsNullOrWhiteSpace($RepoDir)) { $RepoDir = Join-Path $Root "repo" }
 if ([string]::IsNullOrWhiteSpace($ResultsDir)) { $ResultsDir = Join-Path $Root "results" }
+if ([string]::IsNullOrWhiteSpace($RepoUrl)) { $RepoUrl = "https://github.com/WPOpenClaw/TierWiseAI.git" }
+
+# Zip installs have no .git. An omitted -RepoDir then publishes from $Root\git-repo.
+# An explicit -RepoDir that is not a checkout is still an error.
+$UseManagedClone = $false
+$ManagedCloneExisted = $false
+if ($RepoDirPassed) {
+    if (-not (Test-Path -LiteralPath (Join-Path $RepoDir ".git"))) {
+        $managedHint = Join-Path $Root "git-repo"
+        throw "$RepoDir is not a git checkout. Omit -RepoDir to clone into $managedHint, or pass -RepoDir pointing at an existing clone."
+    }
+} elseif (-not (Test-Path -LiteralPath (Join-Path $RepoDir ".git"))) {
+    $UseManagedClone = $true
+    $RepoDir = Join-Path $Root "git-repo"
+    $ManagedCloneExisted = Test-Path -LiteralPath (Join-Path $RepoDir ".git")
+}
 
 function Get-TierwisePython {
     param([string]$RootDir)
@@ -140,6 +171,96 @@ function Test-InputInteractive {
     return $true
 }
 
+function Get-GitOriginUrl {
+    param([string]$Repo)
+    $found = ""
+    $lines = @(& git -C $Repo remote get-url origin)
+    if ($LASTEXITCODE -ne 0) { return "" }
+    foreach ($line in @($lines)) {
+        if ($null -eq $line) { continue }
+        $text = ([string]$line).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($text)) {
+            $found = $text
+            break
+        }
+    }
+    return $found
+}
+
+function Get-GitHeadName {
+    param([string]$Repo)
+    $name = ""
+    $lines = @(& git -C $Repo rev-parse --abbrev-ref HEAD)
+    if ($LASTEXITCODE -ne 0) { return "" }
+    foreach ($line in @($lines)) {
+        if ($null -eq $line) { continue }
+        $text = ([string]$line).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($text)) {
+            $name = $text
+            break
+        }
+    }
+    return $name
+}
+
+function Get-GitHeadSha {
+    param([string]$Repo)
+    $sha = ""
+    $lines = @(& git -C $Repo rev-parse HEAD)
+    if ($LASTEXITCODE -ne 0) { return "" }
+    foreach ($line in @($lines)) {
+        if ($null -eq $line) { continue }
+        $text = ([string]$line).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($text)) {
+            $sha = $text
+            break
+        }
+    }
+    return $sha
+}
+
+function Sync-TierwiseManagedMain {
+    param([string]$Repo)
+    # Branch results/<run-id> from the latest origin/main. Refuse tracked edits
+    # outside benchmarks/runs/ before fetch so the fast-forward cannot carry them.
+    $unrelated = Get-UnrelatedGitChange -Repo $Repo
+    if ($null -eq $unrelated) { $unrelated = @() }
+    if ($unrelated -isnot [System.Array]) { $unrelated = @($unrelated) }
+    if ($unrelated.Count -gt 0) {
+        Write-Host "Unrelated git changes outside benchmarks/runs. Publish aborted so those files are not committed:"
+        foreach ($badPath in $unrelated) {
+            Write-Host ("  {0}" -f $badPath)
+        }
+        throw "Publish aborted because tracked files outside benchmarks/runs are modified or staged."
+    }
+    $before = Get-GitHeadName -Repo $Repo
+    $beforeSha = Get-GitHeadSha -Repo $Repo
+    if ([string]::IsNullOrWhiteSpace($before) -or [string]::IsNullOrWhiteSpace($beforeSha)) {
+        throw "Could not read the current git HEAD in $Repo."
+    }
+    Write-Host ("Fetching origin and fast-forwarding main in {0}" -f $Repo)
+    & git -C $Repo fetch origin
+    if ($LASTEXITCODE -ne 0) { throw "git fetch origin failed with exit $LASTEXITCODE" }
+    & git -C $Repo checkout main
+    if ($LASTEXITCODE -ne 0) { throw "git checkout main failed with exit $LASTEXITCODE" }
+    & git -C $Repo pull --ff-only origin main
+    if ($LASTEXITCODE -ne 0) {
+        $pullCode = $LASTEXITCODE
+        $restored = $true
+        if ($before -eq "HEAD") {
+            & git -C $Repo checkout --detach $beforeSha
+            if ($LASTEXITCODE -ne 0) { $restored = $false }
+        } elseif ($before -ne "main") {
+            & git -C $Repo checkout $before
+            if ($LASTEXITCODE -ne 0) { $restored = $false }
+        }
+        if (-not $restored) {
+            throw "git pull --ff-only origin main failed with exit $pullCode, and the checkout could not return to $before."
+        }
+        throw "git pull --ff-only origin main failed with exit $pullCode"
+    }
+}
+
 $py = Get-TierwisePython -RootDir $Root
 if ([string]::IsNullOrWhiteSpace($py)) {
     throw "Python was not found. Expected $Root\venv\Scripts\python.exe."
@@ -147,6 +268,13 @@ if ([string]::IsNullOrWhiteSpace($py)) {
 
 $publishArgs = @("-m", "tierwiseai.publish", "--results", $ResultsDir, "--repo", $RepoDir)
 if ($DryRun) {
+    if ($UseManagedClone) {
+        if ($ManagedCloneExisted) {
+            Write-Host ("Dry run: would fetch origin and fast-forward main in {0}." -f $RepoDir)
+        } else {
+            Write-Host ("Dry run: would clone {0} into {1}." -f $RepoUrl, $RepoDir)
+        }
+    }
     $dryArgs = @($publishArgs) + @("--dry-run")
     $dryId = Get-PublishRunId -Python $py -PythonArgs $dryArgs
     Write-Host "Dry run only. No files were copied and no git commands were run."
@@ -162,34 +290,39 @@ $gitCmd = Get-Command git -ErrorAction SilentlyContinue
 if (-not $gitCmd) {
     throw "git was not found on PATH. Install Git for Windows, then run publish-results.ps1 again."
 }
-if (-not (Test-Path -LiteralPath (Join-Path $RepoDir ".git"))) {
-    throw "$RepoDir is not a git checkout. Clone the repo and pass -RepoDir, or run this from a git clone."
+if ($UseManagedClone -and -not $ManagedCloneExisted -and (Test-Path -LiteralPath $RepoDir)) {
+    if (Test-Path -LiteralPath $RepoDir -PathType Leaf) {
+        throw "$RepoDir exists and is not a directory. Remove it, or pass -RepoDir pointing at a clone."
+    }
+    $existingEntries = @(Get-ChildItem -Force -LiteralPath $RepoDir -ErrorAction SilentlyContinue)
+    if ($existingEntries.Count -gt 0) {
+        throw "$RepoDir exists but is not a git checkout. Remove it, or pass -RepoDir pointing at a clone."
+    }
 }
 
-$originLines = @(& git -C $RepoDir remote get-url origin)
-if ($LASTEXITCODE -ne 0) {
-    throw "No git remote named origin. Add one, then run publish-results.ps1 again."
-}
 $originUrl = ""
-foreach ($originLine in @($originLines)) {
-    if ($null -eq $originLine) { continue }
-    $originText = ([string]$originLine).Trim()
-    if (-not [string]::IsNullOrWhiteSpace($originText)) {
-        $originUrl = $originText
-        break
-    }
+$slug = ""
+$checkoutReady = Test-Path -LiteralPath (Join-Path $RepoDir ".git")
+if (-not $UseManagedClone -and -not $checkoutReady) {
+    $managedHint = Join-Path $Root "git-repo"
+    throw "$RepoDir is not a git checkout. Omit -RepoDir to clone into $managedHint, or pass -RepoDir pointing at an existing clone."
 }
-$slug = Get-GitHubSlugFromUrl -Url $originUrl
-
-$unrelated = Get-UnrelatedGitChange -Repo $RepoDir
-if ($null -eq $unrelated) { $unrelated = @() }
-if ($unrelated -isnot [System.Array]) { $unrelated = @($unrelated) }
-if ($unrelated.Count -gt 0) {
-    Write-Host "Unrelated git changes outside benchmarks/runs. Publish aborted so those files are not committed:"
-    foreach ($badPath in $unrelated) {
-        Write-Host ("  {0}" -f $badPath)
+if ($checkoutReady) {
+    $originUrl = Get-GitOriginUrl -Repo $RepoDir
+    if ([string]::IsNullOrWhiteSpace($originUrl)) {
+        throw "No git remote named origin. Add one, then run publish-results.ps1 again."
     }
-    throw "Publish aborted because tracked files outside benchmarks/runs are modified or staged."
+    $slug = Get-GitHubSlugFromUrl -Url $originUrl
+    $unrelated = Get-UnrelatedGitChange -Repo $RepoDir
+    if ($null -eq $unrelated) { $unrelated = @() }
+    if ($unrelated -isnot [System.Array]) { $unrelated = @($unrelated) }
+    if ($unrelated.Count -gt 0) {
+        Write-Host "Unrelated git changes outside benchmarks/runs. Publish aborted so those files are not committed:"
+        foreach ($badPath in $unrelated) {
+            Write-Host ("  {0}" -f $badPath)
+        }
+        throw "Publish aborted because tracked files outside benchmarks/runs are modified or staged."
+    }
 }
 
 $previewArgs = @($publishArgs) + @("--dry-run")
@@ -204,6 +337,26 @@ if (-not $Yes) {
         Write-Host "Publish cancelled."
         return
     }
+}
+
+if ($UseManagedClone -and -not $ManagedCloneExisted) {
+    $cloneParent = Split-Path -Parent $RepoDir
+    if (-not [string]::IsNullOrWhiteSpace($cloneParent) -and -not (Test-Path -LiteralPath $cloneParent)) {
+        New-Item -ItemType Directory -Force -Path $cloneParent | Out-Null
+    }
+    Write-Host ("Cloning {0} into {1}" -f $RepoUrl, $RepoDir)
+    & git clone $RepoUrl $RepoDir
+    if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit $LASTEXITCODE" }
+    & git -C $RepoDir checkout main
+    if ($LASTEXITCODE -ne 0) { throw "git checkout main failed with exit $LASTEXITCODE" }
+    $originUrl = Get-GitOriginUrl -Repo $RepoDir
+    if ([string]::IsNullOrWhiteSpace($originUrl)) {
+        throw "No git remote named origin. Add one, then run publish-results.ps1 again."
+    }
+    $slug = Get-GitHubSlugFromUrl -Url $originUrl
+}
+if ($UseManagedClone -and $ManagedCloneExisted) {
+    Sync-TierwiseManagedMain -Repo $RepoDir
 }
 
 $branch = "results/" + $runId
