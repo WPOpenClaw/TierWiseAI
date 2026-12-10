@@ -139,7 +139,7 @@ Time is not a measurement from this repository. The arithmetic from the byte cou
 1. `tierwise probe` writes `results\hardware.json`. On Windows that uses `nvidia-smi` for the GPU and PowerShell CIM (`Win32_Processor`, `Win32_PhysicalMemory`, `Win32_ComputerSystem`, `Get-PhysicalDisk`, `Win32_LogicalDisk`) for CPU, RAM, and disks. It does not read Linux sysfs, `dmidecode`, or `lscpu`.
 2. Runs `llama-cli --help` and `--list-devices` and records which patch features the binary advertises.
 3. For each GGUF that is present, builds a TierWiseAI plan (empty routing profile, so no invented hot set) and writes two commands:
-   - **stock:** `llama-cli -m ... -ngl 99 --fit on` plus the prompt file.
+   - **stock:** `llama-cli -m ... --fit on` plus the prompt file, with no `-ngl` so the b13104 fitter can choose the layer split.
    - **tuned:** the plan's `llama-server` argv pointed at `llama-cli`, without `--host` and `--port`. Flags the help text does not mention are removed. `-ot` placement and `--fit off` stay.
 4. Runs `src/tierwiseai/prompts/physics.txt` and `code.txt`. `-Prompts all` also runs `agentic_tools`, `sysadmin_devops`, `long_context_rag`, and `writing_general`. The default stays the two short packs.
 5. Samples `nvidia-smi` memory.used while each process runs and keeps the peak. A second, single `nvidia-smi -l 1` process logs power, temperature, fan, SM clock, and utilization to `results\gpu-telemetry.csv` for the whole bench. `-NoTelemetry` skips that logger. The script stops it in a `finally` block so a failed run does not leave `nvidia-smi` running. Laptop fan speed is often `[N/A]` and is left blank.

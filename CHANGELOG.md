@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `stock` in `bench.ps1` now passes `--fit on` without `-ngl 99`. On llama.cpp b13104, `--fit` only adjusts arguments the user left unset, so the old `stock` command printed `failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort` and then tried to allocate every layer on the GPU. On Qwen4-35B-A3B that was a 21.15 GiB `cudaMalloc` on the 6 GiB RTX 3060, and the run exited 1. The default `n_gpu_layers` is `auto`, so omitting `-ngl` lets `--fit on` pick the split. `baseline-moe` (`-ngl 99 --fit off`) and `repacked` are unchanged. `select-cache` reruns a cached `stock` row when its recorded `argv` (or `command`) still contains `-ngl`, `--gpu-layers`, or `--n-gpu-layers`, or when it recorded no argv. `baseline-moe` and `tuned` cache rules are unchanged. Error and timeout rows were already never reused.
+
 Windows laptop kit. No version bump. The Ubuntu target is unchanged.
 
 - CI no longer runs the full suite on a feature-branch push and again when that branch merges. `push` is `main` only, and that run is the Linux `test` job. `pull_request` keeps the jobs whose paths changed. `workflow_dispatch` runs every job. `**.md`, `docs/**`, `benchmarks/runs/**`, `LICENSE*`, and `.gitignore` do not start the workflow. `windows-test` and `powershell` run on a pull request only when `scripts/windows/**`, `src/**`, `tests/**`, `pyproject.toml`, or `.github/workflows/ci.yml` changed. `patch-apply` runs only when `patches/**`, `scripts/apply_llama_patches.sh`, or `.github/workflows/ci.yml` changed. A newer commit on a pull request cancels the run it replaces. `main` does not cancel an in-progress run.
