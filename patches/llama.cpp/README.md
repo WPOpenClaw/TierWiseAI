@@ -54,5 +54,10 @@ See [REPRODUCIBILITY.md](../../REPRODUCIBILITY.md).
 4. `0004` preloads a seed file into the MoE cache, and accepts a new file via
    `POST /moe-cache/seed` or `SIGUSR1`. The next batch updates CRF scores.
    `-ot` placement is not migrated.
+5. `0005` teaches `qwen4exp` to load `blk.N.ffn_{gate,up,down}_exps.weight.cold`
+   the same way `0003` does for Qwen3-MoE. Qwen4-35B-A3B stores separate gate,
+   up, and down expert tensors (`ne[2]` is the expert count, 256 on that
+   model) and calls `build_moe_ffn`, so the hot/cold graph split from `0003`
+   already applies. `0005` is a diff against `b13104` and applies with no offset.
 
 Ideas and licenses are in `THIRD_PARTY_NOTICES.md`. No GPL code is included.

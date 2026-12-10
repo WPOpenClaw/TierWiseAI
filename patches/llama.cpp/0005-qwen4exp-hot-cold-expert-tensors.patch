@@ -1,0 +1,52 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 215b78a..3b833e4 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -305,9 +305,44 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+             return;
+         }
+ 
+-        layer.ffn_gate_inp  = create_tensor(tn(LLM_TENSOR_FFN_GATE_INP,  "weight", il), { n_embd, n_expert }, flags);
+-        layer.ffn_down_exps = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", il), { n_ff_exp, n_embd, n_expert }, flags);
+-        create_tensor_gate_up_exps(layer, il, n_embd, n_ff_exp, n_expert, flags);
++        layer.ffn_gate_inp = create_tensor(tn(LLM_TENSOR_FFN_GATE_INP, "weight", il), { n_embd, n_expert }, flags);
++
++        // TierWiseAI: a repacked GGUF stores the hot prefix in the usual tensors
++        // and the rest in "*.weight.cold". Qwen4-35B-A3B keeps separate
++        // ffn_gate_exps, ffn_up_exps, and ffn_down_exps (ne[2] is the expert
++        // count; 256 on that model). build_moe_ffn, patched in 0003, already
++        // runs the hot and cold halves when those companions are loaded:
++        // weight_before_ffn is only set for llama4, and a null ffn_gate_up_exps
++        // takes the separate gate/up path. An unsplit file still has ne[2] == n_expert.
++        int64_t n_hot = n_expert;
++        if (n_expert > 0) {
++            const std::string gate_name = tn(LLM_TENSOR_FFN_GATE_EXPS, "weight", il).str();
++            const int64_t tid = gguf_find_tensor(ml.metadata, gate_name.c_str());
++            if (tid >= 0) {
++                const int64_t * ne = gguf_get_tensor_ne(ml.metadata, tid);
++                if (ne[2] > 0) {
++                    n_hot = ne[2];
++                }
++            }
++        }
++        if (n_hot <= 0 || n_hot > n_expert) {
++            throw std::runtime_error("qwen4exp: expert tensor expert count is outside 1..n_expert");
++        }
++
++        layer.ffn_down_exps = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", il), { n_ff_exp, n_embd, n_hot }, flags);
++        create_tensor_gate_up_exps(layer, il, n_embd, n_ff_exp, n_hot, flags);
++        if (n_hot < n_expert) {
++            if (hparams.n_expert_groups > 1) {
++                throw std::runtime_error("qwen4exp: hot/cold expert split does not support n_expert_groups > 1");
++            }
++            if (layer.ffn_gate_up_exps != nullptr) {
++                throw std::runtime_error("qwen4exp: hot/cold expert split requires separate ffn_gate_exps and ffn_up_exps tensors");
++            }
++            const int64_t n_cold = n_expert - n_hot;
++            layer.ffn_gate_exps_cold = create_tensor(tn(LLM_TENSOR_FFN_GATE_EXPS, "weight.cold", il), { n_embd,   n_ff_exp, n_cold }, flags);
++            layer.ffn_down_exps_cold = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight.cold", il), { n_ff_exp, n_embd,   n_cold }, flags);
++            layer.ffn_up_exps_cold   = create_tensor(tn(LLM_TENSOR_FFN_UP_EXPS,   "weight.cold", il), { n_embd,   n_ff_exp, n_cold }, flags);
++        }
+ 
+         layer.ffn_gate_inp_shexp = create_tensor(tn(LLM_TENSOR_FFN_GATE_INP_SHEXP, "weight", il), { n_embd }, flags);
+         layer.ffn_gate_shexp     = create_tensor(tn(LLM_TENSOR_FFN_GATE_SHEXP,     "weight", il), { n_embd, n_ff_shexp }, flags);

@@ -72,8 +72,9 @@ _DOMAIN_ROW_FIELDS = (
     "exit_code",
     "efficiency",
 )
-# Patch 0003 implements the hot/cold expert split for this architecture only.
-REPACK_ARCHITECTURES = frozenset({"qwen3moe"})
+# Patch 0003 loads hot/cold experts for qwen3moe. Patch 0005 does the same
+# for qwen4exp. build_moe_ffn already splits separate gate/up/down tensors.
+REPACK_ARCHITECTURES = frozenset({"qwen3moe", "qwen4exp"})
 # Highest zero-fallback coverage is tried first. bench.ps1 steps down this list.
 REPACK_COVERAGE_STEPS = (0.80, 0.75, 0.70, 0.65)
 _MODE_ORDER = {"stock": 0, "baseline-moe": 1, "tuned": 2, "repacked": 3}
@@ -514,8 +515,10 @@ def parse_llama_timings(text: str) -> dict:
 def repack_skip_reason(architecture: str | None, *, hot_cold: bool) -> str | None:
     """None means this model can run the repacked bench. A string is why it cannot.
 
-    Patch 0003 splits hot and cold expert tensors for ``qwen3moe`` only.
-    ``olmoe`` is skipped with an explicit reason so that model does not fail.
+    Patch 0003 splits hot and cold expert tensors for ``qwen3moe``. Patch 0005
+    does the same for ``qwen4exp`` (separate gate/up/down tensors; the shared
+    ``build_moe_ffn`` split already applies). ``olmoe`` is skipped with an
+    explicit reason so that model does not fail.
     """
     if not hot_cold:
         return (

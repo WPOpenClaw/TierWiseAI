@@ -113,6 +113,7 @@ def test_cli_prompt_list_has_no_score_field(capsys, tmp_path: Path):
 def test_repack_gate_skips_olmoe_and_steps_coverage(tmp_path: Path, capsys):
     assert repack_skip_reason("olmoe", hot_cold=True).startswith("olmoe does not support Patch 0003")
     assert repack_skip_reason("qwen3moe", hot_cold=True) is None
+    assert repack_skip_reason("qwen4exp", hot_cold=True) is None
     assert "hot_cold_tensors" in repack_skip_reason("qwen3moe", hot_cold=False)
     assert "does not support Patch 0003" in repack_skip_reason("qwen2moe", hot_cold=True)
     assert coverage_ladder(0.80) == [0.80, 0.75, 0.70, 0.65]

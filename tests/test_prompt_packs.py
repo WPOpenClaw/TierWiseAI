@@ -88,6 +88,9 @@ def test_powershell_catalog_matches_python_packs():
     assert "-KeepRepacked" in bench
     assert "-RepackHotCoverage" in bench
     assert '$RepackHotCoverage = "0.80"' in bench
+    assert "-RepackVramBudgetMiB" in bench
+    assert '$RepackVramBudgetMiB = ""' in bench
+    assert "--vram-budget-mib" in bench
     assert "LLAMA_GPU_NO_HOST_FALLBACK" in bench
     assert "coverage-ladder" in bench
     assert "repack-gate" in bench
