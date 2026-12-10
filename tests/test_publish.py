@@ -247,6 +247,14 @@ def test_publish_scripts_are_opt_in_and_powershell_51():
     assert banned.search(bench) is None
     assert "E:\\TierWise" in publish
     assert "-RepoDir" in publish
+    assert "-RepoUrl" in publish
+    assert "https://github.com/WPOpenClaw/TierWiseAI.git" in publish
+    assert 'Join-Path $Root "git-repo"' in publish
+    assert "git clone" in publish
+    assert "git fetch origin" in publish
+    assert "git checkout main" in publish
+    assert "git pull --ff-only origin main" in publish
+    assert "is not a git checkout" in publish
     assert "-ResultsDir" in publish
     assert "-DryRun" in publish
     assert "-PushToMain" in publish
