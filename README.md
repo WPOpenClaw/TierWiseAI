@@ -10,6 +10,9 @@ See also [patches/llama.cpp/README.md](patches/llama.cpp/README.md),
 [CHANGELOG.md](CHANGELOG.md), and [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
 The verified RTX 3060 Laptop 3-way numbers are in
 [docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md).
+The technical whitepaper is [docs/WHITEPAPER.md](docs/WHITEPAPER.md).
+It keeps measured laptop tokens/s, cost-model microseconds, and the
+unbenchmarked EPYC + R9700 target in separate labels.
 
 The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI
 PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of
@@ -192,7 +195,7 @@ Cache size and CPU share are estimates. Size them for real with llama.cpp's
 src/tierwiseai/          Python package and the `tierwise` CLI
 src/tierwiseai/data/     versioned spec table and mock probe fixtures
 src/tierwiseai/prompts/  sample physics and code prompt sets
-docs/                    architecture, concentration, llama.cpp discrepancies
+docs/                    architecture, whitepaper, concentration, llama.cpp discrepancies
 tests/                   parsers, planner, synthetic GGUF, mock CLI
 ```
 
