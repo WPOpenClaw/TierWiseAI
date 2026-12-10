@@ -123,6 +123,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — what is verified in source.
 - [`docs/REPORT.md`](docs/REPORT.md) — full design write-up.
 - [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) — sourced technical whitepaper.
+- [`ROADMAP.md`](ROADMAP.md) — public roadmap. Measured laptop numbers, in-progress work, the unbenchmarked EPYC target, and research are separate labels.
 - [`docs/benchmark-report.html`](docs/benchmark-report.html) — offline interactive report for the 2026-12-10 seven-domain run. Open the file directly; it does not need a network.
 - [`docs/results/2026-12-09-laptop-3060.md`](docs/results/2026-12-09-laptop-3060.md) — first owner paste; not a planner input.
 - [`docs/results/2026-12-09-laptop-3060-3way.md`](docs/results/2026-12-09-laptop-3060-3way.md) — pre-fix 512-token 3-way paste.
