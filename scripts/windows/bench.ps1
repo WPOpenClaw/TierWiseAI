@@ -12,6 +12,8 @@
 #   -RepackHotCoverage 0.80   first coverage; steps down 0.80, 0.75, 0.70, 0.65
 #   -KeepRepacked  leave the temporary repacked GGUF on disk
 #   -NoTelemetry   do not start the 1 Hz nvidia-smi logger
+#   -PublishResults   copy the run into the git repo and push a results branch
+#   -NoPublishPrompt  do not ask to publish (non-interactive / CI)
 param()
 $Root = "E:\TierWise"
 $NPredict = 512
@@ -27,6 +29,8 @@ $SkipRepack = $false
 $KeepRepacked = $false
 $RepackHotCoverage = "0.80"
 $NoTelemetry = $false
+$PublishResults = $false
+$NoPublishPrompt = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" { $Root = [string]$args[++$i] }
@@ -43,6 +47,8 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-KeepRepacked" { $KeepRepacked = $true }
         "-RepackHotCoverage" { $RepackHotCoverage = [string]$args[++$i] }
         "-NoTelemetry" { $NoTelemetry = $true }
+        "-PublishResults" { $PublishResults = $true }
+        "-NoPublishPrompt" { $NoPublishPrompt = $true }
     }
 }
 if ($Repeat -lt 1) { $Repeat = 1 }
@@ -1207,6 +1213,29 @@ if ($LASTEXITCODE -ne 0) { throw "summary failed with exit $LASTEXITCODE" }
 Get-Content -Raw -Encoding UTF8 $mdPath
 Write-Host ""
 Write-Host "Paste back $mdPath and $jsonPath"
+$publishScript = Join-Path $PSScriptRoot "publish-results.ps1"
+if ($PublishResults) {
+    if (-not (Test-Path -LiteralPath $publishScript)) { throw "Missing $publishScript" }
+    & $publishScript -Root $Root -Yes
+    if ($LASTEXITCODE -ne 0) { throw "publish-results.ps1 failed with exit $LASTEXITCODE" }
+} elseif (-not $NoPublishPrompt) {
+    $publishInteractive = [Environment]::UserInteractive
+    $publishRedirected = $true
+    try {
+        $publishRedirected = [Console]::IsInputRedirected
+    } catch {
+        $publishRedirected = $true
+    }
+    if ($publishInteractive -and -not $publishRedirected) {
+        Write-Host "Publish results to GitHub repo? [y/N]"
+        $publishAnswer = Read-Host
+        if ($publishAnswer -match '^(y|yes)$') {
+            if (-not (Test-Path -LiteralPath $publishScript)) { throw "Missing $publishScript" }
+            & $publishScript -Root $Root -Yes
+            if ($LASTEXITCODE -ne 0) { throw "publish-results.ps1 failed with exit $LASTEXITCODE" }
+        }
+    }
+}
 } finally { # gpu-telemetry
     Close-GpuTelemetry $telemetryProc
 }

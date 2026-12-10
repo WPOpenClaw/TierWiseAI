@@ -238,6 +238,16 @@ one heatmap per model and prompt after the timed runs. Schema, commands, and
 the seed file are in [docs/HEATMAPS.md](docs/HEATMAPS.md). The same bench logs
 GPU power and temperature at 1 Hz and reports average watts and tokens per watt.
 
+After that bench finishes, an interactive PowerShell window asks
+`Publish results to GitHub repo? [y/N]`. The default is no, so a run never
+pushes by itself. `scripts/windows/publish-results.ps1` (or
+`tierwise publish-results`) copies `RESULTS.json`, `RESULTS.md`,
+`gpu-telemetry.csv`, profiles, and heatmap summaries into
+`benchmarks/runs/<run-id>/` and opens a pull request from `results/<run-id>`.
+`.gguf` weights, `.mct1` and `.bin` traces, `.env`, credential files, and
+anything over 10 MB stay on the machine that ran the bench. `-PublishResults`
+skips the question. `-PushToMain` is required before a commit lands on `main`.
+
 ## Layout
 
 ```
