@@ -51,7 +51,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; $p = Join-Pat
 
 Then run `bench.ps1` again as above. If a previous `llama-cli.exe` is still sitting on the GPU from a hung run, close it in Task Manager first so the 3060 is free.
 
-`bench.ps1` runs `llama-completion.exe` from the b13101 zip when that file is present. That zip's `llama-cli.exe` turns conversation mode on for a GGUF that has a chat template and then waits on stdin. Completion gets `--no-conversation` and `--single-turn` only if its own `--help` lists them, and stdin is closed. Each run prints elapsed time, run N of M, and a rough ETA, and is killed at 600 seconds (`-RunTimeoutSec`) with `status: timeout` in the results. A finished run is skipped on the next launch unless you pass `-Force`.
+`bench.ps1` runs `llama-completion.exe` from the b13101 zip when that file is present. That zip's `llama-cli.exe` turns conversation mode on for a GGUF that has a chat template and then waits on stdin. Completion gets `--no-conversation` and `--single-turn` only if its own `--help` lists them, and stdin is closed. Each run prints elapsed time, run N of M, and a rough ETA, and is killed at 600 seconds (`-RunTimeoutSec`) with `status: timeout` in the results. A finished run is skipped on the next launch unless you pass `-Force`, or `-ForceModes` names that mode. `repacked` is also rerun when the VRAM budget or hot coverage changes, and `repacked-draft` when the draft model or draft max changes. Skipped rows keep the Avg W, peak temperature, and tok/W saved from the run that measured them.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\bench.ps1 -Root E:\TierWise -RunTimeoutSec 600

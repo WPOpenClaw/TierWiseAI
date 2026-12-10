@@ -98,7 +98,7 @@ llama-completion -m <gguf> -ngl 99 -c 2048 -n 512 --fit off --n-cpu-moe 38 -f <p
 | --- | --- |
 | Generated tokens | `-n 512` (`-NPredict`, default 512) |
 | Repeats | `-Repeat 2`. The reported wall, prompt tok/s, gen tok/s, and VRAM peak are the median. With two samples the median is the average of the two. `samples[]` in `RESULTS.json` keeps both. |
-| Resume | A later launch skips a row only when `status` is ok and `n_predict` and `repeats` match. A 32-token row is not reused. `-Force` runs everything again. |
+| Resume | A later launch skips a row only when `status` is ok and `n_predict` and `repeats` match. A 32-token row is not reused. `-Force` runs everything again. `-ForceModes repacked,repacked-draft` reruns only those modes. `repacked` is also rerun when `-RepackVramBudgetMiB` or `-RepackHotCoverage` changes. `repacked-draft` is also rerun when `-DraftModel` or `-DraftMax` changes. Saved Avg W, peak temperature, and tok/W stay on a skipped row when the new telemetry log does not cover its clocks. |
 | Stdin | Closed after start (`ProcessStartInfo`, standard input closed). The process cannot block on a second conversation turn. |
 | Timeout | Default 600 s (`-RunTimeoutSec`). A kill is `status: timeout` and is not reused. |
 | Prompt and gen tok/s | Parsed from the llama.cpp log (`prompt eval time` and `eval time`). |

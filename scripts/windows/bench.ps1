@@ -14,15 +14,19 @@
 #   -KeepRepacked  leave the temporary repacked GGUF on disk
 #   -DraftModel D:\draft.gguf   extra repacked-draft mode; reserved inside -RepackVramBudgetMiB
 #   -DraftMax 4   speculative tokens verified per batch. Default 4 when -DraftModel is set
+#   -ForceModes repacked,repacked-draft   redo only these modes (stock and tuned stay cached)
 #   -NoTelemetry   do not start the 1 Hz nvidia-smi logger
 #   -PublishResults   copy the run into the git repo and push a results branch
 #   -NoPublishPrompt  do not ask to publish (non-interactive / CI)
-param()
+param(
+    [string[]]$ForceModes = @()
+)
 $Root = "E:\TierWise"
 $NPredict = 512
 $Repeat = 2
 $RunTimeoutSec = 600
 $Force = $false
+$DumpForceModes = $false
 $PromptSpec = "physics,code"
 $Domains = ""
 $CustomPromptsDir = ""
@@ -45,6 +49,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-Repeat" { $Repeat = [int]$args[++$i] }
         "-RunTimeoutSec" { $RunTimeoutSec = [int]$args[++$i] }
         "-Force" { $Force = $true }
+        "-DumpForceModes" { $DumpForceModes = $true }
         "-Prompts" { $PromptSpec = [string]$args[++$i] }
         "-Domains" { $Domains = [string]$args[++$i] }
         "-CustomPromptsDir" { $CustomPromptsDir = [string]$args[++$i] }
@@ -62,6 +67,12 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     }
 }
 if ($Repeat -lt 1) { $Repeat = 1 }
+. (Join-Path $PSScriptRoot "bench-cache.ps1")
+$ForceModeList = @(ConvertTo-ForceModeList -Values $ForceModes)
+if ($DumpForceModes) {
+    Write-Output ("FORCEMODES=" + ($ForceModeList -join ","))
+    return
+}
 if (-not [string]::IsNullOrWhiteSpace($DraftModel)) {
     if (-not $DraftMaxSet) { $DraftMax = 4 }
     if ($DraftMax -lt 1) { throw "-DraftMax must be at least 1." }
@@ -359,6 +370,18 @@ function Clear-RepackedGguf {
     if (Test-Path -LiteralPath $Path) {
         Remove-Item -LiteralPath $Path -Force
     }
+    $sidecar = $Path + ".settings.json"
+    if (Test-Path -LiteralPath $sidecar) {
+        Remove-Item -LiteralPath $sidecar -Force
+    }
+}
+
+function Add-CurrentRepackCache($Row) {
+    $maxText = ""
+    if ($DraftMaxSet -or -not [string]::IsNullOrWhiteSpace($DraftModel)) {
+        $maxText = [string]$DraftMax
+    }
+    Add-RepackCacheField -Row $Row -VramBudgetMiB $RepackVramBudgetMiB -HotCoverage $RepackHotCoverage -DraftModel $DraftModel -DraftMax $maxText
 }
 
 function Add-PleShardArgument {
@@ -467,10 +490,37 @@ function Read-LlamaSample {
 
 $rowsPath = Join-Path $results "rows.json"
 $previous = @{}
-if ((Test-Path $rowsPath) -and -not $Force) {
-    $loaded = Read-JsonFile $rowsPath
-    foreach ($old in (Expand-JsonValue $loaded)) {
-        if (Test-CompletedRow $old) {
+if (-not $Force) {
+    $resultsJson = Join-Path $results "RESULTS.json"
+    $cacheOut = Join-Path $results "cache-reuse.json"
+    $haveRows = Test-Path -LiteralPath $rowsPath
+    $haveResults = Test-Path -LiteralPath $resultsJson
+    if ($haveRows -or $haveResults) {
+        $selectArgs = @(
+            "-m", "tierwiseai.windows_bench", "select-cache",
+            "--out", $cacheOut,
+            "--n-predict", ([string]$NPredict),
+            "--repeat", ([string]$Repeat),
+            "--hot-coverage", ([string]$RepackHotCoverage)
+        )
+        if ($haveRows) { $selectArgs += @("--rows", $rowsPath) }
+        if ($haveResults) { $selectArgs += @("--results", $resultsJson) }
+        if (-not [string]::IsNullOrWhiteSpace($RepackVramBudgetMiB)) {
+            $selectArgs += @("--vram-budget-mib", ([string]$RepackVramBudgetMiB).Trim())
+        }
+        if (-not [string]::IsNullOrWhiteSpace($DraftModel)) {
+            $selectArgs += @("--draft-model", ([string]$DraftModel).Trim())
+            $selectArgs += @("--draft-max", ([string]$DraftMax))
+        }
+        foreach ($modeName in @($ForceModeList)) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$modeName)) {
+                $selectArgs += @("--force-mode", [string]$modeName)
+            }
+        }
+        & $py @selectArgs
+        if ($LASTEXITCODE -ne 0) { throw "select-cache failed with exit $LASTEXITCODE" }
+        $loadedCache = Read-JsonFile $cacheOut
+        foreach ($old in (Expand-JsonValue $loadedCache)) {
             $previous["$($old.model)|$($old.prompt_name)|$($old.mode)"] = $old
         }
     }
@@ -619,7 +669,7 @@ foreach ($job in $planned) {
         continue
     }
     if ($previous.ContainsKey($key)) {
-        Write-Host ("[{0}/{1}] skip {2} {3} {4} (already completed; pass -Force to redo)" -f $index, $total, $job.Mode, $job.Model, $job.Prompt)
+        Write-Host ("[{0}/{1}] skip {2} {3} {4} (already completed; pass -Force or -ForceModes {2} to redo)" -f $index, $total, $job.Mode, $job.Model, $job.Prompt)
         $rows += $previous[$key]
         Write-ResultFile $rows $rowsPath
         continue
@@ -991,7 +1041,7 @@ if ($SkipRepack) {
                     $repackIndex += 1
                     $key = "$modelName|$($prompt.Name)|repacked"
                     if ($previous.ContainsKey($key)) {
-                        Write-Host ("repack [{0}/{1}] skip {2} {3} (already completed; pass -Force to redo)" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
+                        Write-Host ("repack [{0}/{1}] skip {2} {3} (already completed; pass -Force or -ForceModes repacked to redo)" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
                         $rows += $previous[$key]
                         $keptDraft = Get-KeptDraftRow -ModelName $modelName -PromptName $prompt.Name
                         if ($null -ne $keptDraft) { $rows += $keptDraft }
@@ -1027,11 +1077,23 @@ if ($SkipRepack) {
             foreach ($prompt in $prompts) {
                 $repackIndex += 1
                 $key = "$modelName|$($prompt.Name)|repacked"
-                if ($previous.ContainsKey($key)) {
-                    Write-Host ("repack [{0}/{1}] skip {2} {3} (already completed; pass -Force to redo)" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
+                $draftKey = "$modelName|$($prompt.Name)|repacked-draft"
+                $reuseRepack = $previous.ContainsKey($key)
+                $reuseDraft = $previous.ContainsKey($draftKey)
+                $runDraft = $DraftActive -and -not $reuseDraft
+                $timeRepack = -not $reuseRepack
+                # select-cache already dropped a row whose budget, coverage, or
+                # draft settings differ, and any mode named by -ForceModes.
+                # Skipping here is the only thing that leaves the old GGUF in
+                # place. A redo falls through and repacks unless the sidecar
+                # still matches this launch.
+                if ($reuseRepack -and -not $runDraft) {
+                    Write-Host ("repack [{0}/{1}] skip {2} {3} (already completed; pass -Force or -ForceModes repacked to redo)" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
                     $rows += $previous[$key]
-                    $keptDraft = Get-KeptDraftRow -ModelName $modelName -PromptName $prompt.Name
-                    if ($null -ne $keptDraft) { $rows += $keptDraft }
+                    if ($reuseDraft) {
+                        Write-Host ("repack [{0}/{1}] skip {2} {3} repacked-draft (already completed; pass -Force or -ForceModes repacked-draft to redo)" -f $repackIndex, $repackTotal, $modelName, $prompt.Name)
+                        $rows += $previous[$draftKey]
+                    }
                     Write-ResultFile $rows $rowsPath
                     continue
                 }
@@ -1039,27 +1101,32 @@ if ($SkipRepack) {
                 if ([string]::IsNullOrWhiteSpace($traceLine) -or -not (Test-Path -LiteralPath $traceLine)) {
                     $why = "no per-domain MCT1 trace on disk"
                     $notes += ("{0} {1} repacked skipped: {2}." -f $modelName, $prompt.Name, $why)
-                    $rows += [pscustomobject]@{
-                        model = $modelName
-                        prompt_name = $prompt.Name
-                        mode = "repacked"
-                        status = ("skipped: " + $why)
-                        wall_s = $null
-                        load_s = $null
-                        compute_s = $null
-                        prompt_tokens_per_second = $null
-                        gen_tokens_per_second = $null
-                        vram_peak_mib = $null
-                        host_fallback_seen = $false
-                        spill_inferred = $false
-                        expert_us_estimate = $null
-                        hot_coverage = $null
-                        n_hot_total = $null
-                        n_experts_total = $null
-                        exit_code = $null
-                        model_bytes = $fileBytes
-                        runner = $runner
+                    if ($reuseRepack) {
+                        $rows += $previous[$key]
+                    } else {
+                        $rows += [pscustomobject]@{
+                            model = $modelName
+                            prompt_name = $prompt.Name
+                            mode = "repacked"
+                            status = ("skipped: " + $why)
+                            wall_s = $null
+                            load_s = $null
+                            compute_s = $null
+                            prompt_tokens_per_second = $null
+                            gen_tokens_per_second = $null
+                            vram_peak_mib = $null
+                            host_fallback_seen = $false
+                            spill_inferred = $false
+                            expert_us_estimate = $null
+                            hot_coverage = $null
+                            n_hot_total = $null
+                            n_experts_total = $null
+                            exit_code = $null
+                            model_bytes = $fileBytes
+                            runner = $runner
+                        }
                     }
+                    if ($reuseDraft) { $rows += $previous[$draftKey] }
                     Write-ResultFile $rows $rowsPath
                     continue
                 }
@@ -1068,27 +1135,32 @@ if ($SkipRepack) {
                 & $py -m tierwiseai profile task --trace $traceLine --name $profileName -o $profilePath
                 if ($LASTEXITCODE -ne 0) {
                     $notes += ("{0} {1} repacked skipped: profile task failed." -f $modelName, $prompt.Name)
-                    $rows += [pscustomobject]@{
-                        model = $modelName
-                        prompt_name = $prompt.Name
-                        mode = "repacked"
-                        status = "skipped: profile task failed"
-                        wall_s = $null
-                        load_s = $null
-                        compute_s = $null
-                        prompt_tokens_per_second = $null
-                        gen_tokens_per_second = $null
-                        vram_peak_mib = $null
-                        host_fallback_seen = $false
-                        spill_inferred = $false
-                        expert_us_estimate = $null
-                        hot_coverage = $null
-                        n_hot_total = $null
-                        n_experts_total = $null
-                        exit_code = $null
-                        model_bytes = $fileBytes
-                        runner = $runner
+                    if ($reuseRepack) {
+                        $rows += $previous[$key]
+                    } else {
+                        $rows += [pscustomobject]@{
+                            model = $modelName
+                            prompt_name = $prompt.Name
+                            mode = "repacked"
+                            status = "skipped: profile task failed"
+                            wall_s = $null
+                            load_s = $null
+                            compute_s = $null
+                            prompt_tokens_per_second = $null
+                            gen_tokens_per_second = $null
+                            vram_peak_mib = $null
+                            host_fallback_seen = $false
+                            spill_inferred = $false
+                            expert_us_estimate = $null
+                            hot_coverage = $null
+                            n_hot_total = $null
+                            n_experts_total = $null
+                            exit_code = $null
+                            model_bytes = $fileBytes
+                            runner = $runner
+                        }
                     }
+                    if ($reuseDraft) { $rows += $previous[$draftKey] }
                     Write-ResultFile $rows $rowsPath
                     continue
                 }
@@ -1113,27 +1185,56 @@ if ($SkipRepack) {
                 $draftHard = $false
                 $draftFallback = $false
                 try {
-                    foreach ($cov in $coverages) {
-                        Clear-RepackedGguf -Path $tmpGguf -Always
+                    $packCoverages = @($coverages)
+                    if (-not $timeRepack -and -not $budgetMode) {
+                        $cachedFit = $previous[$key].hot_coverage
+                        if ($null -ne $cachedFit) { $packCoverages = @($cachedFit) }
+                    }
+                    foreach ($cov in $packCoverages) {
                         if ($budgetMode) {
                             $covText = Format-InvariantNumber ([double]$RepackVramBudgetMiB)
-                            $repackCmd = @(
-                                "-m", "tierwiseai", "repack",
-                                "--model", $modelPath,
-                                "--profile", $profilePath,
-                                "--vram-budget-mib", $covText,
-                                "--report", $reportPath,
-                                "-o", $tmpGguf
-                            )
-                            if ($ReserveDraft) {
-                                $repackCmd += @("--draft-model", $DraftModel)
-                            }
-                            & $py @repackCmd
                         } else {
                             $covText = Format-InvariantNumber ([double]$cov)
-                            & $py -m tierwiseai repack --model $modelPath --profile $profilePath --hot-coverage $covText --report $reportPath -o $tmpGguf
                         }
-                        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tmpGguf)) {
+                        $packBudget = ""
+                        $packCoverage = ""
+                        $packDraft = ""
+                        if ($budgetMode) { $packBudget = [string]$RepackVramBudgetMiB }
+                        else { $packCoverage = $covText }
+                        if ($ReserveDraft) { $packDraft = [string]$DraftModel }
+                        $packSig = Get-RepackPackSignature -BudgetText $packBudget -CoverageText $packCoverage -DraftModel $packDraft
+                        $sidecar = $tmpGguf + ".settings.json"
+                        $packCurrent = $false
+                        if ((Test-Path -LiteralPath $tmpGguf) -and (Test-Path -LiteralPath $sidecar) -and (Test-Path -LiteralPath $reportPath)) {
+                            $savedSig = ([System.IO.File]::ReadAllText($sidecar)).Trim()
+                            if ($savedSig -eq $packSig) { $packCurrent = $true }
+                        }
+                        if ($packCurrent) {
+                            Write-Host ("repack [{0}/{1}] reuse {2} (pack settings match)" -f $repackIndex, $repackTotal, $tmpGguf)
+                        } else {
+                            # A kept GGUF from another budget, coverage, or draft model is not loaded.
+                            Clear-RepackedGguf -Path $tmpGguf -Always
+                            if ($budgetMode) {
+                                $repackCmd = @(
+                                    "-m", "tierwiseai", "repack",
+                                    "--model", $modelPath,
+                                    "--profile", $profilePath,
+                                    "--vram-budget-mib", $covText,
+                                    "--report", $reportPath,
+                                    "-o", $tmpGguf
+                                )
+                                if ($ReserveDraft) {
+                                    $repackCmd += @("--draft-model", $DraftModel)
+                                }
+                                & $py @repackCmd
+                            } else {
+                                & $py -m tierwiseai repack --model $modelPath --profile $profilePath --hot-coverage $covText --report $reportPath -o $tmpGguf
+                            }
+                            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $tmpGguf)) {
+                                Write-Utf8NoBom $sidecar ($packSig + "`n")
+                            }
+                        }
+                        if (-not $packCurrent -and ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tmpGguf))) {
                             $hardError = $true
                             if ($budgetMode) {
                                 $notes += ("{0} {1} repack failed at VRAM budget {2} MiB." -f $modelName, $prompt.Name, $covText)
@@ -1147,6 +1248,17 @@ if ($SkipRepack) {
                         $quoted = @()
                         foreach ($part in $argvKept) { $quoted += (Format-ProcessArgument ([string]$part)) }
                         $commandText = $quoted -join " "
+                        if (-not $timeRepack) {
+                            $fit = $true
+                            if ($budgetMode -and $null -ne $report.effective_hot_coverage) {
+                                $usedCoverage = [double]$report.effective_hot_coverage
+                            } elseif (-not $budgetMode) {
+                                $usedCoverage = [double]$cov
+                            }
+                            if ($null -ne $report.n_hot_total) { $nHot = $report.n_hot_total }
+                            if ($null -ne $report.n_experts_total) { $nExp = $report.n_experts_total }
+                            break
+                        }
                         $logOut = Join-Path $results ("log-repacked-" + $modelName + "-" + $prompt.Name + ".r1.out.txt")
                         $logErr = Join-Path $results ("log-repacked-" + $modelName + "-" + $prompt.Name + ".r1.err.txt")
                         $combined = Join-Path $results ("combined-repacked-" + $modelName + "-" + $prompt.Name + ".r1.txt")
@@ -1195,7 +1307,7 @@ if ($SkipRepack) {
                         $samples += $sample
                         break
                     }
-                    if ($fit) {
+                    if ($fit -and $timeRepack) {
                         for ($rep = 2; $rep -le $Repeat; $rep++) {
                             $logOut = Join-Path $results ("log-repacked-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".out.txt")
                             $logErr = Join-Path $results ("log-repacked-" + $modelName + "-" + $prompt.Name + ".r" + $rep + ".err.txt")
@@ -1219,7 +1331,7 @@ if ($SkipRepack) {
                             $samples += $sample
                         }
                     }
-                    if ($fit -and $DraftActive) {
+                    if ($fit -and $runDraft) {
                         $draftList = New-Object System.Collections.Generic.List[string]
                         foreach ($part in $argvKept) { [void]$draftList.Add([string]$part) }
                         foreach ($part in $DraftExtra) { [void]$draftList.Add([string]$part) }
@@ -1255,8 +1367,11 @@ if ($SkipRepack) {
                     if ($fit) { Clear-RepackedGguf -Path $tmpGguf }
                     else { Clear-RepackedGguf -Path $tmpGguf -Always }
                 }
+                if ($reuseRepack) {
+                    $rows += $previous[$key]
+                }
                 $status = "ok"
-                if (-not $fit -and -not $anyTimeout -and -not $hardError) {
+                if ($timeRepack -and -not $fit -and -not $anyTimeout -and -not $hardError) {
                     $status = "skipped: no zero-fallback coverage fit"
                     $notes += ("{0} {1} repacked skipped: no coverage in the ladder fit without host fallback." -f $modelName, $prompt.Name)
                 } elseif ($anyTimeout) {
@@ -1313,9 +1428,14 @@ if ($SkipRepack) {
                     $row | Add-Member -NotePropertyName n_predict -NotePropertyValue $NPredict
                     $row | Add-Member -NotePropertyName repeats -NotePropertyValue $Repeat
                 }
-                $rows += $row
-                if ($status -eq "ok" -and $null -ne $medianWall) { [void]$finishedWalls.Add([double]$medianWall) }
-                if ($draftRan) {
+                if ($timeRepack) {
+                    Add-CurrentRepackCache $row
+                    $rows += $row
+                    if ($status -eq "ok" -and $null -ne $medianWall) { [void]$finishedWalls.Add([double]$medianWall) }
+                }
+                if ($reuseDraft) {
+                    $rows += $previous[$draftKey]
+                } elseif ($draftRan) {
                     $draftStatus = "ok"
                     if ($draftTimeout) {
                         $draftStatus = "timeout"
@@ -1384,6 +1504,7 @@ if ($SkipRepack) {
                         $draftRow | Add-Member -NotePropertyName n_predict -NotePropertyValue $NPredict
                         $draftRow | Add-Member -NotePropertyName repeats -NotePropertyValue $Repeat
                     }
+                    Add-CurrentRepackCache $draftRow
                     $rows += $draftRow
                     if ($draftStatus -eq "ok" -and $null -ne $dWall) { [void]$finishedWalls.Add([double]$dWall) }
                 }
@@ -1405,7 +1526,7 @@ if ($advertisesSeed -or $advertisesPci) {
     $notes += "This runner does not advertise pci= or --moe-cache-seed. Official llama.cpp release binaries do not include those 0.2.0a1 patches."
 }
 $notes += "spill_inferred means the GGUF is larger than the sampled VRAM peak, so the weights were not all resident on the GPU. It is not the GGML_GPU_HOST_FALLBACK log line."
-$notes += "Completed runs are skipped on the next bench unless -Force. A timeout is not completed and will be tried again."
+$notes += "Completed runs are skipped on the next bench unless -Force or -ForceModes names that mode. repacked is redone when -RepackVramBudgetMiB or -RepackHotCoverage changes. repacked-draft is also redone when -DraftModel or -DraftMax changes. A kept repacked GGUF is rebuilt when its budget, coverage, or draft model differs. A timeout is not completed and will be tried again."
 $notes += "Each reported tok/s, wall time, and VRAM peak is the median of $Repeat repeats. samples[] keeps every repeat. command is the argv that was run."
 $notes += "baseline-moe is -ngl 99 with --n-cpu-moe N when this binary lists that flag. N is the smallest count of leading expert layers kept on CPU so the rest fit in free VRAM after the planner margin. If --n-cpu-moe is absent, experts are pinned with -ot."
 if ($telemetryEnabled) {
@@ -1427,6 +1548,10 @@ if ($telemetryEnabled) {
     $summarizeArgs += @("--csv", $telemetryCsv, "--csv-label", $telemetryCsv)
 } else {
     $summarizeArgs += "--disabled"
+}
+$previousResults = Join-Path $results "RESULTS.json"
+if (Test-Path -LiteralPath $previousResults) {
+    $summarizeArgs += @("--previous-results", $previousResults)
 }
 & $py @summarizeArgs
 if ($LASTEXITCODE -ne 0) { throw "telemetry summarize failed with exit $LASTEXITCODE" }

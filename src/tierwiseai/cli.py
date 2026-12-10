@@ -396,6 +396,12 @@ def main(argv: list[str] | None = None) -> int:
     tel_sum.add_argument("--meta-out", type=Path)
     tel_sum.add_argument("--csv-label", default="")
     tel_sum.add_argument("--disabled", action="store_true")
+    tel_sum.add_argument(
+        "--previous-results",
+        type=Path,
+        default=None,
+        help="RESULTS.json whose saved readings are kept when this log misses a row",
+    )
     tel_sum.set_defaults(func=_cmd_telemetry_summarize)
 
     args = parser.parse_args(argv)
@@ -1042,6 +1048,7 @@ def _cmd_telemetry_summarize(args: argparse.Namespace) -> int:
             meta_out=args.meta_out,
             csv_label=args.csv_label,
             enabled=not args.disabled,
+            previous_results=args.previous_results,
         )
     except (OSError, ValueError, json.JSONDecodeError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
