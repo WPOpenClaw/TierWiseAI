@@ -52,6 +52,8 @@ def test_windows_powershell_scripts_parse():
     assert "PARSE update.ps1 ok" in proc.stdout
     assert "PARSE setup.ps1 ok" in proc.stdout
     assert "PARSE bench.ps1 ok" in proc.stdout
+    assert "PARSE bench-cache.ps1 ok" in proc.stdout
+    assert "PARSE test-bench-cache.ps1 ok" in proc.stdout
     assert "Parse errors: 0" in proc.stdout
     assert "PARSE fetch-models.ps1 ok" in proc.stdout
     assert "PARSE calibrate.ps1 ok" in proc.stdout

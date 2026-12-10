@@ -144,6 +144,144 @@ def empty_efficiency() -> dict[str, Any]:
     }
 
 
+# Headline names also stored on the row itself. ``avg_watts`` and
+# ``j_per_token`` are aliases for the efficiency keys RESULTS.md reads.
+_EFFICIENCY_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("avg_power_w", ("avg_watts",)),
+    ("peak_power_w", ("peak_watts",)),
+    ("avg_temp_c", ()),
+    ("peak_temp_c", ()),
+    ("avg_fan_pct", ()),
+    ("peak_fan_pct", ()),
+    ("avg_sm_clock_mhz", ()),
+    ("peak_sm_clock_mhz", ()),
+    ("avg_gpu_util_pct", ()),
+    ("tok_per_watt", ()),
+    ("joules_per_token", ("j_per_token",)),
+)
+_STAMP_ON_ROW = ("avg_power_w", "peak_temp_c", "tok_per_watt", "joules_per_token", "peak_power_w")
+
+
+def _is_finite_number(value: Any) -> bool:
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return value == value and value not in (float("inf"), float("-inf"))
+    if isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return False
+        return number == number and number not in (float("inf"), float("-inf"))
+    return False
+
+
+def _sample_count(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value) if value > 0 else 0
+    if isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return 0
+        return int(number) if number > 0 else 0
+    return 0
+
+
+def efficiency_has_reading(block: dict | None) -> bool:
+    """True when a telemetry object has a sample count or any real reading."""
+    if not isinstance(block, dict):
+        return False
+    if _sample_count(block.get("samples")) > 0:
+        return True
+    for canonical, aliases in _EFFICIENCY_ALIASES:
+        for name in (canonical, *aliases):
+            if _is_finite_number(block.get(name)):
+                return True
+    return False
+
+
+def stamp_efficiency(row: dict, block: dict) -> None:
+    """Store ``efficiency`` and copy the headline readings onto the row."""
+    saved = dict(block)
+    row["efficiency"] = saved
+    for key in _STAMP_ON_ROW:
+        if key in saved:
+            row[key] = saved[key]
+    if "avg_power_w" in saved:
+        row["avg_watts"] = saved["avg_power_w"]
+    if "joules_per_token" in saved:
+        row["j_per_token"] = saved["joules_per_token"]
+
+
+def saved_efficiency(row: dict | None) -> dict | None:
+    """Readings already stored on a row, or None when this row has none.
+
+    Nested ``efficiency`` wins. Top-level ``avg_power_w`` / ``avg_watts``,
+    ``peak_temp_c``, ``tok_per_watt``, and ``joules_per_token`` / ``j_per_token``
+    still count when the nested object was dropped.
+    """
+    if not isinstance(row, dict):
+        return None
+    block = row.get("efficiency")
+    if isinstance(block, dict) and efficiency_has_reading(block):
+        return dict(block)
+    lifted: dict[str, Any] = {}
+    for canonical, aliases in _EFFICIENCY_ALIASES:
+        for name in (canonical, *aliases):
+            value = row.get(name)
+            if _is_finite_number(value):
+                lifted[canonical] = float(value)
+                break
+    if not lifted:
+        return None
+    merged = empty_efficiency()
+    merged.update(lifted)
+    count = _sample_count(row.get("telemetry_samples"))
+    if count:
+        merged["samples"] = count
+    return merged
+
+
+def row_window_signature(row: dict) -> tuple[tuple[str, str], ...]:
+    """Local sample windows, so a cached row can be told from a fresh run."""
+    return tuple((str(start), str(end)) for start, end in _row_windows(row))
+
+
+def _bench_row_key(row: dict) -> str:
+    return "|".join(str(row.get(field) or "") for field in ("model", "prompt_name", "mode"))
+
+
+def overlay_saved_telemetry(rows: Iterable[dict], previous_rows: Iterable[dict]) -> list[dict]:
+    """Fill missing readings from an older RESULTS.json when the windows match.
+
+    A freshly timed row has new ``started_local`` values, so it does not pick
+    up the previous run. A skipped row keeps those clocks and keeps its watts.
+    """
+    saved_by_key: dict[str, tuple[dict, tuple[tuple[str, str], ...]]] = {}
+    for row in previous_rows:
+        if not isinstance(row, dict):
+            continue
+        block = saved_efficiency(row)
+        signature = row_window_signature(row)
+        if block is None or not signature:
+            continue
+        saved_by_key[_bench_row_key(row)] = (block, signature)
+    merged: list[dict] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        current = dict(row)
+        if saved_efficiency(current) is None:
+            found = saved_by_key.get(_bench_row_key(current))
+            if found is not None and row_window_signature(current) == found[1]:
+                stamp_efficiency(current, found[0])
+        merged.append(current)
+    return merged
+
+
 def normalize_telemetry_meta(value: dict | None) -> dict[str, Any]:
     """``meta.telemetry`` shape stored on RESULTS.json."""
     raw = value or {}
@@ -354,8 +492,9 @@ def summarize_window(
 def annotate_rows(rows: Iterable[dict], samples: Iterable[dict], *, fill_empty: bool = True) -> list[dict]:
     """Attach ``efficiency`` for each row's sample windows.
 
-    A resumed row keeps an efficiency block that already has readings when
-    this CSV does not cover its clocks.
+    A resumed row keeps readings already stored on the row when this CSV has
+    no samples inside that row's clocks. A window that does contain samples
+    is recomputed and replaces the saved readings.
     """
     library = [sample for sample in samples if isinstance(sample, dict)]
     annotated: list[dict] = []
@@ -364,18 +503,31 @@ def annotate_rows(rows: Iterable[dict], samples: Iterable[dict], *, fill_empty: 
             continue
         updated = dict(row)
         chosen = _samples_for_row(updated, library)
+        saved = saved_efficiency(updated)
         if not chosen:
-            existing = updated.get("efficiency")
-            if isinstance(existing, dict) and int(existing.get("samples") or 0) > 0:
+            if saved is not None:
+                stamp_efficiency(updated, saved)
                 annotated.append(updated)
                 continue
             if fill_empty:
                 updated["efficiency"] = empty_efficiency()
             annotated.append(updated)
             continue
-        updated["efficiency"] = summarize_samples(chosen, updated.get("gen_tokens_per_second"))
+        stamp_efficiency(updated, summarize_samples(chosen, updated.get("gen_tokens_per_second")))
         annotated.append(updated)
     return annotated
+
+
+def _load_row_list(payload: Any) -> list[dict]:
+    if isinstance(payload, list):
+        return [row for row in payload if isinstance(row, dict)]
+    if isinstance(payload, dict):
+        nested = payload.get("rows")
+        if isinstance(nested, list):
+            return [row for row in nested if isinstance(row, dict)]
+        if "model" in payload or "mode" in payload:
+            return [payload]
+    return []
 
 
 def summarize_files(
@@ -386,11 +538,18 @@ def summarize_files(
     meta_out: str | Path | None = None,
     csv_label: str | None = None,
     enabled: bool = True,
+    previous_results: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Read bench rows, attach efficiency, and optionally write ``meta.telemetry``."""
-    rows = read_json(rows_path)
-    if isinstance(rows, dict):
-        rows = [rows]
+    """Read bench rows, attach efficiency, and optionally write ``meta.telemetry``.
+
+    ``previous_results`` is an older RESULTS.json. Skipped rows whose clocks
+    are absent from the new log keep the readings stored there.
+    """
+    rows = _load_row_list(read_json(rows_path))
+    if previous_results:
+        previous_path = Path(previous_results)
+        if previous_path.is_file():
+            rows = overlay_saved_telemetry(rows, _load_row_list(read_json(previous_path)))
     if not isinstance(rows, list):
         raise ValueError("rows JSON must be a list of bench rows")
     label = (csv_label or (str(csv_path) if csv_path else "")).strip() or None
@@ -425,6 +584,11 @@ def main(argv: list[str] | None = None) -> int:
     summary.add_argument("--meta-out", help="write meta.telemetry JSON here")
     summary.add_argument("--csv-label", default="", help="path recorded in meta.telemetry.csv_path")
     summary.add_argument("--disabled", action="store_true", help="record telemetry as off and skip the log")
+    summary.add_argument(
+        "--previous-results",
+        default="",
+        help="RESULTS.json whose saved readings are kept when this log misses a row",
+    )
     args = parser.parse_args(argv)
     if not args.disabled and not args.csv:
         print("error: --csv is required unless --disabled", file=sys.stderr)
@@ -437,6 +601,7 @@ def main(argv: list[str] | None = None) -> int:
             meta_out=args.meta_out,
             csv_label=args.csv_label,
             enabled=not args.disabled,
+            previous_results=args.previous_results or None,
         )
     except (OSError, ValueError, json.JSONDecodeError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

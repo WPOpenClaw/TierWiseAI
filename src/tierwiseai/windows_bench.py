@@ -32,7 +32,12 @@ from tierwiseai.prompt_packs import (
     domain_aa_category,
     public_suite_catalog,
 )
-from tierwiseai.telemetry import normalize_telemetry_meta
+from tierwiseai.telemetry import (
+    normalize_telemetry_meta,
+    row_window_signature,
+    saved_efficiency,
+    stamp_efficiency,
+)
 from tierwiseai.textio import read_json, read_text
 from tierwiseai.trace import TraceError, read_trace
 
@@ -259,6 +264,380 @@ def is_completed_run(row: dict) -> bool:
     exit_code = row.get("exit_code")
     measured = row.get("prompt_tokens_per_second") is not None or row.get("gen_tokens_per_second") is not None
     return exit_code in (0, "0") and measured
+
+
+def _resume_shape(row: dict, *, n_predict: int, repeats: int) -> bool:
+    """Same gate as bench.ps1 ``Test-CompletedRow``.
+
+    ``n_predict`` and ``repeats`` must match this launch. A timeout or an
+    error is never reused. ``ok`` is reused once those two knobs match.
+    """
+    status = row.get("status")
+    if status == "timeout" or status == "error":
+        return False
+    try:
+        recorded_n = row.get("n_predict")
+        recorded_r = row.get("repeats")
+        if recorded_n is None or int(recorded_n) != int(n_predict):
+            return False
+        if recorded_r is None or int(recorded_r) != int(repeats):
+            return False
+    except (TypeError, ValueError):
+        return False
+    if status == "ok":
+        return True
+    measured = row.get("prompt_tokens_per_second") is not None or row.get("gen_tokens_per_second") is not None
+    return row.get("exit_code") in (0, "0") and measured
+
+
+def normalize_force_modes(values) -> list[str]:
+    """Lower-case mode names from a comma string, a list, or both.
+
+    Whitespace is stripped. Empty pieces and duplicates are dropped. Order
+    follows the first time each name appears.
+    """
+    if values is None:
+        return []
+    parts: list[str] = []
+    if isinstance(values, str):
+        parts = values.split(",")
+    else:
+        for item in values:
+            if item is None:
+                continue
+            parts.extend(str(item).split(","))
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        name = part.strip().lower()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        out.append(name)
+    return out
+
+
+def normalize_budget_mib(value) -> int | None:
+    """Positive integer MiB. ``0``, blank, and ``None`` mean coverage mode."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise ValueError(f"not a VRAM budget: {value!r}") from exc
+    elif isinstance(value, (int, float)):
+        number = float(value)
+    else:
+        raise ValueError(f"not a VRAM budget: {value!r}")
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError(f"not a VRAM budget: {value!r}")
+    if number <= 0:
+        return None
+    rounded = int(round(number))
+    if abs(number - rounded) > 1e-6:
+        raise ValueError(f"VRAM budget must be an integer MiB, got {value!r}")
+    return rounded
+
+
+def normalize_coverage(value) -> float | None:
+    """Requested hot coverage. Blank means the row did not record one."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise ValueError(f"not a hot coverage: {value!r}") from exc
+    elif isinstance(value, (int, float)):
+        number = float(value)
+    else:
+        raise ValueError(f"not a hot coverage: {value!r}")
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError(f"not a hot coverage: {value!r}")
+    return number
+
+
+def normalize_draft_model(value) -> str | None:
+    """Basename of a draft GGUF, compared case-insensitively."""
+    if value is None:
+        return None
+    text = str(value).strip().strip('"').strip("'")
+    if not text:
+        return None
+    name = text.replace("\\", "/").rstrip("/").split("/")[-1].strip()
+    if not name:
+        return None
+    return name.lower()
+
+
+def normalize_draft_max(value) -> int | None:
+    """Draft token count. Blank is unset. ``0`` is a real value."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise ValueError(f"not a draft max: {value!r}") from exc
+    elif isinstance(value, (int, float)):
+        number = float(value)
+    else:
+        raise ValueError(f"not a draft max: {value!r}")
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError(f"not a draft max: {value!r}")
+    rounded = int(round(number))
+    if abs(number - rounded) > 1e-6:
+        raise ValueError(f"draft max must be an integer, got {value!r}")
+    return rounded
+
+
+def _signature_map(row: dict) -> dict[str, str] | None:
+    sig = row.get("cache_signature")
+    if isinstance(sig, dict):
+        return {str(key): "" if value is None else str(value).strip() for key, value in sig.items()}
+    if isinstance(sig, str) and "=" in sig:
+        mapped: dict[str, str] = {}
+        for part in sig.split(";"):
+            if "=" not in part:
+                continue
+            key, value = part.split("=", 1)
+            mapped[key.strip()] = value.strip()
+        return mapped
+    return None
+
+
+_SIGNATURE_ALIASES = {
+    "repack_vram_budget_mib": ("repack_vram_budget_mib", "budget"),
+    "repack_hot_coverage": ("repack_hot_coverage", "coverage"),
+    "draft_model": ("draft_model", "draft"),
+    "draft_max": ("draft_max",),
+}
+
+
+def _explicit_field(row: dict, name: str):
+    """``(recorded, value)``. A missing field is not the same as an explicit null."""
+    if name in row:
+        return True, row.get(name)
+    sig = _signature_map(row)
+    if sig is None:
+        return False, None
+    for alias in _SIGNATURE_ALIASES.get(name, (name,)):
+        if alias in sig:
+            raw = sig[alias]
+            return True, None if raw == "" else raw
+    return False, None
+
+
+def _near(left: float | None, right: float | None, eps: float = 1e-4) -> bool:
+    if left is None and right is None:
+        return True
+    if left is None or right is None:
+        return False
+    return abs(left - right) <= eps
+
+
+def repack_settings_match(
+    row: dict,
+    *,
+    vram_budget_mib,
+    hot_coverage,
+    draft_model=None,
+    draft_max=None,
+    compare_draft: bool = False,
+) -> bool:
+    """True when this row was packed with the settings this launch requested.
+
+    Budget ``0`` and an omitted budget are the same (coverage mode). Coverage
+    is compared only in that mode. A legacy row has no
+    ``repack_vram_budget_mib``; requesting a positive budget does not match it.
+    ``repacked-draft`` also compares the draft model basename and ``-DraftMax``.
+    """
+    try:
+        requested_budget = normalize_budget_mib(vram_budget_mib)
+        requested_coverage = None if requested_budget is not None else normalize_coverage(hot_coverage)
+        budget_known, budget_raw = _explicit_field(row, "repack_vram_budget_mib")
+        recorded_budget = normalize_budget_mib(budget_raw) if budget_known else None
+    except ValueError:
+        return False
+    if recorded_budget != requested_budget:
+        return False
+    if requested_budget is None:
+        try:
+            coverage_known, coverage_raw = _explicit_field(row, "repack_hot_coverage")
+            if coverage_known:
+                recorded_coverage = normalize_coverage(coverage_raw)
+            else:
+                recorded_coverage = normalize_coverage(row.get("hot_coverage"))
+        except ValueError:
+            return False
+        if not _near(recorded_coverage, requested_coverage):
+            return False
+    if not compare_draft:
+        return True
+    try:
+        requested_model = normalize_draft_model(draft_model)
+        requested_max = normalize_draft_max(draft_max)
+        model_known, model_raw = _explicit_field(row, "draft_model")
+        max_known, max_raw = _explicit_field(row, "draft_max")
+        recorded_model = normalize_draft_model(model_raw) if model_known else None
+        recorded_max = normalize_draft_max(max_raw) if max_known else None
+    except ValueError:
+        return False
+    return recorded_model == requested_model and recorded_max == requested_max
+
+
+def resume_row_reusable(
+    row: dict,
+    *,
+    n_predict: int,
+    repeats: int,
+    force: bool = False,
+    force_modes=None,
+    vram_budget_mib=None,
+    hot_coverage=None,
+    draft_model=None,
+    draft_max=None,
+) -> bool:
+    """Whether bench.ps1 may copy this completed row instead of running it.
+
+    ``stock``, ``baseline-moe``, and ``tuned`` stay reusable unless ``-Force``
+    or ``-ForceModes`` names them. ``repacked`` is redone when the VRAM budget
+    or, in coverage mode, the hot coverage differs. ``repacked-draft`` is also
+    redone when the draft model or draft max differs.
+    """
+    if force or not isinstance(row, dict):
+        return False
+    if not _resume_shape(row, n_predict=n_predict, repeats=repeats):
+        return False
+    mode = str(row.get("mode") or "").strip().lower()
+    if mode in set(normalize_force_modes(force_modes)):
+        return False
+    if mode == "repacked":
+        return repack_settings_match(
+            row,
+            vram_budget_mib=vram_budget_mib,
+            hot_coverage=hot_coverage,
+            compare_draft=False,
+        )
+    if mode == "repacked-draft":
+        return repack_settings_match(
+            row,
+            vram_budget_mib=vram_budget_mib,
+            hot_coverage=hot_coverage,
+            draft_model=draft_model,
+            draft_max=draft_max,
+            compare_draft=True,
+        )
+    return True
+
+
+def load_bench_rows(path) -> list[dict]:
+    """A rows.json list, or the ``rows`` array inside RESULTS.json."""
+    if not path:
+        return []
+    file = Path(path)
+    if not file.is_file():
+        return []
+    payload = read_json(file)
+    if isinstance(payload, list):
+        return [row for row in payload if isinstance(row, dict)]
+    if isinstance(payload, dict):
+        nested = payload.get("rows")
+        if isinstance(nested, list):
+            return [row for row in nested if isinstance(row, dict)]
+        if "model" in payload or "mode" in payload:
+            return [payload]
+    return []
+
+
+_CACHE_COPY_FIELDS = (
+    "repack_vram_budget_mib",
+    "repack_hot_coverage",
+    "draft_model",
+    "draft_max",
+    "cache_signature",
+    "hot_coverage",
+)
+
+
+def merge_cached_sources(primary: list[dict], secondary: list[dict]) -> list[dict]:
+    """Prefer ``primary`` (rows.json) and fill telemetry from RESULTS.json.
+
+    Cache fields that only the results file recorded are copied too. A fresh
+    row whose sample windows differ does not inherit the old watts.
+    """
+    order: list[str] = []
+    chosen: dict[str, dict] = {}
+    for row in primary:
+        if not isinstance(row, dict):
+            continue
+        key = run_key(row)
+        if key not in chosen:
+            order.append(key)
+        chosen[key] = dict(row)
+    extra: dict[str, dict] = {}
+    for row in secondary:
+        if not isinstance(row, dict):
+            continue
+        extra[run_key(row)] = row
+    if not order:
+        return [dict(row) for row in extra.values()]
+    for key in order:
+        current = chosen[key]
+        other = extra.get(key)
+        if not other:
+            continue
+        if saved_efficiency(current) is None:
+            block = saved_efficiency(other)
+            current_windows = row_window_signature(current)
+            if block is not None and current_windows and current_windows == row_window_signature(other):
+                stamp_efficiency(current, block)
+        for field in _CACHE_COPY_FIELDS:
+            if field not in current and field in other:
+                current[field] = other[field]
+    return [chosen[key] for key in order]
+
+
+def select_cached_rows(
+    rows: list[dict],
+    *,
+    n_predict: int,
+    repeats: int,
+    force: bool = False,
+    force_modes=None,
+    vram_budget_mib=None,
+    hot_coverage=None,
+    draft_model=None,
+    draft_max=None,
+) -> list[dict]:
+    """Completed rows this launch may reuse."""
+    if force:
+        return []
+    kept: list[dict] = []
+    for row in rows:
+        if resume_row_reusable(
+            row,
+            n_predict=n_predict,
+            repeats=repeats,
+            force=False,
+            force_modes=force_modes,
+            vram_budget_mib=vram_budget_mib,
+            hot_coverage=hot_coverage,
+            draft_model=draft_model,
+            draft_max=draft_max,
+        ):
+            kept.append(row)
+    return kept
 
 
 def median(values: Iterable[float | int | None]) -> float | None:
@@ -601,20 +980,56 @@ def order_bench_rows(rows: list[dict]) -> list[dict]:
     return ordered
 
 
-def _mode_label(row: dict) -> str:
-    drafted = draft_mode_label(row)
-    if drafted:
-        return drafted
-    mode = str(row.get("mode") or "")
-    if mode != "repacked" or row.get("hot_coverage") is None:
-        return mode
+def _percent_text(coverage) -> str | None:
     try:
-        pct = float(row["hot_coverage"]) * 100.0
+        pct = float(coverage) * 100.0
     except (TypeError, ValueError):
-        return mode
+        return None
+    if pct != pct:
+        return None
     if abs(pct - round(pct)) < 1e-6:
-        return f"repacked ({int(round(pct))}%)"
-    return f"repacked ({pct:.1f}%)"
+        return str(int(round(pct)))
+    return f"{pct:.1f}"
+
+
+def _pack_label(row: dict) -> str | None:
+    """Budget and coverage text that sits inside a mode label's parentheses.
+
+    A positive ``repack_vram_budget_mib`` is ``5400 MiB`` plus the fit percent
+    when ``hot_coverage`` was recorded. Coverage mode stays ``80%``.
+    """
+    try:
+        budget = normalize_budget_mib(row.get("repack_vram_budget_mib"))
+    except ValueError:
+        budget = None
+    percent = _percent_text(row.get("hot_coverage"))
+    if budget is not None:
+        if percent is not None:
+            return f"{budget} MiB, {percent}%"
+        return f"{budget} MiB"
+    mode = str(row.get("mode") or "")
+    if mode == "repacked" and percent is not None:
+        return f"{percent}%"
+    return None
+
+
+def _mode_label(row: dict) -> str:
+    mode = str(row.get("mode") or "")
+    pack = _pack_label(row)
+    if mode == "repacked-draft":
+        drafted = draft_mode_label(row) or "repacked-draft"
+        if not pack:
+            return drafted
+        prefix = "repacked-draft ("
+        if drafted.startswith(prefix) and drafted.endswith(")"):
+            inner = drafted[len(prefix):-1]
+            return f"repacked-draft ({pack}, {inner})"
+        return f"repacked-draft ({pack})"
+    if mode != "repacked":
+        return mode
+    if pack:
+        return f"repacked ({pack})"
+    return mode
 
 
 def expert_us_estimate(plan: dict) -> float | None:
@@ -1336,7 +1751,8 @@ def render_summary(
         "(prompt eval plus generation). wall s is the process clock, including load.",
         "The cost-model column is expert-read microseconds per token from TierWiseAI.",
         "Those are different units. A smaller microsecond estimate is not a tok/s prediction.",
-        "A repacked row notes the hot-coverage percent that fit with zero host fallback.",
+        "A repacked row notes the hot-coverage percent that fit with zero host fallback. "
+        "A VRAM-budget pack notes that budget in MiB, then the percent when it was recorded.",
         "A repacked-draft row is that same hot/cold GGUF plus a VRAM-resident draft model. "
         "drafted, accepted, and acceptance_rate are copied from the llama-completion log when it prints them. "
         "GPU telemetry uses the same 1 Hz sample windows as repacked.",
@@ -1392,8 +1808,12 @@ def _cell(value) -> str:
 
 def _efficiency_value(row: dict, key: str):
     block = row.get("efficiency")
-    if isinstance(block, dict) and key in block:
+    if isinstance(block, dict) and block.get(key) is not None:
         return block.get(key)
+    if key == "avg_power_w" and row.get("avg_watts") is not None:
+        return row.get("avg_watts")
+    if key == "joules_per_token" and row.get("j_per_token") is not None:
+        return row.get("j_per_token")
     return row.get(key)
 
 
@@ -1469,6 +1889,18 @@ def main(argv: list[str] | None = None) -> int:
     draft.add_argument("--draft-max", type=int, required=True)
     draft.add_argument("--gpu-layers", type=int, default=99)
     draft.add_argument("--out", required=True)
+    cache = sub.add_parser("select-cache")
+    cache.add_argument("--rows", default="")
+    cache.add_argument("--results", default="")
+    cache.add_argument("--out", required=True)
+    cache.add_argument("--n-predict", type=int, required=True)
+    cache.add_argument("--repeat", type=int, required=True)
+    cache.add_argument("--hot-coverage", default="0.80")
+    cache.add_argument("--vram-budget-mib", default="")
+    cache.add_argument("--draft-model", default="")
+    cache.add_argument("--draft-max", default="")
+    cache.add_argument("--force-mode", action="append", default=[])
+    cache.add_argument("--force", action="store_true")
     timings = sub.add_parser("summary")
     timings.add_argument("--rows", required=True)
     timings.add_argument("--patches", required=True)
@@ -1563,6 +1995,23 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         Path(args.out).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return 0
+    if args.cmd == "select-cache":
+        primary = load_bench_rows(args.rows) if args.rows else []
+        secondary = load_bench_rows(args.results) if args.results else []
+        merged = merge_cached_sources(primary, secondary)
+        chosen = select_cached_rows(
+            merged,
+            n_predict=args.n_predict,
+            repeats=args.repeat,
+            force=bool(args.force),
+            force_modes=args.force_mode,
+            vram_budget_mib=args.vram_budget_mib,
+            hot_coverage=args.hot_coverage,
+            draft_model=args.draft_model,
+            draft_max=args.draft_max,
+        )
+        Path(args.out).write_text(json.dumps(chosen, indent=2) + "\n", encoding="utf-8")
         return 0
     rows = read_json(args.rows)
     patches_doc = read_json(args.patches)
