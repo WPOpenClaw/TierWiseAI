@@ -12,7 +12,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/concentration.py`](src/tierwiseai/concentration.py) — `gini`, `normalized_entropy`, `classify_layer`, `layer_report`.
 - [`src/tierwiseai/errors.py`](src/tierwiseai/errors.py) — `UserFacingError`.
 - [`src/tierwiseai/gguf_model.py`](src/tierwiseai/gguf_model.py) — `read_gguf`, `synthetic_moe`, `mock_model`, `kv_bytes`.
-- [`src/tierwiseai/heatmap.py`](src/tierwiseai/heatmap.py) — `load_heatmap`, `build_heatmap`, `merge_heatmaps`, `place_experts`, `write_heatmap_seed`, `tiers_from_hardware`.
+- [`src/tierwiseai/heatmap.py`](src/tierwiseai/heatmap.py) — `load_heatmap`, `build_heatmap`, `merge_heatmaps`, `heatmap_from_layer_counts`, `import_routing_capture`, `place_experts`, `write_heatmap_seed`, `tiers_from_hardware`.
 - [`src/tierwiseai/imatrix.py`](src/tierwiseai/imatrix.py) — `imatrix_command`, `profile_from_imatrix`, `profile_from_trace`.
 - [`src/tierwiseai/io_util.py`](src/tierwiseai/io_util.py) — `dump_json`, `load_json`, `package_data`, `package_text`.
 - [`src/tierwiseai/learning.py`](src/tierwiseai/learning.py) — `new_state`, `ema_update`, `advance_streak`, `disposition`, `ingest_window`.
@@ -27,7 +27,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/textio.py`](src/tierwiseai/textio.py) — `decode_tool_output`, `read_text`, `read_json` (UTF-16 and UTF-8 BOM).
 - [`src/tierwiseai/trace.py`](src/tierwiseai/trace.py) — `read_trace`, `write_trace`, `counts_from_trace` (MCT1).
 - [`src/tierwiseai/units.py`](src/tierwiseai/units.py) — `MIB`, `GIB`, `pcie_peak_gbps`, `margin_mib`.
-- [`src/tierwiseai/windows_bench.py`](src/tierwiseai/windows_bench.py) — `bench_commands`, `parse_llama_timings`, `build_results`, `render_summary`.
+- [`src/tierwiseai/windows_bench.py`](src/tierwiseai/windows_bench.py) — `bench_commands`, `parse_llama_timings`, `heatmap_capture_plan`, `build_results`, `render_summary`.
 - [`src/tierwiseai/data/specs.yaml`](src/tierwiseai/data/specs.yaml) — published peaks the matcher uses; every row has a source.
 - [`src/tierwiseai/data/`](src/tierwiseai/data/) — mock `nvidia-smi`, `amd-smi`, `dmidecode`, `lscpu`, and `--list-devices` fixtures.
 
@@ -59,6 +59,9 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - `heatmap show` — print a heatmap (`cli._cmd_heatmap_show`).
 - `heatmap place` — pack experts into tiers (`cli._cmd_heatmap_place`).
 - `heatmap export-seed` — `--moe-cache-seed` file from a heatmap (`cli._cmd_heatmap_export`).
+- `heatmap import` — MCT1 or imatrix GGUF into a per-layer heatmap (`cli._cmd_heatmap_import`).
+- `heatmap assemble` — rebuild `heatmap.json` from capture fragments (`cli._cmd_heatmap_assemble`).
+- `heatmap capture-plan` — lightweight capture argv, not a timed run (`cli._cmd_heatmap_capture_plan`).
 
 ## `python -m tierwiseai.windows_bench`
 
@@ -75,7 +78,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`scripts/windows/update.ps1`](scripts/windows/update.ps1) — refresh only the repo checkout.
 - [`scripts/windows/fetch-models.ps1`](scripts/windows/fetch-models.ps1) — resume GGUF downloads and check byte lengths in `models.json`.
 - [`scripts/windows/models.json`](scripts/windows/models.json) — OLMoE Q4 and Qwen3-30B-A3B Q4/Q5 lengths and hashes.
-- [`scripts/windows/bench.ps1`](scripts/windows/bench.ps1) — stock vs baseline-moe vs tuned; `-Prompts`, `-Heatmap`, resumable `-Force`.
+- [`scripts/windows/bench.ps1`](scripts/windows/bench.ps1) — stock vs baseline-moe vs tuned; `-Prompts`, `-Heatmap`, `-SkipHeatmap`, resumable `-Force`, per-domain heatmap capture.
 - [`scripts/windows/prompts.ps1`](scripts/windows/prompts.ps1) — `Get-TierwisePromptCatalog`, `Resolve-TierwisePromptSet` (`all` or a comma list).
 - [`scripts/windows/calibrate.ps1`](scripts/windows/calibrate.ps1) — flag sweep into `results\profiles.json`.
 - [`scripts/windows/build-patched.ps1`](scripts/windows/build-patched.ps1) — optional CUDA build of the pinned llama.cpp; refuses to download a compiler.

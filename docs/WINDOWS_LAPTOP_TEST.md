@@ -130,7 +130,8 @@ Time is not a measurement from this repository. The arithmetic from the byte cou
 4. Runs `src/tierwiseai/prompts/physics.txt` and `code.txt`. `-Prompts all` also runs `agentic_tools`, `sysadmin_devops`, `long_context_rag`, and `writing_general`. The default stays the two short packs.
 5. Samples `nvidia-smi` memory.used while each process runs and keeps the peak.
 6. Parses `prompt eval time` and `eval time` tokens per second from the log.
-7. Writes `results\RESULTS.md` and `results\RESULTS.json`. The JSON `meta` object records the runner, llama.cpp version text, repo SHA, hardware fingerprint, patch flags, per-domain rows, and heatmap status. Pass `-Heatmap` with a heatmap JSON, or drop `trace-<domain>.jsonl` / `trace-<domain>.mct1` in the results directory, to fill tier placement. Otherwise `meta.heatmap.status` is `not_captured_on_unpatched_binary`. The markdown table stays the human view.
+7. After the timed rows, captures one lightweight routing pass per model and prompt. `tierwise-llama-b13104-win-cuda-x64.zip` does not include `llama-imatrix.exe`. The pass sets `LLAMA_MOE_CACHE_TRACE` on `llama-completion.exe`, pins expert tensors to CPU, and merges per-layer counts into `results\heatmap.json`. `-SkipHeatmap` skips that pass. `-Heatmap <path>` uses that file instead. `-Force` recaptures. Already captured domains are skipped otherwise.
+8. Writes `results\RESULTS.md` and `results\RESULTS.json`. The JSON `meta` object records the runner, llama.cpp version text, repo SHA, hardware fingerprint, patch flags, per-domain rows, and heatmap status. `meta.heatmap.status` is `captured` when a heatmap file or router trace is present, `not_captured` when a patched binary (`pci=` or `--moe-cache-seed`) produced none, and `not_captured_on_unpatched_binary` only for a binary that advertises neither. Patched Windows CUDA builds report `host_fallback` and `hot_cold_tensors` as true. When a heatmap is captured, `RESULTS.md` adds a per-domain table of top layers, the hottest expert, and concentration. The timing table stays the human view of the benchmark.
 
 The cost-model column is the sum of per-layer expert-read microseconds from the planner. Tokens per second are the llama-cli log. Those units are different. A smaller microsecond estimate is not a prediction of tokens per second. The results file says that in the same table.
 
@@ -152,7 +153,7 @@ With the official zip, it cannot prove:
 - `GGML_GPU_HOST_FALLBACK` and `LLAMA_GPU_NO_HOST_FALLBACK`. The CUDA host-memory guard is a patch. The official binary will not log it.
 - Qwen3-MoE hot/cold split tensors (`blk.N.ffn_*_exps.weight.cold`). The stock loader does not know that layout. `tierwise repack` output is not part of this test.
 
-A TierWiseAI patched zip advertises `pci=` and `--moe-cache-seed`. `bench.ps1` records that from `--help` and `--list-devices`. It still does not invent tokens/s.
+A TierWiseAI patched zip advertises `pci=` and `--moe-cache-seed`. `bench.ps1` records that from `--help` and `--list-devices`. On that CUDA build it also reports host fallback and hot/cold tensors, and it captures per-domain heatmaps with `LLAMA_MOE_CACHE_TRACE` on `llama-completion.exe`. The zip does not include `llama-imatrix.exe`, and the capture does not require a recompile. It still does not invent tokens/s.
 
 The laptop still cannot prove:
 

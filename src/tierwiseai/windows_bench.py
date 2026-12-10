@@ -17,13 +17,26 @@ from typing import Iterable
 from tierwiseai.heatmap import (
     HeatmapError,
     build_heatmap,
+    domain_activation_summary,
     load_heatmap,
+    model_slug,
     place_experts,
     tiers_from_hardware,
 )
+from tierwiseai.imatrix import imatrix_command
 from tierwiseai.prompt_packs import PROMPT_PACKS
 from tierwiseai.textio import read_json, read_text
 from tierwiseai.trace import TraceError, read_trace
+
+# Dedicated heatmap pass. These are not the timed bench settings.
+# llama-moe-cache.cpp records a lookup only when the ubatch is at most 32
+# (max_batch) and the layer's experts are host-resident with a cache budget.
+HEATMAP_N_PREDICT = 16
+HEATMAP_CTX = 4096
+HEATMAP_UBATCH = 32
+HEATMAP_CACHE_MIB = 512
+HEATMAP_TRACE_ENV = "LLAMA_MOE_CACHE_TRACE"
+_EXPERT_CPU_OT = r"\.ffn_.*_exps\.=CPU"
 
 # Same shape as heatmap._DOMAIN. Trace file stems use it so a bench log is not a domain.
 _DOMAIN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
@@ -506,33 +519,71 @@ def parse_llama_version(text: str) -> str | None:
     return None
 
 
-def patched_capabilities(help_text: str, list_devices: str = "") -> dict[str, bool]:
-    """Which TierWiseAI patch features this binary's text actually shows.
+def binary_advertises_patches(help_text: str, list_devices: str = "") -> bool:
+    """True when ``--help`` or ``--list-devices`` shows the TierWiseAI series.
 
-    ``pci=`` is printed by ``--list-devices`` on the patched binary, not by
-    ``--help``, so the device listing is consulted for that one flag. The
-    other three are strings the help text would have to mention. A stock zip
-    is false on all four. This does not invent a capability the text lacks.
+    ``0001`` prints ``pci=`` and ``--moe-cache-seed``. The Windows CUDA zip
+    applies ``0001`` through ``0004`` together, so either string means this
+    is a patched build rather than an official llama.cpp zip.
+    """
+    text = help_text or ""
+    devices = list_devices or ""
+    return ("pci=" in devices) or ("pci=" in text) or ("--moe-cache-seed" in text)
+
+
+def _cuda_devices(list_devices: str) -> bool:
+    """True when ``--list-devices`` names a CUDA device, as the Windows zip does."""
+    return re.search(r"\bCUDA\d*\b", list_devices or "", re.IGNORECASE) is not None
+
+
+def _host_fallback_observed(rows: Iterable[dict] | None) -> bool:
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("host_fallback_seen"):
+            return True
+    return False
+
+
+def patched_capabilities(
+    help_text: str,
+    list_devices: str = "",
+    *,
+    rows: Iterable[dict] | None = None,
+) -> dict[str, bool]:
+    """Which TierWiseAI patch features this binary has.
+
+    ``pci=`` and ``--moe-cache-seed`` are the flags the help text and the
+    device listing actually print.     ``GGML_GPU_HOST_FALLBACK`` (patch 0002) and Qwen3-MoE hot/cold tensors
+    (patch 0003) are compiled into that series, but neither string is in
+    ``--help``. Hot/cold is reported for every patched build. Host fallback
+    is reported when the help text names it, when a row saw
+    ``host_fallback_seen``, or when a patched build's device list names CUDA
+    (the Windows zip compiles 0002; the Linux CPU archive does not). A stock
+    zip stays false unless a row already recorded ``host_fallback_seen``.
     """
     help_text = help_text or ""
     folded = help_text.lower()
     devices = list_devices or ""
+    pci = ("pci=" in devices) or ("pci=" in help_text)
+    seed = "--moe-cache-seed" in help_text
+    series = pci or seed
+    text_fallback = (
+        "GGML_GPU_HOST_FALLBACK" in help_text
+        or "LLAMA_GPU_NO_HOST_FALLBACK" in help_text
+        or "host fallback" in folded
+        or "no-host-fallback" in folded
+    )
+    text_hot = (
+        "weight.cold" in folded
+        or "hot/cold" in folded
+        or "hot-cold" in folded
+        or "ffn_exps_cold" in folded
+        or "exps.weight.cold" in folded
+    )
     return {
-        "pci_listing": ("pci=" in devices) or ("pci=" in help_text),
-        "moe_cache_seed": "--moe-cache-seed" in help_text,
-        "host_fallback": (
-            "GGML_GPU_HOST_FALLBACK" in help_text
-            or "LLAMA_GPU_NO_HOST_FALLBACK" in help_text
-            or "host fallback" in folded
-            or "no-host-fallback" in folded
-        ),
-        "hot_cold_tensors": (
-            "weight.cold" in folded
-            or "hot/cold" in folded
-            or "hot-cold" in folded
-            or "ffn_exps_cold" in folded
-            or "exps.weight.cold" in folded
-        ),
+        "pci_listing": pci,
+        "moe_cache_seed": seed,
+        "host_fallback": text_fallback or _host_fallback_observed(rows) or (series and _cuda_devices(devices)),
+        "hot_cold_tensors": text_hot or series,
     }
 
 
@@ -745,7 +796,23 @@ def summarize_captured_heatmap(
     out: dict[str, dict] = {}
     for name, experts in heatmap.items():
         top = [{"id": key, "score": score} for key, score in list(experts.items())[:_TOP_EXPERTS]]
-        entry: dict = {"expert_count": len(experts), "top_experts": top}
+        activation = domain_activation_summary(experts)
+        entry: dict = {
+            "expert_count": len(experts),
+            "top_experts": top,
+            "hottest": activation["hottest"],
+            "top_layers": activation["top_layers"],
+            "concentration": {
+                "gini": activation["gini"],
+                "top_share": activation["top_share"],
+                "top_fraction": activation["top_fraction"],
+                "layers_observed": activation["layers_observed"],
+                "flat_keys": activation["flat_keys"],
+                "skewed_layers": activation["skewed_layers"],
+                "spread_layers": activation["spread_layers"],
+                "empty_layers": activation["empty_layers"],
+            },
+        }
         info = stats.get(name) or {}
         if info:
             entry["records"] = info.get("records")
@@ -774,6 +841,140 @@ def summarize_captured_heatmap(
     return {"status": "captured", "domains": out, "missing_domains": missing}
 
 
+def heatmap_capture_plan(
+    *,
+    runner: str,
+    model: str,
+    prompt_file: str,
+    domain: str,
+    help_text: str,
+    capture_root: str | Path,
+    imatrix_exe: str = "",
+    imatrix_help: str = "",
+    nbytes: int = 0,
+    force: bool = False,
+) -> dict:
+    """Argv for one lightweight per-domain capture. This is not a timed run.
+
+    ``tierwise-llama-b13104-win-cuda-x64.zip`` packages ``llama-completion.exe``,
+    ``llama-cli.exe``, and ``llama-server.exe``. It does not package
+    ``llama-imatrix.exe``. When that executable is present anyway, it is the
+    first attempt: ``--output-format gguf`` writes ``.counts`` for every expert.
+    Otherwise ``LLAMA_MOE_CACHE_TRACE`` on the runner writes an MCT1 file.
+    The cache only traces layers whose experts are host-resident, so expert
+    tensors are pinned to CPU. ``--ubatch-size 32`` matches the cache
+    ``max_batch``, which skips larger prompt batches.
+    """
+    if not _DOMAIN_NAME.fullmatch(domain):
+        raise HeatmapError(f"domain {domain!r} is not a usable name")
+    slug = model_slug(model)
+    root = Path(capture_root)
+    fragment = root / slug / f"{domain}.json"
+    if fragment.is_file() and not force:
+        try:
+            loaded = load_heatmap(fragment)
+        except HeatmapError:
+            loaded = {}
+        if domain in loaded:
+            return {
+                "skip": True,
+                "attempts": [],
+                "reason": "already captured",
+                "domain": domain,
+                "model": str(model),
+                "bytes": int(nbytes),
+                "fragment": str(fragment),
+            }
+    attempts: list[dict] = []
+    imatrix_path = Path(imatrix_exe) if imatrix_exe else None
+    if imatrix_path is not None and imatrix_path.is_file():
+        output = root / slug / f"{domain}.imatrix.gguf"
+        argv = imatrix_command(str(imatrix_path), model, prompt_file, str(output))
+        if "--chunks" in (imatrix_help or ""):
+            argv += ["--chunks", "4"]
+        if imatrix_help:
+            argv, _dropped = filter_argv_for_binary(argv, imatrix_help)
+        attempts.append(
+            {
+                "method": "imatrix",
+                "argv": argv,
+                "env": {},
+                "output": str(output),
+                "note": (
+                    "llama-imatrix --output-format gguf --no-ppl writes per-layer "
+                    ".counts tensors for every expert."
+                ),
+            }
+        )
+    help_body = help_text or ""
+    if "--moe-cache-mib" in help_body:
+        output = root / slug / f"{domain}.mct1"
+        argv = [
+            runner,
+            "-m",
+            model,
+            "-ngl",
+            "99",
+            "--fit",
+            "off",
+            "-c",
+            str(HEATMAP_CTX),
+            "-n",
+            str(HEATMAP_N_PREDICT),
+            "-f",
+            prompt_file,
+            "--moe-cache-mib",
+            str(HEATMAP_CACHE_MIB),
+            "-ot",
+            _EXPERT_CPU_OT,
+        ]
+        if "--ubatch-size" in help_body:
+            argv += ["--ubatch-size", str(HEATMAP_UBATCH)]
+        elif re.search(r"(?:^|\s)-ub(?:\s|,|$)", help_body):
+            argv += ["-ub", str(HEATMAP_UBATCH)]
+        for flag in noninteractive_flags(help_body):
+            if flag not in argv:
+                argv.append(flag)
+        argv, _dropped = filter_argv_for_binary(argv, help_body)
+        attempts.append(
+            {
+                "method": "mct1",
+                "argv": argv,
+                "env": {HEATMAP_TRACE_ENV: str(output)},
+                "output": str(output),
+                "note": (
+                    "LLAMA_MOE_CACHE_TRACE is the MCT1 writer in llama-moe-cache.cpp "
+                    "on the shipped llama-completion.exe. "
+                    "tierwise-llama-b13104-win-cuda-x64.zip does not include llama-imatrix.exe. "
+                    "Expert tensors are pinned to CPU with -ot so the cache can see every expert layer. "
+                    "ubatch 32 matches the cache max_batch so prompt tokens are recorded. "
+                    "This pass is not a timed benchmark row."
+                ),
+            }
+        )
+    reason = ""
+    if not attempts:
+        reason = (
+            "No llama-imatrix.exe and this binary's --help does not list --moe-cache-mib, "
+            "so a routing heatmap cannot be captured."
+        )
+    return {
+        "skip": False,
+        "attempts": attempts,
+        "reason": reason,
+        "domain": domain,
+        "model": str(model),
+        "bytes": int(nbytes),
+        "fragment": str(fragment),
+    }
+
+
+def _heatmap_absent(domains: list[str], *, patched: bool) -> dict:
+    if patched:
+        return {"status": "not_captured", "domains": list(domains)}
+    return {"status": "not_captured_on_unpatched_binary", "domains": list(domains)}
+
+
 def build_heatmap_field(
     *,
     domains: list[str],
@@ -781,12 +982,15 @@ def build_heatmap_field(
     trace_dir: str | None = None,
     hardware: dict | None = None,
     plans: list[dict] | None = None,
+    help_text: str = "",
+    list_devices: str = "",
 ) -> dict:
     """Per-domain heatmap summary, or an explicit not-captured marker.
 
     An explicit heatmap file wins. Otherwise router traces under ``trace_dir``
-    are aggregated with ``heatmap.build_heatmap``. With neither, the status
-    string tells a downstream agent that this binary did not capture routing.
+    are aggregated with ``heatmap.build_heatmap``. With neither, a patched
+    binary (``pci=`` or ``--moe-cache-seed``) is ``not_captured``. The
+    unpatched status is only for a binary that does not advertise the series.
     """
     plans = list(plans or [])
     if heatmap_path:
@@ -799,7 +1003,9 @@ def build_heatmap_field(
         return summary
     found = discover_router_traces(trace_dir)
     if not found:
-        return {"status": "not_captured_on_unpatched_binary", "domains": list(domains)}
+        return _heatmap_absent(
+            domains, patched=binary_advertises_patches(help_text, list_devices)
+        )
     loaded: dict[str, dict[str, float]] = {}
     errors: dict[str, str] = {}
     stats: dict[str, dict] = {}
@@ -830,8 +1036,16 @@ def build_heatmap_field(
 def _heatmap_markdown(heatmap: dict | None) -> str | None:
     if not heatmap:
         return None
-    if heatmap.get("status") == "not_captured_on_unpatched_binary":
+    status = heatmap.get("status")
+    if status == "not_captured_on_unpatched_binary":
         return "Heatmap: not captured on this binary. See RESULTS.json meta.heatmap."
+    if status == "not_captured":
+        return (
+            "Heatmap: not captured. This binary can record MoE routing, "
+            "but this run has no heatmap file. See RESULTS.json meta.heatmap."
+        )
+    if status != "captured":
+        return None
     domains = heatmap.get("domains")
     count = len(domains) if isinstance(domains, dict) else 0
     noun = "domain" if count == 1 else "domains"
@@ -839,6 +1053,64 @@ def _heatmap_markdown(heatmap: dict | None) -> str | None:
         f"Heatmap: captured for {count} {noun}. "
         "Tier placement is in RESULTS.json meta.heatmap."
     )
+
+
+def _heatmap_section(heatmap: dict | None) -> list[str]:
+    """Concise per-domain layer and concentration table for RESULTS.md."""
+    if not heatmap or heatmap.get("status") != "captured":
+        return []
+    domains = heatmap.get("domains")
+    if not isinstance(domains, dict) or not domains:
+        return []
+    lines = [
+        "## Expert heatmap",
+        "",
+        "Shares are activation mass within the domain, not tokens/s. "
+        "Top layers sum per-layer expert shares. Gini near 1 is concentrated.",
+        "",
+        "| domain | experts | layers | gini | top 20% | skewed | hottest | top layers |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
+    ]
+    for name, entry in domains.items():
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("error") and "expert_count" not in entry:
+            detail = str(entry.get("error") or "").replace("|", "/")
+            lines.append(f"| {name} |  |  |  |  |  | {detail} |  |")
+            continue
+        conc = entry.get("concentration") or {}
+        hottest = entry.get("hottest") or {}
+        if hottest.get("id") is None:
+            hot = ""
+        else:
+            hot = f"{hottest.get('id')} {_cell(hottest.get('score'))}"
+        layer_bits = []
+        for item in entry.get("top_layers") or []:
+            layer_bits.append(f"L{item.get('layer')} {_cell(item.get('score'))}%")
+        if layer_bits:
+            layers_cell = ", ".join(layer_bits)
+        elif conc.get("flat_keys"):
+            layers_cell = "flat keys"
+        else:
+            layers_cell = ""
+        lines.append(
+            "| {name} | {experts} | {layers} | {gini} | {share} | {skew} | {hot} | {top} |".format(
+                name=name,
+                experts=_cell(entry.get("expert_count")),
+                layers=_cell(conc.get("layers_observed")),
+                gini=_cell(conc.get("gini")),
+                share=_cell(conc.get("top_share")),
+                skew=_cell(conc.get("skewed_layers")),
+                hot=hot,
+                top=layers_cell,
+            )
+        )
+    missing = heatmap.get("missing_domains") or []
+    if missing:
+        lines.append("")
+        lines.append("Missing domains: " + ", ".join(str(name) for name in missing) + ".")
+    lines.append("")
+    return lines
 
 
 def build_results(
@@ -872,13 +1144,15 @@ def build_results(
         trace_dir=trace_dir,
         hardware=hardware,
         plans=plans,
+        help_text=help_text,
+        list_devices=list_devices,
     )
     meta = {
         "generated_at": generated_at or utc_now(),
         "repo_commit": normalize_commit(repo_commit),
         "llama_runner": normalize_runner(runner),
         "llama_version": parse_llama_version(version_text),
-        "patched_capabilities": patched_capabilities(help_text, list_devices),
+        "patched_capabilities": patched_capabilities(help_text, list_devices, rows=rows),
         "hardware_fingerprint": (hardware or {}).get("fingerprint") if hardware else None,
         "ram_gib": ram_gib(hardware),
         "gpus": gpu_summary(hardware),
@@ -916,6 +1190,7 @@ def render_summary(
     if heat_line:
         lines.append(heat_line)
         lines.append("")
+    lines.extend(_heatmap_section(heatmap))
     lines.append(
         "| model | prompt | mode | status | wall s | prompt tok/s | gen tok/s | VRAM peak MiB | host-fallback log | expert µs estimate |"
     )

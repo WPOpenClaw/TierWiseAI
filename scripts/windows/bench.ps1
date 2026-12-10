@@ -4,7 +4,8 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File E:\TierWise\repo\scripts\windows\bench.ps1 -Root E:\TierWise
 #   -Prompts physics,code   (default) or -Prompts all
-#   -Heatmap E:\TierWise\results\heatmap.json   optional expert heatmap
+#   -Heatmap E:\TierWise\results\heatmap.json   use this file and skip auto-capture
+#   -SkipHeatmap   do not run the per-domain capture pass
 param()
 $Root = "E:\TierWise"
 $NPredict = 512
@@ -13,6 +14,7 @@ $RunTimeoutSec = 600
 $Force = $false
 $PromptSpec = "physics,code"
 $Heatmap = ""
+$SkipHeatmap = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         "-Root" { $Root = [string]$args[++$i] }
@@ -22,6 +24,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         "-Force" { $Force = $true }
         "-Prompts" { $PromptSpec = [string]$args[++$i] }
         "-Heatmap" { $Heatmap = [string]$args[++$i] }
+        "-SkipHeatmap" { $SkipHeatmap = $true }
     }
 }
 if ($Repeat -lt 1) { $Repeat = 1 }
@@ -278,6 +281,7 @@ if (Test-Path $catalogPath) {
 }
 $repair = "powershell -NoProfile -ExecutionPolicy Bypass -File $Root\repo\scripts\windows\fetch-models.ps1 -Root $Root"
 $planned = @()
+$heatmapModels = @()
 foreach ($modelPath in $present) {
     $modelName = Split-Path $modelPath -Leaf
     $fileBytes = (Get-Item $modelPath).Length
@@ -300,6 +304,11 @@ foreach ($modelPath in $present) {
             }
         }
         continue
+    }
+    $heatmapModels += [pscustomobject]@{
+        Path = $modelPath
+        Name = $modelName
+        Bytes = $fileBytes
     }
     $planPath = Join-Path $results ("plan-" + $modelName + ".json")
     Write-Host "Planning $modelName"
@@ -472,6 +481,175 @@ foreach ($job in $planned) {
         $notes += "$($job.Mode) $($job.Model) $($job.Prompt) exited $($measured.Exit). See $logErr"
     }
     Write-ResultFile $rows $rowsPath
+}
+
+# Heatmap capture is a separate pass. It does not append timed rows.
+# tierwise-llama-b13104-win-cuda-x64.zip ships llama-completion.exe and does
+# not ship llama-imatrix.exe. capture-plan uses llama-imatrix when that exe
+# is on disk, and otherwise LLAMA_MOE_CACHE_TRACE on the runner.
+$captureRoot = Join-Path $results "heatmap-capture"
+$capturedHeatmap = Join-Path $results "heatmap.json"
+if ($Heatmap) {
+    $notes += "Heatmap file was passed with -Heatmap. Automatic capture was not run."
+} elseif ($SkipHeatmap) {
+    $notes += "Heatmap capture skipped (-SkipHeatmap)."
+} else {
+    $notes += "Heatmap capture is a separate pass and is not included in the timed rows. llama-imatrix.exe is used when it is installed. Otherwise LLAMA_MOE_CACHE_TRACE is set on the runner with expert tensors pinned to CPU."
+    if ($Force) {
+        if (Test-Path -LiteralPath $captureRoot) {
+            Remove-Item -LiteralPath $captureRoot -Recurse -Force
+        }
+        if (Test-Path -LiteralPath $capturedHeatmap) {
+            Remove-Item -LiteralPath $capturedHeatmap -Force
+        }
+    }
+    New-Item -ItemType Directory -Force -Path $captureRoot | Out-Null
+    $imatrixExe = ""
+    $imatrixHelp = ""
+    $imatrixHit = Get-ChildItem (Join-Path $Root "llama") -Filter "llama-imatrix.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($imatrixHit) {
+        $imatrixExe = [string]$imatrixHit.FullName
+        $imatrixHelp = Join-Path $results "llama-imatrix-help.txt"
+        try {
+            Save-NativeExeOutput $imatrixExe "--help" $imatrixHelp
+        } catch {
+            Write-Warning ("Could not read llama-imatrix --help: {0}" -f $_.Exception.Message)
+            $imatrixHelp = ""
+        }
+    }
+    $captureJobs = @()
+    foreach ($heatModel in $heatmapModels) {
+        foreach ($prompt in $prompts) {
+            $captureJobs += [pscustomobject]@{
+                ModelPath = [string]$heatModel.Path
+                ModelName = [string]$heatModel.Name
+                Bytes = [int64]$heatModel.Bytes
+                Prompt = [string]$prompt.Name
+                PromptFile = [string]$prompt.File
+            }
+        }
+    }
+    $captureTotal = $captureJobs.Count
+    $captureIndex = 0
+    $heatmapStart = Get-Date
+    $heatmapWalls = New-Object System.Collections.Generic.List[double]
+    foreach ($capJob in $captureJobs) {
+        $captureIndex += 1
+        $label = "{0} {1}" -f $capJob.ModelName, $capJob.Prompt
+        try {
+            $specPath = Join-Path $results ("heatmap-plan-" + $capJob.ModelName + "-" + $capJob.Prompt + ".json")
+            $planArgs = @(
+                "-m", "tierwiseai", "heatmap", "capture-plan",
+                "--runner", $runner,
+                "--model", $capJob.ModelPath,
+                "--prompt-file", $capJob.PromptFile,
+                "--domain", $capJob.Prompt,
+                "--help-file", $helpPath,
+                "--capture-root", $captureRoot,
+                "--bytes", ([string]$capJob.Bytes),
+                "--output", $specPath
+            )
+            if ($Force) { $planArgs += "--force" }
+            if ($imatrixExe) { $planArgs += @("--imatrix", $imatrixExe) }
+            if ($imatrixHelp -and (Test-Path -LiteralPath $imatrixHelp)) {
+                $planArgs += @("--imatrix-help", $imatrixHelp)
+            }
+            & $py @planArgs
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning ("Heatmap plan failed for {0} (exit {1}). Continuing." -f $label, $LASTEXITCODE)
+                $notes += ("Heatmap plan failed for {0}." -f $label)
+                continue
+            }
+            $spec = Read-JsonFile $specPath
+            if ($spec.skip) {
+                Write-Host ("heatmap [{0}/{1}] skip {2} (already captured; pass -Force to redo)" -f $captureIndex, $captureTotal, $label)
+                continue
+            }
+            $attempts = @(Expand-JsonValue $spec.attempts)
+            if ($attempts.Count -eq 0) {
+                $why = [string]$spec.reason
+                Write-Warning ("Heatmap capture unavailable for {0}: {1}" -f $label, $why)
+                $notes += ("Heatmap capture unavailable for {0}: {1}" -f $label, $why)
+                continue
+            }
+            $imported = $false
+            foreach ($attempt in $attempts) {
+                if ($imported) { break }
+                $method = [string]$attempt.method
+                $argv = New-Object System.Collections.Generic.List[string]
+                foreach ($part in (Expand-JsonValue $attempt.argv)) {
+                    [void]$argv.Add([string]$part)
+                }
+                if ($argv.Count -lt 1) {
+                    Write-Warning ("Heatmap {0} for {1} had no argv." -f $method, $label)
+                    continue
+                }
+                $traceEnv = ""
+                if ($null -ne $attempt.env -and $null -ne $attempt.env.LLAMA_MOE_CACHE_TRACE) {
+                    $traceEnv = [string]$attempt.env.LLAMA_MOE_CACHE_TRACE
+                }
+                $output = [string]$attempt.output
+                $outDir = Split-Path -Parent $output
+                if ($outDir -and -not (Test-Path -LiteralPath $outDir)) {
+                    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+                }
+                if ($traceEnv) { $env:LLAMA_MOE_CACHE_TRACE = $traceEnv }
+                $logOut = Join-Path $captureRoot ("log-" + $method + "-" + $capJob.ModelName + "-" + $capJob.Prompt + ".out.txt")
+                $logErr = Join-Path $captureRoot ("log-" + $method + "-" + $capJob.ModelName + "-" + $capJob.Prompt + ".err.txt")
+                $capLabel = "heatmap {0} {1}" -f $method, $label
+                try {
+                    $measuredCap = Invoke-Llama $argv.ToArray() $logOut $logErr $captureIndex $captureTotal $capLabel $heatmapStart $heatmapWalls
+                } finally {
+                    if ($traceEnv) {
+                        Remove-Item Env:\LLAMA_MOE_CACHE_TRACE -ErrorAction SilentlyContinue
+                    }
+                }
+                if ($measuredCap.TimedOut) {
+                    Write-Warning ("Heatmap {0} for {1} timed out after {2}s." -f $method, $label, $RunTimeoutSec)
+                }
+                if (-not (Test-Path -LiteralPath $output)) {
+                    Write-Warning ("Heatmap {0} for {1} wrote no file. See {2}" -f $method, $label, $logErr)
+                    continue
+                }
+                $importArgs = @(
+                    "-m", "tierwiseai", "heatmap", "import",
+                    "--domain", $capJob.Prompt,
+                    "--input", $output,
+                    "--model", $capJob.ModelPath,
+                    "--bytes", ([string]$capJob.Bytes),
+                    "--capture-root", $captureRoot,
+                    "--into", $capturedHeatmap
+                )
+                & $py @importArgs
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning ("Heatmap import ({0}) failed for {1} (exit {2})." -f $method, $label, $LASTEXITCODE)
+                    continue
+                }
+                $imported = $true
+                $notes += ("Heatmap {0} captured for {1} with {2}." -f $capJob.Prompt, $capJob.ModelName, $method)
+            }
+            if (-not $imported) {
+                $notes += ("Heatmap capture failed for {0}. Timed rows were kept." -f $label)
+            }
+        } catch {
+            Write-Warning ("Heatmap capture error for {0}: {1}" -f $label, $_.Exception.Message)
+            $notes += ("Heatmap capture error for {0}: {1}" -f $label, $_.Exception.Message)
+            Remove-Item Env:\LLAMA_MOE_CACHE_TRACE -ErrorAction SilentlyContinue
+        }
+    }
+    try {
+        & $py -m tierwiseai heatmap assemble --capture-root $captureRoot --into $capturedHeatmap
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning ("Heatmap assemble failed with exit {0}. Continuing." -f $LASTEXITCODE)
+            $notes += "Heatmap assemble failed. Timed rows were kept."
+        }
+    } catch {
+        Write-Warning ("Heatmap assemble error: {0}" -f $_.Exception.Message)
+        $notes += ("Heatmap assemble error: {0}" -f $_.Exception.Message)
+    }
+    if (Test-Path -LiteralPath $capturedHeatmap) {
+        $Heatmap = $capturedHeatmap
+    }
 }
 
 $notes += "expert_us_estimate is a cost-model sum in microseconds per token. tok/s columns are llama measurements. Do not treat one as a prediction of the other. wall_s is the measured process time."

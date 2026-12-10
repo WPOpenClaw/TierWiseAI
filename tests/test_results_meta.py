@@ -138,7 +138,13 @@ def test_heatmap_file_adds_tier_summary_without_new_timings(tmp_path: Path):
     assert heat["missing_domains"] == ["agentic_tools"]
     assert "expert_11" in {item["id"] for item in heat["domains"]["code"]["top_experts"]}
     assert "tok/s" not in json.dumps(heat)
-    assert "expert_42" not in text
+    assert physics["hottest"]["id"] == "expert_42"
+    assert physics["concentration"]["flat_keys"] == 2
+    assert physics["concentration"]["layers_observed"] == 0
+    assert physics["top_layers"] == []
+    assert "## Expert heatmap" in text
+    assert "expert_42" in text
+    assert "flat keys" in text
     assert "Heatmap: captured for 2 domains" in text
     assert payload["rows"][0]["gen_tokens_per_second"] is None
 
