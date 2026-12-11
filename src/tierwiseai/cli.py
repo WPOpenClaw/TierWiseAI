@@ -236,6 +236,11 @@ def main(argv: list[str] | None = None) -> int:
         help="seed file passed through as llama-server --moe-cache-seed",
     )
     plan.add_argument(
+        "--fast-interactive",
+        action="store_true",
+        help="opt-in: --load-mode mmap plus draft-mtp 2 with the MTP experts on CPU (repacked Qwen4 on llama-server)",
+    )
+    plan.add_argument(
         "--expert-mib",
         type=float,
         help="per-expert footprint when --heatmap is set (default: derive from the model)",
@@ -246,6 +251,22 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--plan", type=Path, required=True)
     serve.add_argument("--dry-run", action="store_true", default=True)
     serve.add_argument("-o", "--output", type=Path)
+    serve.add_argument(
+        "--fast-interactive",
+        action="store_true",
+        help=(
+            "opt-in preset for a repacked Qwen4 GGUF on llama-server: --load-mode mmap, and "
+            "--spec-type draft-mtp --spec-draft-n-max 2 with the MTP block's experts on CPU. "
+            "Without it, serve prints the plan unchanged."
+        ),
+    )
+    serve.add_argument(
+        "--mtp-block",
+        type=int,
+        action="append",
+        help="NextN block index for --fast-interactive (default: plan model metadata, else read --model, else 40 for qwen4exp)",
+    )
+    serve.add_argument("--model", type=Path, help="GGUF whose header names the MTP block, for --fast-interactive")
     serve.set_defaults(func=_cmd_serve)
 
     ab = sub.add_parser(
@@ -834,6 +855,8 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     placement = _heatmap_for_plan(args, hardware, model)
     if placement is not None:
         kwargs["heatmap_placement"] = placement
+    if getattr(args, "fast_interactive", False):
+        kwargs["fast_interactive"] = True
     plan = build_plan(hardware, model, profile, calibration=calibration, **kwargs)
     plan = _apply_calibrated_args(plan, hardware, model, args)
     if args.output:
@@ -915,8 +938,39 @@ def _cmd_spec_ab(args: argparse.Namespace) -> int:
     return 0 if all(r.get("status") == "ok" for r in result["rows"]) else 1
 
 
+def _serve_mtp_blocks(plan: dict, args: argparse.Namespace) -> list[int]:
+    from tierwiseai.fast_interactive import QWEN4_MTP_BLOCK_DEFAULT
+
+    if args.mtp_block:
+        return [int(b) for b in args.mtp_block]
+    model_info = plan.get("model") or {}
+    if "mtp_layers" in model_info:
+        return [int(b) for b in model_info.get("mtp_layers") or []]
+    if args.model:
+        return [int(b) for b in read_gguf(args.model).mtp_layers]
+    argv = list(plan.get("argv") or [])
+    name = argv[argv.index("-m") + 1] if "-m" in argv and argv.index("-m") + 1 < len(argv) else ""
+    if name and Path(name).is_file():
+        return [int(b) for b in read_gguf(Path(name)).mtp_layers]
+    arch = str(model_info.get("architecture") or "")
+    if arch in {"qwen4exp", "qwen4", "qwen4moe"} or "qwen4" in Path(name).name.lower():
+        print(
+            f"warning: MTP block not recorded in the plan and the GGUF is not readable here; assuming blk.{QWEN4_MTP_BLOCK_DEFAULT}.",
+            file=sys.stderr,
+        )
+        return [QWEN4_MTP_BLOCK_DEFAULT]
+    return []
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     plan = load_json(args.plan)
+    if getattr(args, "fast_interactive", False):
+        from tierwiseai.fast_interactive import apply_fast_interactive
+
+        plan = apply_fast_interactive(plan, mtp_blocks=_serve_mtp_blocks(plan, args))
+        for warning in plan.get("warnings") or []:
+            if warning.startswith(("fast-interactive", "MTP drafting", "--spec-draft-n-max")):
+                print(f"warning: {warning}", file=sys.stderr)
     payload = dry_run(plan)
     if args.output:
         dump_json(args.output, payload)
