@@ -1,0 +1,661 @@
+"""tierwise quality-gate: did a smaller quant lose intelligence?
+
+Why llama-perplexity and not llama-server
+-----------------------------------------
+Quality needs teacher forcing: score fixed text token by token. llama.cpp b13104
+llama-server `/completion` reports `n_probs`/`completion_probabilities` for *generated*
+tokens only (tools/server/README.md). There is no prompt-logprob or echo option, so a
+server could only score a text with one request per token. `llama-perplexity` does it in one
+pass and prints a running mean NLL per chunk (`--ppl-output-type 1`), which is what this
+module parses. `--ple` is a common option (LLAMA_EXAMPLE_COMMON in common/arg.cpp), so the
+Qwen4 PLE shard is passed to llama-perplexity exactly as it is to llama-server.
+
+The Windows setup scripts install only llama-cli, llama-server and llama-completion.
+llama-perplexity.exe ships in the official b13104 zip. docs/PHASE2_SPRINT2.md shows how to
+unpack that zip next to (not over) the patched bin. A repack only permutes experts, so quality
+measured on the stock GGUF is the quality of its repack.
+
+Method
+------
+Each domain is scored in its own llama-perplexity run over a built-in text (or `--eval-file`).
+llama-perplexity scores the second half of every `--ctx` window, so each chunk contributes the
+same number of tokens. The running mean NLL after chunk k gives chunk k's own mean NLL by
+differencing, and that makes paired baseline/candidate chunk differences available for a
+standard error on delta NLL. The corpus is small by design, so read delta NLL together with its
+standard error. WikiText-2 through `--eval-file` is the usual reference text.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+from typing import Any, Sequence
+
+from tierwiseai.errors import UserFacingError
+
+SCHEMA = "tierwise.quality_gate/1"
+DOMAINS = ("coding", "math", "reasoning", "writing", "agentic")
+DEFAULT_MAX_DELTA_NLL = 0.05
+DEFAULT_WARN_FRACTION = 0.5
+OFFLOAD_MODES = ("fit", "cpu-moe", "none")
+# Runners that cannot score a fixed text. Named in the error so the fix is obvious.
+_WRONG_RUNNERS = ("server", "completion", "llama-cli", "bench")
+
+PASS, WARN, FAIL = "pass", "warn", "fail"
+_RANK = {PASS: 0, WARN: 1, FAIL: 2}
+
+
+# --------------------------------------------------------------------------- corpus
+
+
+def corpus_text(domain: str) -> str:
+    """Built-in text for one domain (src/tierwiseai/data/qg_corpus_<domain>.txt)."""
+    if domain not in DOMAINS:
+        raise UserFacingError(f"unknown built-in domain {domain!r}; use one of {', '.join(DOMAINS)}")
+    try:
+        path = resources.files("tierwiseai").joinpath("data", f"qg_corpus_{domain}.txt")
+        return path.read_text(encoding="utf-8")
+    except (OSError, FileNotFoundError) as exc:
+        raise UserFacingError(f"built-in corpus file for {domain} is missing: {exc}") from exc
+
+
+def parse_domains(text: str | Sequence[str] | None) -> list[str]:
+    if text is None:
+        return list(DOMAINS)
+    parts = [p.strip() for p in (text.split(",") if isinstance(text, str) else text) if str(p).strip()]
+    for part in parts:
+        if part not in DOMAINS:
+            raise UserFacingError(f"unknown domain {part!r}; use {', '.join(DOMAINS)}")
+    seen: list[str] = []
+    for part in parts:
+        if part not in seen:
+            seen.append(part)
+    return seen
+
+
+@dataclass
+class EvalSet:
+    """One scored text. `name` is the domain label in every table."""
+
+    name: str
+    text: str
+    source: str  # "builtin" or the --eval-file path
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+
+
+def build_eval_sets(domains: Sequence[str], eval_files: Sequence[str | Path] = (), *, builtin: bool = True) -> list[EvalSet]:
+    sets: list[EvalSet] = []
+    if builtin:
+        for domain in domains:
+            sets.append(EvalSet(domain, corpus_text(domain), "builtin"))
+    used = {s.name for s in sets}
+    for item in eval_files:
+        path = Path(item)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise UserFacingError(f"cannot read --eval-file {path}: {exc}") from exc
+        if not text.strip():
+            raise UserFacingError(f"--eval-file {path} is empty")
+        name = re.sub(r"[^A-Za-z0-9_.-]+", "_", path.stem) or "custom"
+        base, n = name, 2
+        while name in used:
+            name, n = f"{base}-{n}", n + 1
+        used.add(name)
+        sets.append(EvalSet(name, text, str(path)))
+    if not sets:
+        raise UserFacingError("nothing to score: pass at least one --domains value or --eval-file")
+    return sets
+
+
+def corpus_fingerprint(sets: Sequence[EvalSet], *, ctx: int, chunks: int) -> str:
+    """Two results are comparable only when this matches (same text, window, chunk cap)."""
+    h = hashlib.sha256()
+    h.update(f"ctx={ctx};chunks={chunks};".encode())
+    for s in sets:
+        h.update(f"{s.name}:{s.sha256};".encode())
+    return h.hexdigest()
+
+
+def write_eval_files(sets: Sequence[EvalSet], work_dir: Path) -> dict[str, Path]:
+    work_dir.mkdir(parents=True, exist_ok=True)
+    out: dict[str, Path] = {}
+    for s in sets:
+        path = work_dir / f"qg-{s.name}.txt"
+        path.write_text(s.text, encoding="utf-8", newline="\n")
+        out[s.name] = path
+    return out
+
+
+# --------------------------------------------------------------------------- command
+
+
+def build_perplexity_argv(
+    runner: str | Sequence[str],
+    model: str,
+    eval_file: str | Path,
+    *,
+    ple: str | Sequence[str] | None = None,
+    ctx: int = 512,
+    batch: int = 512,
+    chunks: int = 0,
+    offload: str = "fit",
+    load_mode: str | None = None,
+    extra: Sequence[str] = (),
+) -> list[str]:
+    """llama-perplexity b13104 command. Every flag below is in common/arg.cpp for that example.
+
+    -m, -f, -c, -b, -ngl, --fit, --n-cpu-moe, --ple, --load-mode, --no-warmup and --chunks are
+    registered for LLAMA_EXAMPLE_PERPLEXITY (or for every example); --ppl-output-type is
+    perplexity only.
+    """
+    if offload not in OFFLOAD_MODES:
+        raise ValueError(f"unknown --offload {offload!r}; use one of {', '.join(OFFLOAD_MODES)}")
+    if ctx < 64 or batch < 1:
+        raise ValueError("--ctx must be at least 64 and --batch at least 1")
+    argv: list[str] = [runner] if isinstance(runner, str) else list(runner)
+    argv += ["-m", str(model)]
+    for shard in ([ple] if isinstance(ple, str) else list(ple or [])):
+        argv += ["--ple", str(shard)]
+    argv += ["-f", str(eval_file), "-c", str(ctx), "-b", str(batch), "--ppl-output-type", "1", "--no-warmup"]
+    if chunks and chunks > 0:
+        argv += ["--chunks", str(int(chunks))]
+    if offload == "fit":
+        # Same shape as the bench "stock" row: no -ngl, so --fit may choose the split.
+        argv += ["--fit", "on"]
+    elif offload == "cpu-moe":
+        argv += ["-ngl", "99", "--n-cpu-moe", "99"]
+    if load_mode:
+        argv += ["--load-mode", load_mode]
+    argv += list(extra)
+    return argv
+
+
+def ps_quote(arg: str) -> str:
+    if arg and all(c.isalnum() or c in "-_./:\\=+," for c in arg):
+        return arg
+    return "'" + arg.replace("'", "''") + "'"
+
+
+def ps_command(argv: Sequence[str]) -> str:
+    """PowerShell 5.1 line. A quoted program path needs the call operator."""
+    quoted = [ps_quote(a) for a in argv]
+    if quoted and quoted[0] != argv[0]:
+        quoted[0] = "& " + quoted[0]
+    return " ".join(quoted)
+
+
+def check_runner(runner: str | Sequence[str]) -> None:
+    exe = runner if isinstance(runner, str) else (runner[-1] if runner else "")
+    base = os.path.basename(str(exe).replace("\\", "/")).lower()
+    if any(word in base for word in _WRONG_RUNNERS):
+        raise UserFacingError(
+            f"--runner {exe} cannot score a fixed text. llama-server /completion returns probabilities "
+            "for generated tokens only, with no prompt logprobs, and llama-completion and llama-cli do "
+            "not print a perplexity. Use llama-perplexity (see docs/PHASE2_SPRINT2.md for the Windows unpack)."
+        )
+
+
+def check_runner_exists(runner: str | Sequence[str]) -> None:
+    if not isinstance(runner, str):
+        return
+    if os.path.isfile(runner) or shutil.which(runner):
+        return
+    raise UserFacingError(
+        f"llama-perplexity was not found as {runner!r}. The TierWise Windows setup installs only llama-cli, "
+        "llama-server and llama-completion. Unpack the official b13104 zip beside it and pass "
+        "--runner <dir>\\llama-perplexity.exe (steps in docs/PHASE2_SPRINT2.md)."
+    )
+
+
+# --------------------------------------------------------------------------- parsing
+
+_FINAL = re.compile(r"Final estimate:\s*PPL\s*=\s*([0-9.eE+-]+)\s*\+/-\s*([0-9.eE+-]+)")
+_ROW_T1 = re.compile(r"^\s*(\d+)\s+([0-9]+\.[0-9]+)\s+(-?[0-9]+\.[0-9]+)\s+([0-9]+\.[0-9]+|nan|inf)\s*$", re.M)
+_ROW_T0 = re.compile(r"\[(\d+)\]\s*([0-9]+\.[0-9]+)\s*,")
+_CHUNKS = re.compile(r"calculating perplexity over (\d+) chunks, n_ctx=(\d+)")
+
+
+def parse_perplexity_output(text: str, *, ctx: int | None = None) -> dict[str, Any]:
+    """Pull cumulative NLL per chunk out of llama-perplexity output (stdout and stderr merged).
+
+    `--ppl-output-type 1` rows are `<token offset>  <ppl>  <mean nll>  <se>`. Type 0 rows
+    (`[k]ppl,`) carry only a rounded PPL, so the NLL is its log. Both give the same differenced
+    per-chunk NLL; type 1 has more digits.
+    """
+    final = None
+    for m in _FINAL.finditer(text):
+        final = (float(m.group(1)), float(m.group(2)))
+    header = None
+    for m in _CHUNKS.finditer(text):
+        header = (int(m.group(1)), int(m.group(2)))
+    n_ctx = ctx if ctx else (header[1] if header else None)
+    cum: list[float] = []
+    cum_se: list[float | None] = []
+    rows = _ROW_T1.findall(text)
+    if rows and n_ctx:
+        by_index: dict[int, tuple[float, float | None]] = {}
+        for offset, _ppl, nll, se in rows:
+            try:
+                se_v: float | None = float(se)
+            except ValueError:
+                se_v = None
+            by_index[int(offset) // int(n_ctx)] = (float(nll), se_v)
+        for k in sorted(by_index):
+            cum.append(by_index[k][0])
+            cum_se.append(by_index[k][1])
+    else:
+        t0 = _ROW_T0.findall(text)
+        seen: dict[int, float] = {}
+        for idx, ppl in t0:
+            seen[int(idx)] = math.log(float(ppl)) if float(ppl) > 0 else float("nan")
+        for k in sorted(seen):
+            cum.append(seen[k])
+            cum_se.append(None)
+    chunk_nll: list[float] = []
+    prev_total = 0.0
+    for k, mean in enumerate(cum, start=1):
+        total = mean * k
+        chunk_nll.append(total - prev_total)
+        prev_total = total
+    return {
+        "ppl": final[0] if final else None,
+        "ppl_se": final[1] if final else None,
+        "mean_nll": cum[-1] if cum else (math.log(final[0]) if final and final[0] > 0 else None),
+        "n_chunks": len(cum) or (header[0] if header else 0),
+        "chunk_nll": chunk_nll,
+        "nll_se": cum_se[-1] if cum_se else None,
+        "has_final": final is not None,
+    }
+
+
+def tail_lines(text: str, n: int = 25) -> list[str]:
+    return text.splitlines()[-n:]
+
+
+# --------------------------------------------------------------------------- running
+
+
+@dataclass
+class ModelSpec:
+    label: str
+    path: str
+    ple: list[str] = field(default_factory=list)
+
+
+def label_for(path: str) -> str:
+    name = os.path.basename(str(path).replace("\\", "/"))
+    name = re.sub(r"-0000\d-of-0000\d", "", name)
+    name = re.sub(r"\.gguf$", "", name, flags=re.I)
+    return re.sub(r"^Qwen4-35B-A3B-", "", name) or name
+
+
+def run_one(
+    argv: Sequence[str],
+    *,
+    log_path: Path,
+    timeout_s: float,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    full_env = dict(os.environ)
+    full_env.setdefault("LLAMA_GPU_NO_HOST_FALLBACK", "1")
+    full_env.update(env or {})
+    t0 = time.monotonic()
+    row: dict[str, Any] = {"argv": list(argv), "log": str(log_path)}
+    try:
+        proc = subprocess.run(
+            list(argv),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=full_env,
+            timeout=timeout_s,
+            check=False,
+        )
+        output = proc.stdout.decode("utf-8", "replace")
+        row["exit_code"] = proc.returncode
+    except subprocess.TimeoutExpired as exc:
+        output = (exc.stdout or b"").decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else str(exc.stdout or "")
+        row["status"] = "timeout"
+        row["seconds"] = round(time.monotonic() - t0, 2)
+        log_path.write_text(output, encoding="utf-8", errors="replace")
+        row["log_tail"] = tail_lines(output)
+        return row
+    except OSError as exc:
+        row["status"] = "failed"
+        row["error"] = str(exc)[:300]
+        row["seconds"] = round(time.monotonic() - t0, 2)
+        return row
+    row["seconds"] = round(time.monotonic() - t0, 2)
+    log_path.write_text(output, encoding="utf-8", errors="replace")
+    parsed = parse_perplexity_output(output)
+    if row["exit_code"] != 0 or not parsed["has_final"] or not parsed["chunk_nll"]:
+        row["status"] = "failed"
+        row["log_tail"] = tail_lines(output)
+        return row
+    row["status"] = "ok"
+    row.update(parsed)
+    return row
+
+
+def _domain_entry(row: dict[str, Any], scored_per_chunk: int) -> dict[str, Any]:
+    if row.get("status") != "ok":
+        return {k: row.get(k) for k in ("status", "exit_code", "error", "seconds", "log_tail", "log")}
+    chunk_nll = [float(x) for x in row["chunk_nll"]]
+    mean = statistics.fmean(chunk_nll)
+    se = statistics.stdev(chunk_nll) / math.sqrt(len(chunk_nll)) if len(chunk_nll) > 1 else None
+    return {
+        "status": "ok",
+        "n_chunks": len(chunk_nll),
+        "tokens_scored": len(chunk_nll) * scored_per_chunk,
+        "mean_nll": mean,
+        "ppl": math.exp(mean),
+        "chunk_nll_se": se,
+        "token_nll_se": row.get("nll_se"),
+        "reported_ppl": row.get("ppl"),
+        "reported_ppl_se": row.get("ppl_se"),
+        "chunk_nll": chunk_nll,
+        "seconds": row.get("seconds"),
+        "log": row.get("log"),
+    }
+
+
+def summarize_model(domains: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    ok = {k: v for k, v in domains.items() if v.get("status") == "ok"}
+    if not ok:
+        return {"status": "failed"}
+    chunks = [x for v in ok.values() for x in v["chunk_nll"]]
+    mean = statistics.fmean(chunks)
+    return {
+        "status": "ok" if len(ok) == len(domains) else "partial",
+        "mean_nll": mean,
+        "ppl": math.exp(mean),
+        "n_chunks": len(chunks),
+        "tokens_scored": sum(v["tokens_scored"] for v in ok.values()),
+        "chunk_nll_se": statistics.stdev(chunks) / math.sqrt(len(chunks)) if len(chunks) > 1 else None,
+    }
+
+
+def score_model(
+    spec: ModelSpec,
+    sets: Sequence[EvalSet],
+    files: dict[str, Path],
+    *,
+    runner: str | Sequence[str],
+    ctx: int,
+    batch: int,
+    chunks: int,
+    offload: str,
+    load_mode: str | None,
+    extra: Sequence[str],
+    work_dir: Path,
+    timeout_s: float,
+) -> dict[str, Any]:
+    domains: dict[str, dict[str, Any]] = {}
+    scored_per_chunk = ctx - 1 - ctx // 2
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", spec.label)
+    for s in sets:
+        argv = build_perplexity_argv(
+            runner, spec.path, files[s.name], ple=spec.ple, ctx=ctx, batch=batch, chunks=chunks,
+            offload=offload, load_mode=load_mode, extra=extra,
+        )
+        row = run_one(argv, log_path=work_dir / f"{safe}-{s.name}.log", timeout_s=timeout_s)
+        domains[s.name] = _domain_entry(row, scored_per_chunk)
+        domains[s.name]["argv"] = argv
+    return {"label": spec.label, "path": spec.path, "ple": spec.ple, "domains": domains, "overall": summarize_model(domains)}
+
+
+# --------------------------------------------------------------------------- compare
+
+
+def verdict(delta: float | None, *, max_delta: float, warn_fraction: float) -> str:
+    """fail above max_delta, warn above warn_fraction * max_delta, otherwise pass (better is a pass)."""
+    if delta is None or math.isnan(delta):
+        return FAIL
+    if delta > max_delta:
+        return FAIL
+    if delta > max_delta * warn_fraction:
+        return WARN
+    return PASS
+
+
+def _paired(base: Sequence[float], cand: Sequence[float]) -> tuple[float, float | None]:
+    diffs = [c - b for b, c in zip(base, cand)]
+    mean = statistics.fmean(diffs)
+    se = statistics.stdev(diffs) / math.sqrt(len(diffs)) if len(diffs) > 1 else None
+    return mean, se
+
+
+def compare(
+    baseline: dict[str, Any],
+    candidate: dict[str, Any],
+    *,
+    max_delta_nll: float = DEFAULT_MAX_DELTA_NLL,
+    warn_fraction: float = DEFAULT_WARN_FRACTION,
+) -> dict[str, Any]:
+    """delta NLL = candidate - baseline, in nats per token. Positive means the candidate is worse."""
+    rows: list[dict[str, Any]] = []
+    all_base: list[float] = []
+    all_cand: list[float] = []
+    notes: list[str] = []
+    for name, b in baseline["domains"].items():
+        c = candidate["domains"].get(name)
+        row: dict[str, Any] = {"domain": name}
+        if not c or b.get("status") != "ok" or c.get("status") != "ok":
+            row.update(status=FAIL, reason="the baseline or candidate run for this domain did not finish")
+            rows.append(row)
+            continue
+        n = min(len(b["chunk_nll"]), len(c["chunk_nll"]))
+        if len(b["chunk_nll"]) != len(c["chunk_nll"]):
+            notes.append(
+                f"{name}: baseline has {len(b['chunk_nll'])} chunks and candidate has {len(c['chunk_nll'])}; "
+                f"the first {n} are paired. A different tokenizer or chunk cap changes this."
+            )
+        delta, se = _paired(b["chunk_nll"][:n], c["chunk_nll"][:n])
+        all_base += b["chunk_nll"][:n]
+        all_cand += c["chunk_nll"][:n]
+        status = verdict(delta, max_delta=max_delta_nll, warn_fraction=warn_fraction)
+        noisy = se is not None and 1.96 * se > max_delta_nll
+        row.update(
+            baseline_nll=b["mean_nll"],
+            candidate_nll=c["mean_nll"],
+            delta_nll=delta,
+            delta_nll_se=se,
+            baseline_ppl=b["ppl"],
+            candidate_ppl=c["ppl"],
+            ppl_change_pct=(math.exp(c["mean_nll"] - b["mean_nll"]) - 1.0) * 100.0,
+            tokens_scored=min(b["tokens_scored"], c["tokens_scored"]),
+            status=status,
+            noisy=noisy,
+        )
+        rows.append(row)
+    overall: dict[str, Any] = {}
+    if all_base:
+        delta, se = _paired(all_base, all_cand)
+        status = verdict(delta, max_delta=max_delta_nll, warn_fraction=warn_fraction)
+        b_mean, c_mean = statistics.fmean(all_base), statistics.fmean(all_cand)
+        failing = [r["domain"] for r in rows if r.get("status") == FAIL]
+        if failing and status == PASS:
+            status = WARN
+            notes.append("overall delta NLL is inside the limit, but these domains are not: " + ", ".join(failing))
+        overall = {
+            "baseline_nll": b_mean,
+            "candidate_nll": c_mean,
+            "delta_nll": delta,
+            "delta_nll_se": se,
+            "baseline_ppl": math.exp(b_mean),
+            "candidate_ppl": math.exp(c_mean),
+            "ppl_change_pct": (math.exp(c_mean - b_mean) - 1.0) * 100.0,
+            "status": status,
+            "noisy": se is not None and 1.96 * se > max_delta_nll,
+        }
+    else:
+        overall = {"status": FAIL, "reason": "no domain finished for both models"}
+    scored = [r for r in rows if "delta_nll" in r]
+    worst = max(scored, key=lambda r: r["delta_nll"])["domain"] if scored else None
+    if overall.get("noisy"):
+        notes.append(
+            "the standard error on delta NLL is wide for this corpus size; use --eval-file with WikiText-2 "
+            "or raise --chunks before trusting a small delta"
+        )
+    worst_status = max((r.get("status", FAIL) for r in rows + [overall]), key=lambda s: _RANK.get(s, 2)) if rows else FAIL
+    return {
+        "baseline": baseline["label"],
+        "candidate": candidate["label"],
+        "max_delta_nll": max_delta_nll,
+        "warn_fraction": warn_fraction,
+        "overall": overall,
+        "domains": rows,
+        "worst_domain": worst,
+        "verdict": overall.get("status", FAIL),
+        "worst_status": worst_status,
+        "notes": notes,
+    }
+
+
+def _fmt(v: float | None, spec: str = ".4f") -> str:
+    return "-" if v is None or (isinstance(v, float) and math.isnan(v)) else format(v, spec)
+
+
+def format_comparison(cmp: dict[str, Any]) -> str:
+    lines = [
+        f"{cmp['candidate']} vs {cmp['baseline']}  (delta NLL = candidate - baseline, nats/token; "
+        f"fail > {cmp['max_delta_nll']}, warn > {cmp['max_delta_nll'] * cmp['warn_fraction']:.4g})",
+        "domain       base NLL   cand NLL    d NLL (+/- se)   PPL %    tokens  verdict",
+    ]
+    for r in cmp["domains"] + [dict(cmp["overall"], domain="OVERALL")]:
+        if "delta_nll" not in r:
+            lines.append(f"{r['domain']:<12} {'-':>9} {'-':>10} {'-':>17} {'-':>8} {'-':>8}  {r.get('status', FAIL).upper()}  {r.get('reason', '')}")
+            continue
+        se = r.get("delta_nll_se")
+        delta = f"{r['delta_nll']:+.4f}" + (f" +/- {se:.4f}" if se is not None else "")
+        lines.append(
+            f"{r['domain']:<12} {r['baseline_nll']:>9.4f} {r['candidate_nll']:>10.4f} {delta:>17} "
+            f"{r['ppl_change_pct']:>+7.2f}% {r.get('tokens_scored', '-'):>8}  {r['status'].upper()}"
+            + ("  (noisy)" if r.get("noisy") else "")
+        )
+    if cmp.get("worst_domain"):
+        lines.append(f"largest loss: {cmp['worst_domain']}")
+    lines += [f"note: {n}" for n in cmp.get("notes", [])]
+    lines.append(f"VERDICT {cmp['candidate']}: {str(cmp['verdict']).upper()}")
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------- reference files
+
+
+def load_reference(path: str | Path) -> dict[str, Any]:
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise UserFacingError(f"cannot read --reference-json {path}: {exc}") from exc
+    if doc.get("schema") != SCHEMA:
+        raise UserFacingError(f"--reference-json {path} is not a tierwise quality-gate result (schema {SCHEMA})")
+    models = doc.get("models") or []
+    base = doc.get("baseline") or (models[0]["label"] if models else None)
+    for model in models:
+        if model.get("label") == base:
+            return {"model": model, "fingerprint": doc.get("corpus_fingerprint"), "doc": doc}
+    raise UserFacingError(f"--reference-json {path} has no baseline model")
+
+
+def run_gate(
+    *,
+    runner: str | Sequence[str],
+    baseline: ModelSpec | None,
+    candidates: Sequence[ModelSpec],
+    sets: Sequence[EvalSet],
+    reference: dict[str, Any] | None = None,
+    ctx: int = 512,
+    batch: int = 512,
+    chunks: int = 0,
+    offload: str = "fit",
+    load_mode: str | None = None,
+    extra: Sequence[str] = (),
+    max_delta_nll: float = DEFAULT_MAX_DELTA_NLL,
+    warn_fraction: float = DEFAULT_WARN_FRACTION,
+    work_dir: Path | None = None,
+    timeout_s: float = 3600.0,
+    on_progress=None,
+) -> dict[str, Any]:
+    work_dir = work_dir or Path(tempfile.mkdtemp(prefix="tierwise-quality-gate-"))
+    files = write_eval_files(sets, work_dir)
+    fingerprint = corpus_fingerprint(sets, ctx=ctx, chunks=chunks)
+    result: dict[str, Any] = {
+        "schema": SCHEMA,
+        "corpus_fingerprint": fingerprint,
+        "settings": {
+            "ctx": ctx, "batch": batch, "chunks": chunks, "offload": offload, "load_mode": load_mode,
+            "scored_tokens_per_chunk": ctx - 1 - ctx // 2, "max_delta_nll": max_delta_nll, "warn_fraction": warn_fraction,
+        },
+        "eval_sets": [{"name": s.name, "source": s.source, "chars": len(s.text), "sha256": s.sha256} for s in sets],
+        "models": [],
+        "comparisons": [],
+    }
+    kw: dict[str, Any] = dict(
+        runner=runner, ctx=ctx, batch=batch, chunks=chunks, offload=offload, load_mode=load_mode,
+        extra=extra, work_dir=work_dir, timeout_s=timeout_s,
+    )
+    if reference is not None:
+        if reference.get("fingerprint") != fingerprint:
+            raise UserFacingError(
+                "--reference-json was scored on a different corpus, --ctx or --chunks "
+                f"(reference {str(reference.get('fingerprint'))[:12]}, this run {fingerprint[:12]}). "
+                "Re-run the baseline with the same settings."
+            )
+        base_result = reference["model"]
+    else:
+        assert baseline is not None
+        base_result = score_model(baseline, sets, files, **kw)
+    result["baseline"] = base_result["label"]
+    result["models"].append(base_result)
+    if on_progress:
+        on_progress(result)
+    for spec in candidates:
+        cand = score_model(spec, sets, files, **kw)
+        result["models"].append(cand)
+        result["comparisons"].append(
+            compare(base_result, cand, max_delta_nll=max_delta_nll, warn_fraction=warn_fraction)
+        )
+        if on_progress:
+            on_progress(result)
+    return result
+
+
+def dry_run_lines(
+    runner: str | Sequence[str],
+    models: Sequence[ModelSpec],
+    sets: Sequence[EvalSet],
+    work_dir: Path,
+    **kwargs: Any,
+) -> list[str]:
+    lines: list[str] = []
+    for spec in models:
+        for s in sets:
+            argv = build_perplexity_argv(runner, spec.path, work_dir / f"qg-{s.name}.txt", ple=spec.ple, **kwargs)
+            lines += [f"# {spec.label} / {s.name}", ps_command(argv)]
+    return lines
+
+
+def exit_code(result: dict[str, Any]) -> int:
+    """1 when a run failed or any candidate verdict is fail. warn is 0."""
+    for model in result.get("models", []):
+        if model.get("overall", {}).get("status") not in ("ok", None) and model.get("domains"):
+            return 1
+    for cmp in result.get("comparisons", []):
+        if cmp.get("verdict") == FAIL:
+            return 1
+    return 0

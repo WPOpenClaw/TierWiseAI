@@ -1,0 +1,52 @@
+Rewrite this sentence in plain language for a new teammate: "The planner pins attention to the frontend and moves whole expert tensors with one comma-separated override list."
+Draft one status paragraph from these facts only: the probe wrote hardware.json, the GPU is present, and the plan was not started. Do not add timings.
+Edit this into active voice without adding facts: "The seed file was written by the export command and was then left for the server to read on the next launch."
+Turn this changelog bullet into one release-note sentence: "Named prompt packs now include agentic tool use, sysadmin, long-context extraction, and general writing."
+Explain "mixture of experts" in one short paragraph for someone who writes software but has not trained a model.
+Tighten this warning without changing its meaning: "It is important to note that the microsecond figure printed by the planner is an estimate from the cost model and should not be treated as a measured tokens-per-second result."
+Write a subject line and a first sentence for an email whose only facts are: the Windows probe could not find nvidia-smi, and no plan was produced.
+Which sentence is clearer, and why, in two sentences: "Experts that are hot stay resident." versus "The residency of those experts which are considered hot is maintained."
+
+A file of 17.28 GiB does not fit in a 6 GB GPU, and a table of tens of gigabytes does not fit in a 16 GB frontend beside attention and the KV cache. The practical failure is a VRAM wall: consumer and prosumer machines can run the active slice and cannot hold the cold experts.
+
+Upstream llama.cpp already spills cold experts from VRAM to host RAM with --n-cpu-moe and with -ot ...=CPU. That host offload is the execution foundation. What it does not do is choose, for a mixed-vendor box, which expert tensors belong on a small low-latency NVIDIA GPU, which belong on a large AMD GPU that should *run* them, which stay in DDR, and which n-gram table should be a lazy map from NVMe. TierWiseAI is that choice, written out as ordinary llama.cpp flags.
+
+No Qwen 4 GGUF has been loaded by tierwise inspect in this repository. Expert counts from the owner video in docs/REPORT.md section 8 stay unverified. The numbers in this section are either the pinned tree, this repo's KV formula, or an upstream issue/PR read on 9 Dec 2026.
+
+The still-open work is a different loop. A live opt-in --learn pass over a real harness, an export of the converged map into tierwise repack --vram-budget-mib, and a portable profile another machine can apply are planned (next up) in ROADMAP.md. --learn is not a flag in this tree. The portable file is specified as tens of kilobytes: a model fingerprint, a workflow label, and normalized per-layer frequencies, with zero model weights and zero prompt text.
+
+Sections 2 and 3 place whole expert tensors. A layer is either on one device or on the CPU. A heatmap is the per-task record that would drive a finer choice: for a named domain (physics, code, and others), how often the router selects each expert.
+
+Expert ids are local to a layer. Expert 42 in layer 3 is not expert 42 in layer 11. A usable heatmap is indexed by task, by layer, and by expert. The profile this repository already stores (tierwiseai.profile.v1 in profile.py) is one task name plus layers: each layer index maps to a list of hit counts, one slot per expert. tierwise cache-seed reads that list. It does not read the flat keys in the example below.
+
+The following object is an illustrative schema. It shows a per-task map of expert keys to bare numbers. It is not output from llama-imatrix, from LLAMA_MOE_CACHE_TRACE, or from the laptop bench. The numbers are placeholders. The file format the tools actually write is the profile JSON and the layer expert score seed text in section 6.3, not this object.
+
+A heatmap is useful for both only after a real per-layer count exists. The 9 Dec plan in section 3 had an empty profile, so its hot set was empty. Later prompt-pack traces live in benchmarks/runs/. Feeding a live harness EMA into tierwise repack --vram-budget-mib, and sharing those frequencies, is the planned loop in ROADMAP.md. --learn is not a flag.
+
+Hardware-aware placement for Mixture-of-Experts inference on llama.cpp. This document collects the design research, the alpha releases, the external review, and the cost-model simulations. Every timing figure is an estimate. No token was generated on the target machine.
+
+The limit is granularity. -ot moves a whole tensor. llama.cpp stores every expert of a layer in one merged 3D tensor, so static placement is per layer until a model is repacked. Per-expert residency inside one tensor exists only through the MoE cache, and only for layers whose experts are in host RAM.
+
+No paper found in that pass reports per-layer concentration for llama.cpp-style offload. The profile on the models you actually run is the measurement that counts. Domain hot sets are model-dependent: Mixtral's authors saw little topic specialisation, while DeepSeekMoE and OLMoE report strong specialisation. Profile before relying on it.
+
+The probe joins a llama.cpp device to a vendor GPU by PCI id when pci= is present. Without it, it pairs by vendor order and says so. With no NVIDIA card, the planner's frontend is the lowest ROCmN index (_llama_ordinal in src/tierwiseai/planner.py).
+
+Two sockets, if a later machine has them, use the per-socket peak. An optional ram.memory_policy = "interleave" adds each extra node at 0.60 of its peak. That 0.60 is an estimate of remote Infinity Fabric bandwidth relative to local DRAM. It is not a measurement on the ROMED8-2T, and this machine does not set the flag.
+
+That EMA is one trace window. tierwise profile learn does not follow a live harness, and it does not write the file tierwise repack reads. The planned session loop and the portable profile are in ROADMAP.md. Opt-in --learn would track day-to-day sessions, export the converged map into the caller's --vram-budget-mib, and leave tracking off for default inference. The portable file would hold a model fingerprint, a workflow label, and normalized per-layer frequencies, with no weights and no prompt text. Neither piece is a command in this tree.
+
+Skew does not change the bytes a whole layer reads per token (k experts either way). It changes whether the layer should move whole. A skewed layer's hot experts have a higher hits-per-byte than the layer average, so the cache is the better use of VRAM.
+
+The CPU build used gcc/g++, CUDA and HIP off, and produced llama-cli and llama-server. llama-cli --list-devices printed no GPUs on the build machine. Patch 0002 was apply-checked and not compiled, because that file is CUDA/HIP only.
+
+The fixture sketch used keys the probe does not emit: verified_by_dmidecode, memory_type, channels, and a top-level bandwidth_gbps. The schema uses ram.verified, ram.type, and ram.channels_populated. Bandwidth is filled by match_hardware, not stored as if dmidecode had measured it. vram_mib does not exist; the field is vram_total_mib. Setting verified_by_dmidecode: true next to simulated: true would have marked a fake probe as a real SPD read. The user later corrected the hardware: one EPYC 7413, not two. No dual-socket fixture was added. The per-NUMA path is covered by test_dual_socket_bandwidth_is_per_numa_node.
+
+The notes in this section are unverified owner reports from a video about Qwen 4 35B A3B, described as released around 4 Dec 2026. They include claims from people running the model and from engine authors. One claimed figure in that discussion was later described as a repetition loop. None of these tokens/s numbers were reproduced for this report. Do not treat them as TierWiseAI measurements, and do not put them next to the cost-model tables in section 7 as if they were the same kind of number.
+
+Prefer copying argv out of the JSON by hand if the model path needs quoting. Watch the load log. On each R9700, GTT used should stay flat; amd-smi metric --mem-usage is the check. If the log contains GGML_GPU_HOST_FALLBACK, the plan overfilled that GPU. Rerun with a larger --margin-mib or set LLAMA_GPU_NO_HOST_FALLBACK=1 and let the allocation fail instead of spilling.
+
+Skewed layers should be on CPU with a non-zero --moe-cache-mib. Spread layers should be on GPUs. If you also have a code prompt file, build code-profile.json the same way and compare the top experts before you build profile switching. Overlap of the hottest 20% is the design note's check; the repo does not compute that overlap for you yet. A portable profile another machine could apply to its own --vram-budget-mib, with no weights and no prompt text, is specified in ROADMAP.md. It is not this local JSON.
+
+A GTT or host fallback should fail the allocation and mention GGML_GPU_HOST_FALLBACK, not silently run. If the server starts and mem_info_gtt_used on an R9700 climbs by gigabytes, the guard did not see that spill. That result is worth writing down; the patch has not been proven on gfx1201.
+
+TierWiseAI is a small Python program that sits beside llama.cpp. It does not fork the engine and it does not place weights itself. It reads the machine, the GGUF, and optional routing counts, then prints a llama-server command.
