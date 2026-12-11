@@ -89,5 +89,5 @@ def test_cli_version():
         text=True,
     )
     assert proc.returncode == 0
-    assert "0.3.0a1" in proc.stdout
+    assert "0.4.0a1" in proc.stdout
     assert "alpha" in proc.stdout
