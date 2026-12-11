@@ -42,3 +42,48 @@ python -m tierwiseai spec-ab --runner E:\TierWise\llama\bin\llama-server.exe ^
 ```
 
 Add `--dry-run` to print the commands without starting anything. The repacked GGUF has to exist: run `bench.ps1` with `-KeepRepacked` or `tierwise repack`. It does not edit `bench.ps1` or change the `repacked` argv. The result is kept only if decode is at least 1.15x the control and the greedy text matches.
+
+## 4. Measured A/B on the RTX 3060 Laptop 6 GiB (reported by Stu)
+
+Windows 11, 32 GB RAM, Qwen4-35B-A3B-UD-Q4_K_M, `llama-server`, `n_predict=256`, 2 repeats per variant. Zero crashes across all runs. These numbers come from Stu's run report; the raw `spec-ab` JSON is not in this repository.
+
+| prompt | variant | ready s | prompt tok/s | decode tok/s | decode vs control | acceptance | text_stable |
+|---|---|---|---|---|---|---|---|
+| agentic | repacked[none] (control) | 19.66 | 165.216 | 29.482 | 1.000x | - | true |
+| agentic | repacked[mmap] | 8.12 | 151.547 (sample 2: 158.091) | 28.902 (sample 2: 29.399) | 0.980x | - | true, exact match |
+| agentic | repacked-mtp1[none] | 17.72 | 153.944 | 36.427 | 1.236x | 93.2% (123/132) | true |
+| agentic | repacked-mtp2[none] | 19.66 | 152.221 | 40.974 (peak 41.458) | 1.390x | 91.1% (164/180) | true |
+| math | repacked[mmap] (control) | 5.27 | 142.300 | 27.423 | 1.000x | - | true |
+| math | repacked-mtp2[mmap] | 5.06 | 133.195 | 35.831 | 1.307x | 81.0% | **false** |
+| writing | repacked[mmap] (control) | 5.03 | 134.814 | 28.117 | 1.000x | - | true |
+| writing | repacked-mtp2[mmap] | 5.05 | 121.937 | 34.639 | 1.232x | 77.5% | true |
+| coding | repacked[mmap] (control) | 5.47 | 139.379 | 27.116 | 1.000x | - | true |
+| coding | repacked-mtp2[mmap] | 4.95 | 132.064 | 30.672 | 1.131x | 60.8% | **false** |
+
+**Decode.** `draft-mtp` with 2 drafts averaged 35.53 tok/s, 1.265x the control, across the four prompts. The gain depends on acceptance: 91.1% on agentic (1.390x) down to 60.8% on coding (1.131x, below the 1.15x "worth keeping" line).
+
+**Startup.** `--load-mode mmap` cut server ready time from 19.66 s to 8.12 s on agentic and to 4.95-5.27 s on the later math, writing and coding runs.
+
+**Caveats, stated plainly.**
+
+- `math`, `writing` and `coding` ran against the **agentic**-repacked GGUF, not a GGUF repacked for that prompt. Their hot-expert layout is tuned for agentic routing, so treat them as indicative.
+- `mtp2` reported `text_stable: false` on math and coding: the generated text differed between repeats, most likely GPU floating-point non-determinism in batched verification. The default `repacked` path stays strictly deterministic and unchanged.
+- mmap costs prompt speed. On agentic, prompt processing fell from 165.216 to 151.547 tok/s (about -8%). Decode was essentially flat (29.482 vs 28.902). mmap also gives up the "no mmap" load that the bench `repacked` rows use, so the 1.87x bench prompt figure was measured with `--load-mode none`.
+- MTP also lowered prompt tok/s by about 6-10% in these runs.
+- The MTP experts were kept on CPU (`blk.40...` rule), as in the harness default.
+
+## 5. Opt-in fast-interactive preset
+
+`tierwise serve --plan PLAN.json --fast-interactive` (and `tierwise plan ... --fast-interactive`, `build_plan(..., fast_interactive=True)`) rewrites the printed llama-server command:
+
+- `--load-mode mmap`
+- `--spec-type draft-mtp --spec-draft-n-max 2`, only when the model has a NextN/MTP block (cap 2 and the issue 33673 warning are kept)
+- one `-ot` that adds `blk.<mtp>.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU`, so the 566 MiB MTP block's experts stay out of the 6 GiB VRAM
+
+The MTP block comes from `--mtp-block`, then `mtp_layers` in the plan, then `--model` or the plan's `-m` file if readable, then 40 for a Qwen4 model (with a warning).
+
+```
+tierwise serve --plan plan.json --fast-interactive --mtp-block 40
+```
+
+Without the flag, `serve`, `plan` and the bench `repacked` command are unchanged. Use the preset for interactive sessions where startup and decode latency matter more than bit-exact repeats. Keep the default for benchmark rows.

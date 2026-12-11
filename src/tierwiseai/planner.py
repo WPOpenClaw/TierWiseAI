@@ -429,6 +429,7 @@ def build_plan(
     top_share_skew: float = 0.80,
     entropy_max: float = 0.75,
     hot_coverage: float = 0.80,
+    fast_interactive: bool = False,
 ) -> dict:
     specs = specs or load_specs()
     matched = match_hardware(hardware, specs)
@@ -745,6 +746,10 @@ def build_plan(
     }
     if heatmap_placement:
         payload["heatmap"] = heatmap_placement
+    if fast_interactive:
+        from tierwiseai.fast_interactive import apply_fast_interactive, mtp_blocks_for_model
+
+        payload = apply_fast_interactive(payload, mtp_blocks=mtp_blocks_for_model(model))
     return payload
 
 
