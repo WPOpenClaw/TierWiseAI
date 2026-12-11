@@ -21,8 +21,13 @@ The live interactive 7-domain benchmark page for the 2026-12-10 run
 [docs/benchmark-report.html](docs/benchmark-report.html)
 (open that file directly; it does not need a network).
 The numbers on that page are summarized in [ROADMAP.md](ROADMAP.md).
-The hosted page from the earlier bench remains
-[the interactive 5-domain report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/).
+Hosted benchmark pages:
+
+- [TierWiseAI Qwen4 & Qwen3 benchmarks](https://tierwiseai-qwen4-and-qwen3-benchmarks-723s.pages.grok.bot/):
+  the combined Qwen4-35B-A3B and Qwen3-30B-A3B 7-domain page, including the clean
+  Qwen4 repacked re-run `2026-12-11_0042_rtx3060-laptop-6gb`.
+- [The interactive 5-domain report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/):
+  the hosted page from the earlier bench.
 
 The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI
 PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of
