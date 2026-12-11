@@ -1,0 +1,106 @@
+Three boxes are labeled True, False, and Mixed. One label is correct and the other two are wrong. The True box contains only true statements, the False box contains only false statements, and the Mixed box contains one of each. You may read one statement from one box. Which box do you open, and how does that statement identify all three?
+Four people stand in a line. Amy is left of Ben. Cara is right of Ben. Dan is not at either end. Give the only order that satisfies every constraint, and name the constraint that eliminates the other orders.
+A schedule has three tasks, A, B, and C, and two workers. A must finish before B. C cannot share a worker with A. Each task takes one slot, and there are two slots. List every feasible assignment, or say the constraints are unsatisfiable and which pair conflicts.
+A sensor report says: if the valve is open then the alarm is on; the alarm is off; the pump is running only if the valve is open. What follows about the valve and the pump? Use only those sentences.
+Five distinct digits use each of 1, 2, 3, 4, and 5 once. The number is divisible by 5, the first digit is even, and the middle digit is 3. How many such numbers exist, and why is the last digit forced?
+Rank these claims from strongest to weakest support: a measured count, an analogy, and an untested guess. Say which claim a decision should wait on, and which one cannot raise a count.
+
+Puzzle 1: Today is Wednesday. What day of the week is it in 36 days?
+Reasoning: A week has 7 days, and 36 = 7 * 5 + 1. Whole weeks return to Wednesday, so only the remainder 1 matters. Counting 1 days after Wednesday gives Thursday.
+Answer: Thursday
+
+Puzzle 2: Farid has 8 apples and Elin has 6. Farid gives 5 to Elin, then Elin eats 2. How many apples do they have together now?
+Reasoning: After the gift Farid has 3 and Elin has 11. Elin then eats 2 and has 9. Apples left together: 3 + 9 = 12. Giving apples to someone does not change the total, and only the eaten ones leave it.
+Answer: 12
+
+Puzzle 3: Four friends, Gwen, Elin, Cora, Asha, have different heights. Cora is taller than Gwen. Elin is taller than Asha. Asha is taller than Cora. Who is the tallest and who is the shortest?
+Reasoning: Chain the clues. Elin > Asha. Asha > Cora. Cora > Gwen. Nobody is above Elin and nobody is below Gwen.
+Answer: Elin is the tallest and Gwen is the shortest.
+
+Puzzle 4: Today is Wednesday. What day of the week is it in 19 days?
+Reasoning: A week has 7 days, and 19 = 7 * 2 + 5. Whole weeks return to Wednesday, so only the remainder 5 matters. Counting 5 days after Wednesday gives Monday.
+Answer: Monday
+
+Puzzle 5: Elin has 5 apples and Asha has 8. Elin gives 2 to Asha, then Asha eats 2. How many apples do they have together now?
+Reasoning: After the gift Elin has 3 and Asha has 10. Asha then eats 2 and has 8. Apples left together: 3 + 8 = 11. Giving apples to someone does not change the total, and only the eaten ones leave it.
+Answer: 11
+
+Puzzle 6: Four friends, Gwen, Elin, Asha, Cora, have different heights. Cora is taller than Gwen. Gwen is taller than Asha. Asha is taller than Elin. Who is the tallest and who is the shortest?
+Reasoning: Chain the clues. Cora > Gwen. Gwen > Asha. Asha > Elin. Nobody is above Cora and nobody is below Elin.
+Answer: Cora is the tallest and Elin is the shortest.
+
+Puzzle 7: Today is Tuesday. What day of the week is it in 10 days?
+Reasoning: A week has 7 days, and 10 = 7 * 1 + 3. Whole weeks return to Tuesday, so only the remainder 3 matters. Counting 3 days after Tuesday gives Friday.
+Answer: Friday
+
+Puzzle 8: Hugo has 6 apples and Cora has 5. Hugo gives 1 to Cora, then Cora eats 2. How many apples do they have together now?
+Reasoning: After the gift Hugo has 5 and Cora has 6. Cora then eats 2 and has 4. Apples left together: 5 + 4 = 9. Giving apples to someone does not change the total, and only the eaten ones leave it.
+Answer: 9
+
+Puzzle 9: Four friends, Cora, Gwen, Dev, Asha, have different heights. Dev is taller than Asha. Cora is taller than Gwen. Gwen is taller than Dev. Who is the tallest and who is the shortest?
+Reasoning: Chain the clues. Cora > Gwen. Gwen > Dev. Dev > Asha. Nobody is above Cora and nobody is below Asha.
+Answer: Cora is the tallest and Asha is the shortest.
+
+Puzzle 10: Today is Monday. What day of the week is it in 10 days?
+Reasoning: A week has 7 days, and 10 = 7 * 1 + 3. Whole weeks return to Monday, so only the remainder 3 matters. Counting 3 days after Monday gives Thursday.
+Answer: Thursday
+
+Puzzle 11: Hugo has 9 apples and Elin has 3. Hugo gives 1 to Elin, then Elin eats 2. How many apples do they have together now?
+Reasoning: After the gift Hugo has 8 and Elin has 4. Elin then eats 2 and has 2. Apples left together: 8 + 2 = 10. Giving apples to someone does not change the total, and only the eaten ones leave it.
+Answer: 10
+
+Puzzle 12: Four friends, Ben, Gwen, Farid, Dev, have different heights. Farid is taller than Gwen. Ben is taller than Dev. Gwen is taller than Ben. Who is the tallest and who is the shortest?
+Reasoning: Chain the clues. Farid > Gwen. Gwen > Ben. Ben > Dev. Nobody is above Farid and nobody is below Dev.
+Answer: Farid is the tallest and Dev is the shortest.
+
+Puzzle 13: Today is Wednesday. What day of the week is it in 31 days?
+Reasoning: A week has 7 days, and 31 = 7 * 4 + 3. Whole weeks return to Wednesday, so only the remainder 3 matters. Counting 3 days after Wednesday gives Saturday.
+Answer: Saturday
+
+Puzzle 14: Asha has 5 apples and Elin has 3. Asha gives 4 to Elin, then Elin eats 2. How many apples do they have together now?
+Reasoning: After the gift Asha has 1 and Elin has 7. Elin then eats 2 and has 5. Apples left together: 1 + 5 = 6. Giving apples to someone does not change the total, and only the eaten ones leave it.
+Answer: 6
+
+Puzzle 15: Four friends, Elin, Farid, Gwen, Dev, have different heights. Gwen is taller than Farid. Elin is taller than Dev. Farid is taller than Elin. Who is the tallest and who is the shortest?
+Reasoning: Chain the clues. Gwen > Farid. Farid > Elin. Elin > Dev. Nobody is above Gwen and nobody is below Dev.
+Answer: Gwen is the tallest and Dev is the shortest.
+
+Puzzle 16: Today is Monday. What day of the week is it in 39 days?
+Reasoning: A week has 7 days, and 39 = 7 * 5 + 4. Whole weeks return to Monday, so only the remainder 4 matters. Counting 4 days after Monday gives Friday.
+Answer: Friday
+
+Puzzle 17: Elin has 4 apples and Cora has 6. Elin gives 3 to Cora, then Cora eats 2. How many apples do they have together now?
+Reasoning: After the gift Elin has 1 and Cora has 9. Cora then eats 2 and has 7. Apples left together: 1 + 7 = 8. Giving apples to someone does not change the total, and only the eaten ones leave it.
+Answer: 8
+
+Puzzle 18: Four friends, Hugo, Elin, Ben, Asha, have different heights. Hugo is taller than Asha. Elin is taller than Hugo. Ben is taller than Elin. Who is the tallest and who is the shortest?
+Reasoning: Chain the clues. Ben > Elin. Elin > Hugo. Hugo > Asha. Nobody is above Ben and nobody is below Asha.
+Answer: Ben is the tallest and Asha is the shortest.
+
+Puzzle 19: Today is Wednesday. What day of the week is it in 24 days?
+Reasoning: A week has 7 days, and 24 = 7 * 3 + 3. Whole weeks return to Wednesday, so only the remainder 3 matters. Counting 3 days after Wednesday gives Saturday.
+Answer: Saturday
+
+Puzzle 20: Gwen has 3 apples and Elin has 3. Gwen gives 1 to Elin, then Elin eats 2. How many apples do they have together now?
+Reasoning: After the gift Gwen has 2 and Elin has 4. Elin then eats 2 and has 2. Apples left together: 2 + 2 = 4. Giving apples to someone does not change the total, and only the eaten ones leave it.
+Answer: 4
+
+Puzzle 21: Four friends, Farid, Ben, Gwen, Dev, have different heights. Gwen is taller than Dev. Farid is taller than Ben. Ben is taller than Gwen. Who is the tallest and who is the shortest?
+Reasoning: Chain the clues. Farid > Ben. Ben > Gwen. Gwen > Dev. Nobody is above Farid and nobody is below Dev.
+Answer: Farid is the tallest and Dev is the shortest.
+
+Puzzle 22: Today is Wednesday. What day of the week is it in 11 days?
+Reasoning: A week has 7 days, and 11 = 7 * 1 + 4. Whole weeks return to Wednesday, so only the remainder 4 matters. Counting 4 days after Wednesday gives Sunday.
+Answer: Sunday
+
+Puzzle 23: Elin has 4 apples and Farid has 8. Elin gives 3 to Farid, then Farid eats 2. How many apples do they have together now?
+Reasoning: After the gift Elin has 1 and Farid has 11. Farid then eats 2 and has 9. Apples left together: 1 + 9 = 10. Giving apples to someone does not change the total, and only the eaten ones leave it.
+Answer: 10
+
+Puzzle 24: Four friends, Ben, Gwen, Asha, Elin, have different heights. Asha is taller than Gwen. Ben is taller than Elin. Elin is taller than Asha. Who is the tallest and who is the shortest?
+Reasoning: Chain the clues. Ben > Elin. Elin > Asha. Asha > Gwen. Nobody is above Ben and nobody is below Gwen.
+Answer: Ben is the tallest and Gwen is the shortest.
+
+Puzzle 25: Today is Wednesday. What day of the week is it in 39 days?
+Reasoning: A week has 7 days, and 39 = 7 * 5 + 4. Whole weeks return to Wednesday, so only the remainder 4 matters. Counting 4 days after Wednesday gives Sunday.
+Answer: Sunday

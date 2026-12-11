@@ -303,6 +303,47 @@ def main(argv: list[str] | None = None) -> int:
     ab.add_argument("-o", "--output", type=Path)
     ab.set_defaults(func=_cmd_spec_ab)
 
+    qg = sub.add_parser(
+        "quality-gate",
+        help="delta NLL / perplexity of a smaller quant against a reference GGUF, per domain (llama-perplexity)",
+    )
+    qg.add_argument(
+        "--runner",
+        default="llama-perplexity",
+        help="llama-perplexity executable. llama-server, llama-completion and llama-cli cannot score a fixed text",
+    )
+    qg.add_argument("--baseline", help="reference GGUF shard 1 (for example the UD-Q4_K_M file)")
+    qg.add_argument(
+        "--reference-json",
+        type=Path,
+        help="a quality-gate -o file with the baseline already scored (same corpus, --ctx and --chunks), instead of --baseline",
+    )
+    qg.add_argument("--candidate", action="append", default=[], help="GGUF shard 1 to judge (repeatable)")
+    qg.add_argument("--ple", action="append", default=[], help="PLE shard for every model (the Unsloth Qwen4 shard 2 is byte-identical across quants)")
+    qg.add_argument("--baseline-ple", action="append", default=[], help="PLE shard for the baseline only")
+    qg.add_argument("--candidate-ple", action="append", default=[], help="PLE shard for every candidate (overrides --ple)")
+    qg.add_argument("--domains", default="coding,math,reasoning,writing,agentic")
+    qg.add_argument("--no-builtin", action="store_true", help="score only --eval-file texts")
+    qg.add_argument("--eval-file", action="append", default=[], type=Path, help="extra text to score, for example WikiText-2 wiki.test.raw (repeatable)")
+    qg.add_argument("--ctx", type=int, default=512, help="perplexity window; the second half of each window is scored")
+    qg.add_argument("--batch", type=int, default=512)
+    qg.add_argument("--chunks", type=int, default=0, help="cap on chunks per text, 0 scores all of them")
+    qg.add_argument(
+        "--offload",
+        choices=["fit", "cpu-moe", "none"],
+        default="fit",
+        help="fit: --fit on, like the bench stock row. cpu-moe: -ngl 99 --n-cpu-moe 99. none: pass no placement flag",
+    )
+    qg.add_argument("--load-mode", help="passed as --load-mode (auto, none, mmap, mlock, mmap+mlock, dio)")
+    qg.add_argument("--max-delta-nll", type=float, default=0.05, help="fail when candidate NLL - baseline NLL is above this many nats per token")
+    qg.add_argument("--warn-fraction", type=float, default=0.5, help="warn above this fraction of --max-delta-nll")
+    qg.add_argument("--runner-arg", action="append", default=[], help="extra llama-perplexity argument (repeatable)")
+    qg.add_argument("--work-dir", type=Path, help="where eval texts and per-run logs go (default: a new temp folder)")
+    qg.add_argument("--timeout", type=float, default=3600.0, help="seconds allowed per llama-perplexity run")
+    qg.add_argument("--dry-run", action="store_true", help="print the PowerShell commands and exit")
+    qg.add_argument("-o", "--output", type=Path)
+    qg.set_defaults(func=_cmd_quality_gate)
+
     bench = sub.add_parser("bench", help="write baseline, contiguous, and tuned commands")
     bench.add_argument("--mock", action="store_true")
     bench.add_argument("--hardware", type=Path)
@@ -936,6 +977,81 @@ def _cmd_spec_ab(args: argparse.Namespace) -> int:
         dump_json(args.output, result)
         print(f"wrote {args.output}")
     return 0 if all(r.get("status") == "ok" for r in result["rows"]) else 1
+
+
+def _cmd_quality_gate(args: argparse.Namespace) -> int:
+    from tierwiseai import quality_gate as qg
+
+    if bool(args.baseline) == bool(args.reference_json):
+        raise UserFacingError("pass exactly one of --baseline and --reference-json")
+    if args.ctx < 64 or args.batch < 1 or args.chunks < 0:
+        raise UserFacingError("--ctx must be at least 64, --batch at least 1 and --chunks at least 0")
+    if args.max_delta_nll <= 0 or not 0 < args.warn_fraction <= 1:
+        raise UserFacingError("--max-delta-nll must be above 0 and --warn-fraction in (0, 1]")
+    qg.check_runner(args.runner)
+    domains = [] if args.no_builtin else qg.parse_domains(args.domains)
+    sets = qg.build_eval_sets(domains, args.eval_file, builtin=not args.no_builtin)
+    shared = list(args.ple)
+    baseline = (
+        qg.ModelSpec(qg.label_for(args.baseline), args.baseline, list(args.baseline_ple) or shared)
+        if args.baseline
+        else None
+    )
+    candidates = []
+    seen: dict[str, int] = {}
+    for path in args.candidate:
+        label = qg.label_for(path)
+        seen[label] = seen.get(label, 0) + 1
+        if seen[label] > 1:
+            label = f"{label}#{seen[label]}"
+        candidates.append(qg.ModelSpec(label, path, list(args.candidate_ple) or shared))
+    work_dir = args.work_dir or Path("quality-gate-work")
+    settings = dict(ctx=args.ctx, batch=args.batch, chunks=args.chunks, offload=args.offload, load_mode=args.load_mode, extra=args.runner_arg)
+    if args.dry_run:
+        try:
+            lines = qg.dry_run_lines(args.runner, ([baseline] if baseline else []) + candidates, sets, work_dir, **settings)
+        except ValueError as exc:
+            raise UserFacingError(str(exc)) from exc
+        for line in lines:
+            print(line)
+        return 0
+    qg.check_runner_exists(args.runner)
+    reference = qg.load_reference(args.reference_json) if args.reference_json else None
+
+    def _save(partial: dict) -> None:
+        if args.output:
+            dump_json(args.output, partial)
+
+    try:
+        result = qg.run_gate(
+            runner=args.runner,
+            baseline=baseline,
+            candidates=candidates,
+            sets=sets,
+            reference=reference,
+            work_dir=work_dir,
+            timeout_s=args.timeout,
+            max_delta_nll=args.max_delta_nll,
+            warn_fraction=args.warn_fraction,
+            on_progress=_save,
+            **settings,
+        )
+    except ValueError as exc:
+        raise UserFacingError(str(exc)) from exc
+    for model in result["models"]:
+        overall = model.get("overall", {})
+        bad = [name for name, d in model["domains"].items() if d.get("status") != "ok"]
+        if bad:
+            print(f"warning: {model['label']}: llama-perplexity failed on {', '.join(bad)}; see the logs in {work_dir}", file=sys.stderr)
+        elif overall.get("status") == "ok":
+            print(f"{model['label']}: mean NLL {overall['mean_nll']:.4f}, PPL {overall['ppl']:.4f}, {overall['tokens_scored']} tokens scored")
+    for cmp in result["comparisons"]:
+        print()
+        print(qg.format_comparison(cmp))
+    if args.output:
+        dump_json(args.output, result)
+        print(f"wrote {args.output}")
+    return qg.exit_code(result)
 
 
 def _serve_mtp_blocks(plan: dict, args: argparse.Namespace) -> list[int]:
