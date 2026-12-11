@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.4.0a1
+
+Phase 2 on the RTX 3060 Laptop (6 GB VRAM, 32 GB RAM, Windows 11, llama.cpp `b13104`).
+Measured on Qwen4-35B-A3B `UD-Q4_K_M` unless stated. Defaults are unchanged; the new
+commands and presets are opt-in.
+
+- `--fast-interactive` preset on `tierwise serve` and `tierwise plan`: `--load-mode mmap`, plus opt-in `--spec-type draft-mtp --spec-draft-n-max 2` with the MTP block `blk.40` experts kept on CPU.
+- `tierwise spec-ab`: llama-server A/B harness for `draft-mtp` and load modes. Four-domain Sprint 1 result on the repacked `UD-Q4_K_M`: `draft-mtp` n=2 averaged 35.53 tok/s decode (1.265x), 40.97 tok/s on agentic; mmap server ready time 4.95-8.12 s (from 19.66 s); 0 crashes. Caveats: mmap cost about 8% prompt speed, and mtp2 output was not text-stable on math and coding.
+- `tierwise quality-gate`: five-domain `llama-perplexity` delta-NLL gate (coding, math, reasoning, writing, agentic) with paired standard error and pass/warn/fail verdicts. `tierwise repack` is covered for low-bit Q2_K, Q3_K and IQ1/IQ2/IQ3/IQ4 block quants by tests.
+- Measured `UD-Q2_K_XL` (15.05 GiB shard 1, 6.99 GiB smaller than `UD-Q4_K_M`): passed all 5 gate domains, overall -1.61% PPL over 6,630 scored tokens; 4.70 s mmap boot. Decode on agentic with MTP-2 was 38.00 tok/s, so `UD-Q4_K_M` stays the decode speed winner at 40.97 tok/s. `UD-Q2_K_XL` is the compact, fast-boot option. See `docs/PHASE2_SPRINT2.md`.
 
 - Opt-in `tierwise quality-gate` (`src/tierwiseai/quality_gate.py`): scores a baseline and candidate GGUFs with `llama-perplexity` over a built-in five-domain corpus (`src/tierwiseai/data/qg_corpus_*.txt`, rebuilt by `scripts/make_quality_corpus.py`) or `--eval-file`, and reports per-domain NLL, delta NLL with a paired standard error, % PPL change, and a pass/warn/fail verdict against `--max-delta-nll` (default 0.05). `llama-server` cannot score fixed text on b13104, and the Windows setup does not install `llama-perplexity.exe`; `docs/PHASE2_SPRINT2.md` has the unpack steps. `tests/test_repack_low_bit_quants.py` confirms repack handles Q2_K, Q3_K and the IQ1/IQ2/IQ3/IQ4 block quants. No new benchmark numbers.
 - Opt-in `--fast-interactive` on `tierwise serve` and `tierwise plan` (`src/tierwiseai/fast_interactive.py`): rewrites the llama-server command to `--load-mode mmap`, adds `--spec-type draft-mtp --spec-draft-n-max 2` when the model has a NextN block, and keeps the MTP block experts on CPU in one `-ot`. Defaults are unchanged. On the RTX 3060 6 GiB, `draft-mtp` n=2 averaged 35.53 tok/s decode (1.265x) over four prompts and mmap cut server ready time from 19.66 s to about 5-8 s. Caveats: math, writing and coding used the agentic-repacked GGUF, mmap cost about 8% prompt speed, and mtp2 was not text-stable on math and coding. See `docs/PHASE2_SPRINT1.md` section 4.

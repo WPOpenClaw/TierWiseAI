@@ -1,6 +1,6 @@
 # TierWiseAI
 
-**Alpha** (`0.3.0a1`). Hardware-aware autotuner, test harness, and scheduler
+**Alpha** (`0.4.0a1`). Hardware-aware autotuner, test harness, and scheduler
 for Mixture-of-Experts inference on [llama.cpp](https://github.com/ggml-org/llama.cpp).
 It is a planner and a wrapper. It is not a fork of llama.cpp. `0.2.0a1` adds a
 patch series, pinned to llama.cpp release `b13104`

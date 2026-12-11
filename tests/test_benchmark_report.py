@@ -47,7 +47,10 @@ def test_report_is_standalone():
     assert "<script src" not in html
     assert "<link " not in html
     assert "<img " not in html
-    urls = re.findall(r"https?://[^\"'\s)]+", html)
+    # Plain <a href> links (and their link text) load nothing; only URLs the page
+    # fetches would break offline use.
+    html_without_links = re.sub(r"<a\s[^>]*>.*?</a>", "", html, flags=re.S)
+    urls = re.findall(r"https?://[^\"'\s)]+", html_without_links)
     assert urls == ["http://www.w3.org/2000/svg"]
 
 

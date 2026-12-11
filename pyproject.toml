@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tierwiseai"
-version = "0.3.0a1"
+version = "0.4.0a1"
 description = "Alpha hardware-aware autotuner, test harness, and scheduler for MoE inference on llama.cpp across a multi-tier memory hierarchy."
 readme = "README.md"
 license = "MIT"
