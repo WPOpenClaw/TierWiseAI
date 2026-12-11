@@ -248,6 +248,40 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("-o", "--output", type=Path)
     serve.set_defaults(func=_cmd_serve)
 
+    ab = sub.add_parser(
+        "spec-ab",
+        help="opt-in A/B: repacked llama-server with and without --spec-type draft-mtp (and load modes)",
+    )
+    ab.add_argument("--runner", default="llama-server", help="llama-server executable (llama-completion cannot draft on b13104)")
+    ab.add_argument("--model", required=True, help="repacked shard 1 GGUF (a bench repack kept with -KeepRepacked)")
+    ab.add_argument("--ple", help="PLE shard passed as --ple, for split Qwen4 files")
+    ab.add_argument("--prompt-file", type=Path, required=True)
+    ab.add_argument("--n-predict", type=int, default=256)
+    ab.add_argument("--repeats", type=int, default=2)
+    ab.add_argument("--draft-n", default="1,2", help="comma list of --spec-draft-n-max values (capped at 2, 0 is ignored)")
+    ab.add_argument(
+        "--load-mode",
+        default="none",
+        help="comma list. Each gets a control run; MTP variants use the first. 'none,mmap' A/Bs the cold-load cost",
+    )
+    ab.add_argument("--mtp-block", type=int, action="append", help="NextN block index (default: read from the GGUF header)")
+    ab.add_argument(
+        "--mtp-experts",
+        choices=["cpu", "gpu"],
+        default="cpu",
+        help="cpu keeps the ~566 MiB MTP experts out of VRAM (repack does not budget them). gpu leaves them on the card",
+    )
+    ab.add_argument("--ctx", type=int, default=2048)
+    ab.add_argument("--host", default="127.0.0.1")
+    ab.add_argument("--port", type=int, default=0, help="0 picks a free port")
+    ab.add_argument("--ready-timeout", type=float, default=300.0)
+    ab.add_argument("--no-warmup", action="store_true")
+    ab.add_argument("--server-arg", action="append", default=[], help="extra llama-server argument (repeatable)")
+    ab.add_argument("--log-dir", type=Path)
+    ab.add_argument("--dry-run", action="store_true", help="print the commands and exit without starting anything")
+    ab.add_argument("-o", "--output", type=Path)
+    ab.set_defaults(func=_cmd_spec_ab)
+
     bench = sub.add_parser("bench", help="write baseline, contiguous, and tuned commands")
     bench.add_argument("--mock", action="store_true")
     bench.add_argument("--hardware", type=Path)
@@ -806,6 +840,79 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         dump_json(args.output, plan)
     print(plan["human"])
     return 0
+
+
+def _ps_quote(arg: str) -> str:
+    """Quote for pasting into PowerShell. The -ot rule has | $ ( ) in it."""
+    if arg and all(c.isalnum() or c in "-_./:\\=+," for c in arg):
+        return arg
+    return "'" + arg.replace("'", "''") + "'"
+
+
+def _cmd_spec_ab(args: argparse.Namespace) -> int:
+    from tierwiseai import spec_ab
+
+    if args.repeats < 1 or args.n_predict < 1:
+        raise UserFacingError("--repeats and --n-predict must be at least 1")
+    try:
+        draft_ns = spec_ab.parse_int_list(args.draft_n)
+    except ValueError as exc:
+        raise UserFacingError(f"--draft-n must be a comma list of integers: {exc}") from exc
+    load_modes = [m.strip() for m in str(args.load_mode).split(",") if m.strip()]
+    if not load_modes:
+        raise UserFacingError("--load-mode needs at least one value")
+    blocks = list(args.mtp_block or [])
+    if not blocks and any(n > 0 for n in draft_ns):
+        try:
+            blocks = spec_ab.detect_mtp_blocks(args.model)
+        except UserFacingError:
+            raise
+        except Exception as exc:  # unreadable header: keep going, the plan warns
+            print(f"warning: could not read MTP blocks from {args.model}: {exc}", file=sys.stderr)
+    port = args.port or spec_ab.free_port()
+    warnings: list[str] = []
+    try:
+        variants = spec_ab.plan_variants(
+            args.runner,
+            str(args.model),
+            ple=args.ple,
+            load_modes=load_modes,
+            draft_ns=draft_ns,
+            mtp_blocks=blocks,
+            mtp_experts=args.mtp_experts,
+            ctx=args.ctx,
+            host=args.host,
+            port=port,
+            extra=args.server_arg,
+            warnings=warnings,
+        )
+    except ValueError as exc:
+        raise UserFacingError(str(exc)) from exc
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    if args.dry_run:
+        for variant in variants:
+            print(f"# {variant.name}")
+            print(" ".join(_ps_quote(a) for a in variant.argv))
+        return 0
+    prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+    result = spec_ab.run_ab(
+        variants,
+        prompt=prompt,
+        n_predict=args.n_predict,
+        repeats=args.repeats,
+        warmup=not args.no_warmup,
+        port=port,
+        host=args.host,
+        ready_timeout_s=args.ready_timeout,
+        log_dir=args.log_dir,
+    )
+    result["warnings"] = warnings
+    print(spec_ab.format_summary(result["summary"]))
+    if args.output:
+        dump_json(args.output, result)
+        print(f"wrote {args.output}")
+    return 0 if all(r.get("status") == "ok" for r in result["rows"]) else 1
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:

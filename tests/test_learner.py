@@ -347,10 +347,11 @@ def test_real_runs_qwen4_decisions(real_store):
     sysadmin = learner.recommend(real_store, "Qwen4", "terminal_sysadmin", workload="interactive")
     assert sysadmin["recommended_mode"] == "repacked" and sysadmin["tuning"] == "ON"
     assert sysadmin["candidates"]["repacked"]["host_fallback"] is True
-    # math repeat 2 crashed in CUDA init on 10 Dec: repacked stays OFF until a clean re-run.
+    # math repeat 2 crashed in CUDA init on 10 Dec. The clean 7/7 re-run on 11 Dec (0042) is in
+    # benchmarks/runs, so repacked is ON again. It still carries the failed attempt in its history.
     math = learner.recommend(real_store, "Qwen4", "math", workload="interactive")
-    assert math["candidates"]["repacked"]["enabled"] is False
-    assert "unstable" in " ".join(math["candidates"]["repacked"]["reasons"])
+    assert math["candidates"]["repacked"]["enabled"] is True
+    assert math["candidates"]["repacked"]["failed_attempts"] == 1
     # One-shot: repacked's ~18.7 s load loses to baseline-moe's ~4 s.
     one_shot = learner.recommend(real_store, "Qwen4", "agentic", workload="short_oneshot")
     assert one_shot["recommended_mode"] != "repacked"
