@@ -1,0 +1,190 @@
+name: Community benchmark submission
+description: Share a TierWiseAI run on your GPU (6 GB, 8-16 GB or 24 GB) so we can turn estimates into measurements.
+title: "[Benchmark] <GPU> / <RAM> GB / <quant>"
+labels: ["benchmark", "community"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping measure **TierWiseAI** (Alpha, `0.4.0a1`). Today only one machine has been measured: an RTX 3060 Laptop (6 GB VRAM, 32 GB RAM, Windows 11, llama.cpp `b13104`). Runs on **8-16 GB** cards are the most wanted; 6 GB and 24 GB cards are welcome too.
+
+        **Before you start**
+        - Run `tierwise --version` and use the exact commands from the [planner](https://huggingface.co/spaces/ezaihelp/tierwise-planner) or `docs/PHASE2_SPRINT2.md`.
+        - Paste the real JSON the tool wrote (`-o spec-ab.json`, `-o quality-gate.json`). Please don't hand-edit numbers.
+        - Remove anything private from pasted text (user names in paths, tokens, hostnames). A GitHub issue is public.
+        - Crashes and bad results are valuable. Please post them.
+  - type: input
+    id: gpu_model
+    attributes:
+      label: GPU model
+      description: Exactly as reported by nvidia-smi or your driver.
+      placeholder: NVIDIA GeForce RTX 4070 Ti
+    validations:
+      required: true
+  - type: dropdown
+    id: vram_class
+    attributes:
+      label: GPU VRAM
+      options:
+        - 6 GB
+        - 8 GB
+        - 10-12 GB
+        - 16 GB
+        - 24 GB
+        - Other (say so in the exact-VRAM field)
+    validations:
+      required: true
+  - type: input
+    id: vram_exact
+    attributes:
+      label: Exact VRAM and driver
+      description: "Output of nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader"
+      placeholder: NVIDIA GeForce RTX 4070 Ti, 12282 MiB, 576.80
+    validations:
+      required: true
+  - type: dropdown
+    id: system_ram
+    attributes:
+      label: System RAM
+      description: Cold experts live in system RAM, so this matters as much as VRAM.
+      options:
+        - 16 GB
+        - 32 GB
+        - 64 GB
+        - 128 GB
+        - Other (say so in the notes below)
+    validations:
+      required: true
+  - type: input
+    id: cpu_ram_speed
+    attributes:
+      label: CPU and RAM speed
+      description: Optional but helpful, because cold experts run on the CPU.
+      placeholder: Ryzen 7 7700, DDR5-5600 dual channel
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux (native)
+        - Linux (WSL2)
+        - macOS
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: tierwise_version
+    attributes:
+      label: TierWiseAI version
+      description: Output of `tierwise --version`.
+      placeholder: tierwiseai 0.4.0a1 (alpha)
+    validations:
+      required: true
+  - type: input
+    id: llama_build
+    attributes:
+      label: llama.cpp build
+      description: Tag or commit, and where it came from. Output of `llama-server --version` helps.
+      placeholder: b13104 (patched zip from the llama-patched-b13104 release)
+    validations:
+      required: true
+  - type: dropdown
+    id: llama_source
+    attributes:
+      label: llama.cpp binaries
+      options:
+        - TierWiseAI patched b13104 (setup.ps1 -LlamaSource auto)
+        - Official ggml-org b13104 zip
+        - Built it myself from the pinned commit with patches/llama.cpp applied
+        - Other build
+    validations:
+      required: true
+  - type: dropdown
+    id: model_quant
+    attributes:
+      label: Model and quant
+      description: Qwen4-35B-A3B GGUF from unsloth/Qwen4-35B-A3B-GGUF.
+      options:
+        - Qwen4-35B-A3B UD-Q4_K_M
+        - Qwen4-35B-A3B UD-Q2_K_XL
+        - Qwen4-35B-A3B UD-Q3_K_XL
+        - Qwen4-35B-A3B UD-IQ3_XXS
+        - Qwen4-35B-A3B UD-IQ2_XXS
+        - Other model or quant (describe below)
+    validations:
+      required: true
+  - type: dropdown
+    id: commands_run
+    attributes:
+      label: What did you run?
+      multiple: true
+      options:
+        - tierwise spec-ab
+        - tierwise quality-gate
+        - tierwise repack
+        - Windows bench.ps1
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: fast_interactive
+    attributes:
+      label: Was --fast-interactive (mmap + draft-mtp 2) used?
+      options:
+        - "No"
+        - "Yes: --load-mode mmap + --spec-type draft-mtp --spec-draft-n-max 2"
+        - Only part of it (explain below)
+    validations:
+      required: true
+  - type: textarea
+    id: exact_commands
+    attributes:
+      label: Exact commands
+      description: Paste the commands you ran, including --vram-budget-mib, --vram-reserve-mib, --ctx, and the profile file used.
+      render: shell
+      placeholder: |
+        tierwise repack --model ... --profile ... --vram-budget-mib 10800 -o repacked.gguf
+        tierwise spec-ab --runner llama-server.exe --model repacked.gguf --ple ... --prompt-file agentic.txt --draft-n 2 --load-mode none,mmap --n-predict 256 -o spec-ab.json
+    validations:
+      required: true
+  - type: textarea
+    id: spec_ab_json
+    attributes:
+      label: "tierwise spec-ab JSON output"
+      description: Paste the contents of the file written by `-o`. Over about 60,000 characters? Attach it zipped and write "attached" here. Leave empty if you did not run spec-ab.
+      render: json
+  - type: textarea
+    id: quality_gate_json
+    attributes:
+      label: "tierwise quality-gate JSON output"
+      description: Paste the contents of the file written by `-o`. Leave empty if you did not run quality-gate.
+      render: json
+  - type: textarea
+    id: headline_numbers
+    attributes:
+      label: Headline numbers (optional, copied from the JSON)
+      description: Server ready time, prompt tok/s, decode tok/s, draft acceptance, overall quality-gate verdict and delta-NLL.
+      placeholder: |
+        repacked[none]: ready 21.3 s, decode 33.1 tok/s
+        repacked-mtp2: decode 44.0 tok/s, acceptance 88%
+        quality-gate overall: pass, dNLL -0.012
+  - type: textarea
+    id: crashes_caveats
+    attributes:
+      label: Crashes, errors and caveats
+      description: "Anything that crashed, hung, fell back to host memory (GGML_GPU_HOST_FALLBACK), or looked wrong. Include repeated runs with different text (text_stable false). Write \"none\" if clean."
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: The JSON and numbers are unedited output from my machine.
+          required: true
+        - label: I removed private information (usernames in paths, tokens, hostnames) from what I pasted.
+          required: true
+        - label: I'm happy for this data to be added, under the MIT license, to the public ezaihelp/tierwise-qwen4-profiles dataset and cited in TierWiseAI docs.
+          required: true
