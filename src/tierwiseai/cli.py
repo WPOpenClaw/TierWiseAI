@@ -1,449 +1,4 @@
-"""tierwise command line."""
-
-from __future__ import annotations
-
-import argparse
-import json
-import sys
-from pathlib import Path
-
-from tierwiseai import __version__
-from tierwiseai.bench import report, scenarios, write_report
-from tierwiseai.calibrate import (
-    apply_calibrated_profile,
-    calibrate_flags,
-    calibrate_live,
-    default_profile_store,
-    load_profile_store,
-    lookup_profile,
-    mock_calibration,
-    profile_key,
-)
-from tierwiseai.errors import UserFacingError
-from tierwiseai.gguf_model import mock_model, read_gguf
-from tierwiseai.heatmap import (
-    assemble_heatmap_captures,
-    build_heatmap,
-    footprint_from_model,
-    format_heatmap,
-    format_placement,
-    import_routing_capture,
-    load_heatmap,
-    merge_heatmaps,
-    parse_tiers,
-    place_experts,
-    save_heatmap,
-    tiers_from_hardware,
-    write_heatmap_seed,
-)
-from tierwiseai.imatrix import imatrix_command, profile_from_imatrix, profile_from_trace
-from tierwiseai.io_util import dump_json, load_json
-from tierwiseai.concentration import classify_layer
-from tierwiseai.learning import advance_streak, disposition, ema_update, new_state, ready
-from tierwiseai.orchestrate import dry_run
-from tierwiseai.planner import build_plan
-from tierwiseai.probe import probe_live, probe_mock
-from tierwiseai.profile import empty_profile, load_profile, mock_profile, save_profile
-from tierwiseai.pipeline import run_mock
-
-
-def console() -> None:
-    sys.exit(main())
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="tierwise",
-        description=(
-            "TierWiseAI alpha: hardware-aware MoE placement for llama.cpp. "
-            "Times it prints are cost-model estimates unless a tool output file is supplied."
-        ),
-    )
-    parser.add_argument("--version", action="version", version=f"tierwiseai {__version__} (alpha)")
-    sub = parser.add_subparsers(dest="cmd", required=True)
-
-    probe = sub.add_parser("probe", help="write hardware.json")
-    probe.add_argument("--mock", action="store_true", help="replay the packaged target-machine fixture")
-    probe.add_argument("-o", "--output", type=Path, default=Path("hardware.json"))
-    probe.set_defaults(func=_cmd_probe)
-
-    spec = sub.add_parser("specs", help="match a hardware.json to the spec table")
-    spec_sub = spec.add_subparsers(dest="spec_cmd", required=True)
-    match = spec_sub.add_parser("match")
-    match.add_argument("hardware", type=Path)
-    match.add_argument("-o", "--output", type=Path)
-    match.set_defaults(func=_cmd_specs)
-
-    cal = sub.add_parser(
-        "calibrate",
-        help="bandwidth probe, or an empirical llama.cpp flag sweep",
-    )
-    cal.add_argument("--mock", action="store_true", help="bandwidth probe fixture, not a flag sweep")
-    cal.add_argument("--hardware", type=Path)
-    cal.add_argument("--nvme-file", type=Path)
-    cal.add_argument("--seconds", type=float, default=3.0)
-    cal.add_argument("-o", "--output", type=Path, default=Path("calibration.json"))
-    cal.add_argument("--model", type=Path, help="GGUF for a flag sweep. Omit this for the bandwidth probe.")
-    cal.add_argument("--runner", help="llama-completion or llama-bench executable")
-    cal.add_argument("--ctx-size", type=int, default=2048)
-    cal.add_argument("--n-predict", type=int, default=128)
-    cal.add_argument("--timeout-sec", type=float, default=600)
-    cal.add_argument(
-        "--out",
-        type=Path,
-        help="flag-profile store (default: ~/.tierwiseai/profiles.json or $TIERWISE_PROFILE_STORE)",
-    )
-    cal.add_argument("--dry-run", action="store_true", help="print the candidate matrix and do not run it")
-    cal.add_argument(
-        "--include-load-none",
-        action="store_true",
-        help="probe --load-mode none even when RAM headroom is tight",
-    )
-    cal.add_argument(
-        "--test-moe-cache",
-        action="store_true",
-        help="probe a MoE cache even when leftover VRAM is under 1024 MiB",
-    )
-    cal.add_argument("--optimize", choices=["gen", "prompt", "wall"], default="gen")
-    cal.add_argument("--help-file", type=Path, help="llama.cpp --help text, instead of running the binary")
-    cal.add_argument("--prompt", default="The capital of France is")
-    cal.set_defaults(func=_cmd_calibrate)
-
-    inspect = sub.add_parser("inspect", help="summarize expert tensors in a GGUF")
-    inspect.add_argument("model", type=Path)
-    inspect.add_argument("-o", "--output", type=Path)
-    inspect.set_defaults(func=_cmd_inspect)
-
-    repack = sub.add_parser("repack", help="permute experts hot-first and split hot/cold tensors")
-    repack.add_argument("--model", type=Path, required=True)
-    repack.add_argument("--profile", type=Path, required=True)
-    repack.add_argument("-o", "--output", type=Path, required=True)
-    repack.add_argument(
-        "--hot-coverage",
-        type=float,
-        default=None,
-        help=(
-            "fraction of expert hits to keep hot on each layer (default 0.80). "
-            "Mutually exclusive with --vram-budget-mib."
-        ),
-    )
-    repack.add_argument(
-        "--vram-budget-mib",
-        type=float,
-        default=None,
-        help=(
-            "pack the hottest experts into this many MiB, after --vram-reserve-mib "
-            "and any draft reservation. Mutually exclusive with --hot-coverage."
-        ),
-    )
-    repack.add_argument(
-        "--vram-reserve-mib",
-        type=float,
-        default=768,
-        help=(
-            "MiB held back for the KV cache and CUDA graph scratch (default 768). "
-            "Counted in the VRAM budget and in estimated_gpu_mib."
-        ),
-    )
-    repack.add_argument(
-        "--draft-model",
-        type=Path,
-        default=None,
-        help="draft GGUF. Header tensor bytes plus a KV/scratch margin are reserved",
-    )
-    repack.add_argument(
-        "--draft-vram-mib",
-        type=float,
-        default=None,
-        help="reserve this many MiB for a draft model instead of measuring --draft-model",
-    )
-    repack.add_argument(
-        "--draft-max",
-        type=int,
-        default=1,
-        help="speculative batch size for the cold-expert estimate only. Default 1 does not draft",
-    )
-    repack.add_argument("--report", type=Path, help="write the repack JSON summary to this path")
-    repack.set_defaults(func=_cmd_repack)
-
-    seed = sub.add_parser("cache-seed", help="write a MoE cache seed file from a profile")
-    seed.add_argument("--profile", type=Path, required=True)
-    seed.add_argument("-o", "--output", type=Path, required=True)
-    seed.add_argument("--hot-coverage", type=float, default=0.80)
-    seed.set_defaults(func=_cmd_seed)
-
-    profile = sub.add_parser("profile", help="task profiles and learning mode")
-    prof_sub = profile.add_subparsers(dest="profile_cmd", required=True)
-    task = prof_sub.add_parser("task", help="imatrix counts or an MCT1 trace")
-    task.add_argument(
-        "--prompts",
-        help=(
-            "AA suite id (coding, math, science, agentic, reasoning, "
-            "terminal_sysadmin, writing), a legacy pack name, a custom stem, "
-            "or a path to a prompt file"
-        ),
-    )
-    task.add_argument(
-        "--prompt-dir",
-        type=Path,
-        action="append",
-        help="extra folder of .txt prompt files. The file stem is the domain id.",
-    )
-    task.add_argument("--imatrix", type=Path)
-    task.add_argument("--trace", type=Path)
-    task.add_argument("--model", type=Path)
-    task.add_argument("--llama-imatrix", default="llama-imatrix")
-    task.add_argument("--name", default="task")
-    task.add_argument("-o", "--output", type=Path)
-    task.set_defaults(func=_cmd_profile_task)
-
-    prompts_cmd = sub.add_parser("prompts", help="list the AA domain suite and custom prompt files")
-    prompts_cmd.add_argument(
-        "--prompt-dir",
-        type=Path,
-        action="append",
-        help="extra folder of .txt prompt files to list beside the AA suite",
-    )
-    prompts_cmd.add_argument("--json", action="store_true")
-    prompts_cmd.set_defaults(func=_cmd_prompts)
-
-    learn = prof_sub.add_parser("learn", help="EMA counters and an idle replan proposal")
-    learn.add_argument("--trace", type=Path, required=True)
-    learn.add_argument("--state", type=Path)
-    learn.add_argument("--plan", type=Path, help="current plan.json, used as the incumbent placement")
-    learn.add_argument("--idle", action="store_true")
-    learn.add_argument("--half-life", type=float, default=50_000)
-    learn.add_argument("-o", "--output", type=Path, required=True)
-    learn.set_defaults(func=_cmd_learn)
-
-    plan = sub.add_parser("plan", help="emit a llama-server command")
-    plan.add_argument("--mock", action="store_true")
-    plan.add_argument("--hardware", type=Path)
-    plan.add_argument("--model", type=Path)
-    plan.add_argument("--profile", type=Path)
-    plan.add_argument("--calibration", type=Path)
-    plan.add_argument("-o", "--output", type=Path)
-    _add_plan_flags(plan)
-    _add_calibrated_flags(plan)
-    plan.add_argument("--heatmap", type=Path, help="optional expert heatmap JSON to attach")
-    plan.add_argument(
-        "--domain",
-        help="heatmap domain, or a blend such as physics=0.6,code=0.4",
-    )
-    plan.add_argument(
-        "--moe-cache-seed",
-        type=Path,
-        help="seed file passed through as llama-server --moe-cache-seed",
-    )
-    plan.add_argument(
-        "--fast-interactive",
-        action="store_true",
-        help="opt-in: --load-mode mmap plus draft-mtp 2 with the MTP experts on CPU (repacked Qwen4 on llama-server)",
-    )
-    plan.add_argument(
-        "--expert-mib",
-        type=float,
-        help="per-expert footprint when --heatmap is set (default: derive from the model)",
-    )
-    plan.set_defaults(func=_cmd_plan)
-
-    serve = sub.add_parser("serve", help="dry-run or describe supervision of one server")
-    serve.add_argument("--plan", type=Path, required=True)
-    serve.add_argument("--dry-run", action="store_true", default=True)
-    serve.add_argument("-o", "--output", type=Path)
-    serve.add_argument(
-        "--fast-interactive",
-        action="store_true",
-        help=(
-            "opt-in preset for a repacked Qwen4 GGUF on llama-server: --load-mode mmap, and "
-            "--spec-type draft-mtp --spec-draft-n-max 2 with the MTP block's experts on CPU. "
-            "Without it, serve prints the plan unchanged."
-        ),
-    )
-    serve.add_argument(
-        "--mtp-block",
-        type=int,
-        action="append",
-        help="NextN block index for --fast-interactive (default: plan model metadata, else read --model, else 40 for qwen4exp)",
-    )
-    serve.add_argument("--model", type=Path, help="GGUF whose header names the MTP block, for --fast-interactive")
-    serve.set_defaults(func=_cmd_serve)
-
-    ab = sub.add_parser(
-        "spec-ab",
-        help="opt-in A/B: repacked llama-server with and without --spec-type draft-mtp (and load modes)",
-    )
-    ab.add_argument("--runner", default="llama-server", help="llama-server executable (llama-completion cannot draft on b13104)")
-    ab.add_argument("--model", required=True, help="repacked shard 1 GGUF (a bench repack kept with -KeepRepacked)")
-    ab.add_argument("--ple", help="PLE shard passed as --ple, for split Qwen4 files")
-    ab.add_argument("--prompt-file", type=Path, required=True)
-    ab.add_argument("--n-predict", type=int, default=256)
-    ab.add_argument("--repeats", type=int, default=2)
-    ab.add_argument("--draft-n", default="1,2", help="comma list of --spec-draft-n-max values (capped at 2, 0 is ignored)")
-    ab.add_argument(
-        "--load-mode",
-        default="none",
-        help="comma list. Each gets a control run; MTP variants use the first. 'none,mmap' A/Bs the cold-load cost",
-    )
-    ab.add_argument("--mtp-block", type=int, action="append", help="NextN block index (default: read from the GGUF header)")
-    ab.add_argument(
-        "--mtp-experts",
-        choices=["cpu", "gpu"],
-        default="cpu",
-        help="cpu keeps the ~566 MiB MTP experts out of VRAM (repack does not budget them). gpu leaves them on the card",
-    )
-    ab.add_argument("--ctx", type=int, default=2048)
-    ab.add_argument("--host", default="127.0.0.1")
-    ab.add_argument("--port", type=int, default=0, help="0 picks a free port")
-    ab.add_argument("--ready-timeout", type=float, default=300.0)
-    ab.add_argument("--no-warmup", action="store_true")
-    ab.add_argument("--server-arg", action="append", default=[], help="extra llama-server argument (repeatable)")
-    ab.add_argument("--log-dir", type=Path)
-    ab.add_argument("--dry-run", action="store_true", help="print the commands and exit without starting anything")
-    ab.add_argument("-o", "--output", type=Path)
-    ab.set_defaults(func=_cmd_spec_ab)
-
-    bench = sub.add_parser("bench", help="write baseline, contiguous, and tuned commands")
-    bench.add_argument("--mock", action="store_true")
-    bench.add_argument("--hardware", type=Path)
-    bench.add_argument("--model", type=Path)
-    bench.add_argument("--profile", type=Path)
-    bench.add_argument("--llama-bench-json", type=Path, help="optional measured llama-bench JSON to attach")
-    bench.add_argument("-o", "--output", type=Path, default=Path("bench.json"))
-    _add_plan_flags(bench)
-    bench.set_defaults(func=_cmd_bench)
-
-    run = sub.add_parser("run", help="probe, plan, print the llama-server command, dry-run supervision")
-    run.add_argument("--mock", action="store_true")
-    run.add_argument("--out-dir", type=Path, default=Path("tierwise-out"))
-    _add_plan_flags(run)
-    _add_calibrated_flags(run)
-    run.set_defaults(func=_cmd_run)
-
-    heat = sub.add_parser("heatmap", help="per-domain MoE expert activation heatmaps")
-    heat_sub = heat.add_subparsers(dest="heat_cmd", required=True)
-
-    heat_build = heat_sub.add_parser("build", help="aggregate traces into one domain")
-    heat_build.add_argument("--domain", required=True, help="domain name, such as physics or code")
-    heat_build.add_argument("traces", nargs="*", type=Path, help="JSONL, CSV/TSV, or router trace files")
-    heat_build.add_argument("-t", "--trace", action="append", type=Path, help="extra trace file")
-    heat_build.add_argument("-o", "--output", type=Path, help="heatmap JSON to write")
-    heat_build.add_argument(
-        "--into",
-        type=Path,
-        help="add or replace this domain in an existing heatmap, leaving other domains in place",
-    )
-    heat_build.add_argument(
-        "--per-layer",
-        action="store_true",
-        help="emit L<layer>.expert_<id> keys when the trace names a layer",
-    )
-    heat_build.set_defaults(func=_cmd_heatmap_build)
-
-    heat_merge = heat_sub.add_parser("merge", help="combine heatmap JSON files")
-    heat_merge.add_argument("heatmaps", nargs="+", type=Path)
-    heat_merge.add_argument("-o", "--output", type=Path, required=True)
-    heat_merge.add_argument(
-        "--replace",
-        action="store_true",
-        help="replace a whole domain when a later file has the same name",
-    )
-    heat_merge.set_defaults(func=_cmd_heatmap_merge)
-
-    heat_show = heat_sub.add_parser("show", help="print a heatmap")
-    heat_show.add_argument("heatmap", type=Path)
-    heat_show.add_argument("--domain", help="show one domain")
-    heat_show.add_argument("--json", action="store_true")
-    heat_show.set_defaults(func=_cmd_heatmap_show)
-
-    heat_place = heat_sub.add_parser(
-        "place",
-        help="pack hottest experts into ordered tiers (4080, R9700, RAM, NVMe)",
-    )
-    heat_place.add_argument("--heatmap", type=Path, required=True)
-    heat_place.add_argument("--domain", required=True, help="domain or blend, such as physics=0.6,code=0.4")
-    heat_place.add_argument(
-        "--tiers",
-        help="ordered capacities in GiB, such as 4080:16,r9700:64,ram:200,nvme:1000",
-    )
-    heat_place.add_argument("--hardware", type=Path, help="hardware.json; used when --tiers is omitted")
-    heat_place.add_argument("--expert-mib", type=float, help="bytes each expert occupies, in MiB")
-    heat_place.add_argument("--model", type=Path, help="GGUF whose expert tensors set the footprint")
-    heat_place.add_argument("--json", action="store_true", help="print the placement JSON")
-    heat_place.add_argument("-o", "--output", type=Path, help="write the placement JSON")
-    heat_place.set_defaults(func=_cmd_heatmap_place)
-
-    heat_seed = heat_sub.add_parser("export-seed", help="write a --moe-cache-seed file from a heatmap")
-    heat_seed.add_argument("--heatmap", type=Path, required=True)
-    heat_seed.add_argument("--domain", required=True)
-    heat_seed.add_argument("-o", "--output", type=Path, required=True)
-    heat_seed.add_argument("--layers", type=int, help="repeat flat expert_<id> keys across this many layers")
-    heat_seed.add_argument("--model", type=Path, help="read n_layer from a GGUF when --layers is omitted")
-    heat_seed.add_argument(
-        "--hot-coverage",
-        type=float,
-        help="keep the hottest prefix covering this fraction of activation mass, such as 0.8",
-    )
-    heat_seed.set_defaults(func=_cmd_heatmap_export)
-
-    heat_import = heat_sub.add_parser(
-        "import",
-        help="merge an MCT1 trace or imatrix GGUF into a per-layer heatmap",
-    )
-    heat_import.add_argument("--domain", required=True)
-    heat_import.add_argument("--input", type=Path, required=True, help="MCT1 trace or imatrix GGUF")
-    heat_import.add_argument("--model", required=True, help="GGUF path or file name used to group captures")
-    heat_import.add_argument("--bytes", type=int, default=0, help="model file size; the largest model keeps the bare domain name")
-    heat_import.add_argument("--capture-root", type=Path, required=True, help="directory of per-model fragments")
-    heat_import.add_argument("--into", type=Path, required=True, help="heatmap JSON to rebuild")
-    heat_import.set_defaults(func=_cmd_heatmap_import)
-
-    heat_assemble = heat_sub.add_parser(
-        "assemble",
-        help="rebuild a heatmap JSON from per-model capture fragments",
-    )
-    heat_assemble.add_argument("--capture-root", type=Path, required=True)
-    heat_assemble.add_argument("--into", type=Path, required=True)
-    heat_assemble.set_defaults(func=_cmd_heatmap_assemble)
-
-    heat_plan = heat_sub.add_parser(
-        "capture-plan",
-        help="print the lightweight per-domain capture argv (not a timed run)",
-    )
-    heat_plan.add_argument("--runner", required=True)
-    heat_plan.add_argument("--model", required=True)
-    heat_plan.add_argument("--prompt-file", required=True)
-    heat_plan.add_argument("--domain", required=True)
-    heat_plan.add_argument("--help-file", type=Path, required=True)
-    heat_plan.add_argument("--capture-root", type=Path, required=True)
-    heat_plan.add_argument("--imatrix", default="", help="llama-imatrix executable, used when the file exists")
-    heat_plan.add_argument("--imatrix-help", type=Path, help="llama-imatrix --help text")
-    heat_plan.add_argument("--bytes", type=int, default=0)
-    heat_plan.add_argument("--force", action="store_true", help="recapture even when a fragment exists")
-    heat_plan.add_argument("-o", "--output", type=Path, help="write the plan JSON here")
-    heat_plan.set_defaults(func=_cmd_heatmap_capture_plan)
-
-    publish = sub.add_parser(
-        "publish-results",
-        help="copy a finished bench into benchmarks/runs and refresh the index",
-    )
-    publish.add_argument("--results", type=Path, required=True, help="directory that contains RESULTS.json")
-    publish.add_argument("--repo", type=Path, required=True, help="checkout that receives benchmarks/runs")
-    publish.add_argument("--dry-run", action="store_true", help="print the run id and files without writing")
-    publish.add_argument(
-        "--now",
-        default="",
-        help="UTC timestamp used when RESULTS.json has no meta.generated_at",
-    )
-    publish.add_argument(
-        "--run-id",
-        default="",
-        help="folder name to reuse from a dry-run, instead of computing one again",
-    )
-    publish.set_defaults(func=_cmd_publish_results)
-
-    tel = sub.add_parser("telemetry", help="GPU power, thermal, and efficiency telemetry")
-    tel_sub = tel.add_subparsers(dest="telemetry_cmd", required=True)
+[... earlier output omitted: 487 lines, 23255 characters dropped from the start ...]
     tel_sum = tel_sub.add_parser("summarize", help="attach 1 Hz efficiency to bench rows")
     tel_sum.add_argument("--csv", help="nvidia-smi or amd-smi telemetry file")
     tel_sum.add_argument("--rows", type=Path, required=True)
@@ -936,6 +491,81 @@ def _cmd_spec_ab(args: argparse.Namespace) -> int:
         dump_json(args.output, result)
         print(f"wrote {args.output}")
     return 0 if all(r.get("status") == "ok" for r in result["rows"]) else 1
+
+
+def _cmd_quality_gate(args: argparse.Namespace) -> int:
+    from tierwiseai import quality_gate as qg
+
+    if bool(args.baseline) == bool(args.reference_json):
+        raise UserFacingError("pass exactly one of --baseline and --reference-json")
+    if args.ctx < 64 or args.batch < 1 or args.chunks < 0:
+        raise UserFacingError("--ctx must be at least 64, --batch at least 1 and --chunks at least 0")
+    if args.max_delta_nll <= 0 or not 0 < args.warn_fraction <= 1:
+        raise UserFacingError("--max-delta-nll must be above 0 and --warn-fraction in (0, 1]")
+    qg.check_runner(args.runner)
+    domains = [] if args.no_builtin else qg.parse_domains(args.domains)
+    sets = qg.build_eval_sets(domains, args.eval_file, builtin=not args.no_builtin)
+    shared = list(args.ple)
+    baseline = (
+        qg.ModelSpec(qg.label_for(args.baseline), args.baseline, list(args.baseline_ple) or shared)
+        if args.baseline
+        else None
+    )
+    candidates = []
+    seen: dict[str, int] = {}
+    for path in args.candidate:
+        label = qg.label_for(path)
+        seen[label] = seen.get(label, 0) + 1
+        if seen[label] > 1:
+            label = f"{label}#{seen[label]}"
+        candidates.append(qg.ModelSpec(label, path, list(args.candidate_ple) or shared))
+    work_dir = args.work_dir or Path("quality-gate-work")
+    settings = dict(ctx=args.ctx, batch=args.batch, chunks=args.chunks, offload=args.offload, load_mode=args.load_mode, extra=args.runner_arg)
+    if args.dry_run:
+        try:
+            lines = qg.dry_run_lines(args.runner, ([baseline] if baseline else []) + candidates, sets, work_dir, **settings)
+        except ValueError as exc:
+            raise UserFacingError(str(exc)) from exc
+        for line in lines:
+            print(line)
+        return 0
+    qg.check_runner_exists(args.runner)
+    reference = qg.load_reference(args.reference_json) if args.reference_json else None
+
+    def _save(partial: dict) -> None:
+        if args.output:
+            dump_json(args.output, partial)
+
+    try:
+        result = qg.run_gate(
+            runner=args.runner,
+            baseline=baseline,
+            candidates=candidates,
+            sets=sets,
+            reference=reference,
+            work_dir=work_dir,
+            timeout_s=args.timeout,
+            max_delta_nll=args.max_delta_nll,
+            warn_fraction=args.warn_fraction,
+            on_progress=_save,
+            **settings,
+        )
+    except ValueError as exc:
+        raise UserFacingError(str(exc)) from exc
+    for model in result["models"]:
+        overall = model.get("overall", {})
+        bad = [name for name, d in model["domains"].items() if d.get("status") != "ok"]
+        if bad:
+            print(f"warning: {model['label']}: llama-perplexity failed on {', '.join(bad)}; see the logs in {work_dir}", file=sys.stderr)
+        elif overall.get("status") == "ok":
+            print(f"{model['label']}: mean NLL {overall['mean_nll']:.4f}, PPL {overall['ppl']:.4f}, {overall['tokens_scored']} tokens scored")
+    for cmp in result["comparisons"]:
+        print()
+        print(qg.format_comparison(cmp))
+    if args.output:
+        dump_json(args.output, result)
+        print(f"wrote {args.output}")
+    return qg.exit_code(result)
 
 
 def _serve_mtp_blocks(plan: dict, args: argparse.Namespace) -> list[int]:
