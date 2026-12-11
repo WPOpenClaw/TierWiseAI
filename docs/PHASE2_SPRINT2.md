@@ -1,6 +1,6 @@
 # Phase 2 Sprint 2: sub-4-bit Qwen4-35B-A3B and the quality gate
 
-Sprint 1 hit the memory wall: decode on the 6 GB RTX 3060 is limited by how many hot experts fit in the 5,400 MiB VRAM slice. This sprint scouts smaller quants that fit more hot experts and adds `tierwise quality-gate` to measure what each one costs in quality. No quality or speed number here has been measured on Stu's laptop yet. Every size comes from the Hugging Face file list and GGUF headers read on 11 Dec 2026.
+Sprint 1 hit the memory wall: decode on the 6 GB RTX 3060 is limited by how many hot experts fit in the 5,400 MiB VRAM slice. This sprint scouts smaller quants that fit more hot experts and adds `tierwise quality-gate` to measure what each one costs in quality. Sections 1 to 4 were written before the laptop runs: every size there comes from the Hugging Face file list and GGUF headers read on 11 Dec 2026. Section 5 adds Stu's measured `UD-Q2_K_XL` quality-gate and speed A/B results from the RTX 3060 6 GB laptop (11 Dec 2026).
 
 ## 1. Scouted quants (unsloth/Qwen4-35B-A3B-GGUF)
 
@@ -80,3 +80,43 @@ The Q4_K_M profile is reused for the new quant's repack; a fresh heatmap on the 
 - The corpus is a smoke test, not a benchmark: coding is this repo's Python, math and reasoning are seeded worked solutions with computed answers, writing is repo prose, agentic is seeded tool-call transcripts.
 - Not implemented: KL divergence and top-1 agreement (`--kl-divergence` needs a saved logits file for the baseline).
 - Run time per model has not been measured.
+
+## 5. Measured results (RTX 3060 6 GB laptop, 11 Dec 2026)
+
+Stu ran the section 3 commands on the RTX 3060 Laptop 6 GB VRAM, 32 GB RAM, Windows 11, llama.cpp b13104 with CUDA 13.5. Two result files: `quality-gate-q2kxl.json` (`tierwise quality-gate`) and `spec-ab-q2kxl.json` (`tierwise spec-ab`). The raw JSONs are not in this repository; the numbers below come from those files as reported by Stu.
+
+### 5.1 Quality gate: UD-Q4_K_M baseline vs UD-Q2_K_XL candidate
+
+`ctx=512`, `batch=512`, `max_delta_nll=0.05`, 26 chunks, 6,630 scored tokens. Both models scored on the stock GGUFs (a repack only reorders experts).
+
+| Domain | Scored tokens | UD-Q4_K_M PPL | UD-Q2_K_XL PPL | ΔNLL ± SE | PPL change | Status |
+|---|---:|---:|---:|---:|---:|---|
+| **Overall** | 6,630 | **3.0059** (NLL 1.1006) | **2.9574** (NLL 1.0843) | **−0.0163 ± 0.0059** | **−1.61%** | **pass** |
+| coding | 1,275 | 3.0467 | 2.9518 | −0.0316 ± 0.0048 | −3.11% | pass |
+| math | 1,785 | 1.8955 | 1.8841 | −0.0060 ± 0.0066 | −0.60% | pass |
+| reasoning | 1,275 | 1.7250 | 1.7229 | −0.0012 ± 0.0055 | −0.12% | pass |
+| writing | 1,020 | 22.6427 | 21.4838 | −0.0525 ± 0.0287 | −5.12% | pass (noisy) |
+| agentic | 1,275 | 1.9593 | 1.9569 | −0.0012 ± 0.0057 | −0.12% | pass |
+
+Verdict: **pass** in all 5 domains (`worst_status: pass`). `worst_domain` is reasoning only because every ΔNLL came out negative, and reasoning was the flattest of the five; it is not a quality loss. Writing is marked noisy (SE 0.0287) and its perplexity is high for both quants. A negative ΔNLL means the candidate had lower perplexity on this smoke corpus, not that the 2-bit-class quant is better than Q4 in general: the corpus is small and domain-specific (section 4). The result is "no measurable quality loss on the smoke gate".
+
+### 5.2 Speed A/B: repacked UD-Q2_K_XL, agentic prompt
+
+`agentic` prompt, 318 prompt tokens, 256 generated tokens. The `UD-Q2_K_XL` shard 1 was repacked with a 5,400 MiB VRAM budget using the `UD-Q4_K_M` agentic profile. UD-Q4_K_M comparison figures are from Sprint 1 (docs/PHASE2_SPRINT1.md section 4).
+
+| Variant | UD-Q2_K_XL ready s | UD-Q2_K_XL prompt tok/s | UD-Q2_K_XL decode tok/s | UD-Q4_K_M ready s | UD-Q4_K_M decode tok/s |
+|---|---:|---:|---:|---:|---:|
+| repacked[none] | 13.14 | 260.64 | 25.33 | 19.66 | 29.482 |
+| repacked[mmap] | 4.70 | 237.41 | 24.64 | 8.12 | 28.902 |
+| repacked-mtp2[none] | 10.23 | 231.38 | **38.00** | 19.66 | **40.974** |
+
+- `repacked-mtp2[none]` is `--spec-type draft-mtp --spec-draft-n-max 2` with the MTP block `blk.40` experts on CPU. It reached 1.50x its own control (25.33 tok/s) with 90.6% draft acceptance (164/182 and 164/180). UD-Q4_K_M `repacked-mtp2[none]` was 1.390x with 91.1% acceptance.
+- `text_matches_control: false` on `repacked-mtp2[none]`: the generated text first differs from the control at character 117. Same transparency as the Sprint 1 `text_stable: false` notes; batched MTP verification is not guaranteed to reproduce the single-token greedy text.
+- Startup is clearly faster: 13.14 s vs 19.66 s with `--load-mode none`, and 4.70 s vs 8.12 s with mmap, in line with shard 1 being 6.99 GiB smaller.
+- Prompt processing was faster on UD-Q2_K_XL (260.64 tok/s with `--load-mode none`, against 165.216 tok/s for UD-Q4_K_M in Sprint 1).
+
+### 5.3 Takeaway
+
+- **UD-Q4_K_M remains the decode speed winner** on this laptop: 40.97 tok/s vs 38.00 tok/s on agentic with MTP-2, and 35.53 tok/s averaged over the four Sprint 1 domains. UD-Q2_K_XL fits about 1.9x more hot experts in the 5,400 MiB VRAM slice, but its experts are IQ3_XXS / IQ3_S lookup-table quants, and on agentic (where UD-Q4_K_M already had about 80% hot coverage) that dequantization overhead outweighed the extra VRAM hits. The repack also reused the UD-Q4_K_M agentic profile rather than a fresh UD-Q2_K_XL heatmap, which may cost a little, though the IQ3 dequant cost is the main factor.
+- **UD-Q2_K_XL is validated as the compact / fast-boot alternative**: 15.05 GiB vs 22.04 GiB shard 1 (6.99 GiB saved), 4.70 s mmap startup, and a pass in all 5 smoke-gate domains with −1.61% overall PPL.
+- **UD-IQ2_XXS is skipped for speed**: its heavier IQ2 dequantization overhead makes a decode speed win unlikely.
