@@ -1,0 +1,300 @@
+Write a Python function that merges two sorted lists into one sorted list without using the standard library sort. State the loop invariant.
+A unit test fails only when two workers update the same counter. What kind of bug is that, and how would you protect the counter without holding one lock across the whole function?
+Explain the difference between a process and a thread, and give one reason to pick processes for CPU-bound Python work.
+Read this symptom: an HTTP handler returns 200 and an empty body after a timeout. What would you log first, and which clock (client, proxy, or handler) would you compare?
+Implement a ring buffer with a fixed capacity. Say what happens when the producer laps the consumer, and how a reader tells a full buffer from an empty one.
+Why can a hash map degrade toward linear lookup, and what load-factor policy avoids that? Name one collision strategy.
+Show a small SQL query that returns users who placed no orders, using an outer join. Do not use a correlated subquery.
+A recursive tree walk overflows the stack on a skewed tree. Describe an iterative version that uses an explicit stack, and say which child you push first so the walk stays preorder.
+A binary search should return the first index whose value is greater than or equal to the target. What should it return when every element is smaller, and which off-by-one error shifts that boundary?
+
+# ---- units.py ----
+"""Byte and bandwidth units.
+
+Vendor memory bandwidth is advertised in decimal GB/s (1e9 bytes per second).
+VRAM sizes reported by nvidia-smi and llama.cpp are MiB (1024**2 bytes).
+"""
+
+from __future__ import annotations
+
+MIB = 1024 * 1024
+GIB = 1024 * MIB
+
+# PCIe generation -> raw GT/s per lane.
+PCIE_GTPS = {1: 2.5, 2: 5.0, 3: 8.0, 4: 16.0, 5: 32.0}
+
+
+def pcie_peak_gbps(gen: int, lanes: int) -> float:
+    """One-direction PCIe payload peak: GT/s * lanes * 128/130 / 8."""
+    gtps = PCIE_GTPS[gen]
+    return gtps * lanes * (128.0 / 130.0) / 8.0
+
+
+def margin_mib(total_mib: int, floor_mib: int, percent: int) -> int:
+    """Safety margin: the larger of a fixed floor and ``percent`` of total."""
+    return max(int(floor_mib), (int(total_mib) * int(percent)) // 100)
+
+# ---- io_util.py ----
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+def dump_json(path: str | Path, obj: Any) -> None:
+    dest = Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+
+
+def load_json(path: str | Path) -> Any:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def package_data(name: str) -> Path:
+    return Path(__file__).resolve().parent / "data" / name
+
+
+def package_text(name: str) -> str:
+    return package_data(name).read_text(encoding="utf-8")
+
+# ---- textio.py ----
+"""Read tool output that Windows PowerShell 5.1 may have encoded.
+
+``>`` and ``*>`` in Windows PowerShell 5.1 write UTF-16LE with a BOM
+(byte 0xFF). ``Out-File -Encoding utf8`` writes UTF-8 with a BOM.
+Decoding those bytes as UTF-8 with ``errors='replace'`` keeps the file
+readable and drops every flag name. Callers that consume nvidia-smi,
+llama-cli, or JSON written from PowerShell use this reader.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+def decode_tool_output(data: bytes | str) -> str:
+    """Decode a tool's stdout or a redirected file. BOM and UTF-16 are explicit."""
+    if isinstance(data, str):
+        return data.lstrip("\ufeff")
+    if not data:
+        return ""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16").lstrip("\ufeff")
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data.decode("utf-8-sig")
+    if _looks_like_utf16_le(data):
+        return data.decode("utf-16-le").lstrip("\ufeff")
+    if _looks_like_utf16_be(data):
+        return data.decode("utf-16-be").lstrip("\ufeff")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        # cmd.exe redirection uses the console code page. Western Windows is cp1252.
+        return data.decode("cp1252", errors="replace")
+
+
+def read_text(path: str | Path) -> str:
+    return decode_tool_output(Path(path).read_bytes())
+
+
+def read_json(path: str | Path) -> Any:
+    """JSON from Python or from PowerShell 5.1 ``Out-File -Encoding utf8`` / UTF-16."""
+    return json.loads(read_text(path))
+
+
+def _looks_like_utf16_le(data: bytes) -> bool:
+    return _utf16_zero_ratio(data, odd=True)
+
+
+def _looks_like_utf16_be(data: bytes) -> bool:
+    return _utf16_zero_ratio(data, odd=False)
+
+
+def _utf16_zero_ratio(data: bytes, *, odd: bool) -> bool:
+    sample = data[:240]
+    if len(sample) < 8 or len(sample) % 2:
+        sample = sample[: len(sample) - (len(sample) % 2)]
+    if len(sample) < 8:
+        return False
+    zeros = 0
+    others = 0
+    pairs = len(sample) // 2
+    for index in range(pairs):
+        hi = sample[index * 2 + (0 if odd else 1)]
+        lo = sample[index * 2 + (1 if odd else 0)]
+        if hi == 0 and lo != 0:
+            zeros += 1
+        else:
+            others += 1
+    return zeros >= 4 and zeros / pairs >= 0.6 and others / pairs <= 0.4
+
+# ---- profile.py ----
+"""Routing profiles: per-layer expert selection counts."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from tierwiseai.io_util import dump_json, load_json
+
+SCHEMA = "tierwiseai.profile.v1"
+
+
+@dataclass
+class Profile:
+    name: str
+    source: str
+    layers: dict[int, list[float]]
+    notes: list[str] = field(default_factory=list)
+    estimate: bool = False
+
+    def counts(self, layer: int) -> list[float] | None:
+        return self.layers.get(layer)
+
+    def to_dict(self) -> dict:
+        return {
+            "schema": SCHEMA,
+            "name": self.name,
+            "source": self.source,
+            "estimate": self.estimate,
+            "notes": list(self.notes),
+            "layers": {str(i): [float(c) for c in counts] for i, counts in sorted(self.layers.items())},
+        }
+
+
+def save_profile(path: str | Path, profile: Profile) -> None:
+    dump_json(path, profile.to_dict())
+
+
+def load_profile(path: str | Path) -> Profile:
+    data = load_json(path)
+    layers = {int(k): [float(c) for c in v] for k, v in data.get("layers", {}).items()}
+    return Profile(
+        name=data.get("name") or Path(path).stem,
+        source=data.get("source") or "file",
+        layers=layers,
+        notes=list(data.get("notes") or []),
+        estimate=bool(data.get("estimate")),
+    )
+
+
+def mock_profile(n_expert: int = 32, n_layer: int = 8) -> Profile:
+    """Two skewed layers and six uniform layers with increasing traffic.
+
+    This is a fixture so ``tierwise run --mock`` can show both placement
+    decisions. It is not a routing measurement.
+    """
+    layers: dict[int, list[float]] = {}
+    for index in (0, 1):
+        counts = [1.0] * n_expert
+        counts[0] = 1000.0
+        layers[index] = counts
+    for offset, hits in enumerate((100, 200, 300, 400, 500, 600)):
+        share = hits / n_expert
+        layers[2 + offset] = [share] * n_expert
+    return Profile(
+        name="mock-mixed",
+        source="synthetic",
+        layers=layers,
+        estimate=True,
+        notes=[
+            "Synthetic routing fixture. Layers 0 and 1 are skewed. "
+            "Layers 2-7 are uniform, with rising total hits. Not a measurement."
+        ],
+    )
+
+
+def empty_profile(name: str = "none") -> Profile:
+    return Profile(
+        name=name,
+        source="none",
+        layers={},
+        estimate=True,
+        notes=[
+            "No routing profile was supplied. Every expert layer is treated as "
+            "unknown and is eligible for whole-tensor VRAM placement. The skew "
+            "rule cannot fire without counts."
+        ],
+    )
+
+# ---- imatrix.py ----
+"""Read per-expert selection counts from a llama-imatrix GGUF.
+
+Current llama.cpp (``save_imatrix`` in ``tools/imatrix/imatrix.cpp``) writes
+``<tensor>.counts`` as an F32 tensor with one value per expert, plus
+``<tensor>.in_sum2`` activation data. The legacy ``--output-format dat`` file
+folds counts into the stored values and does not keep a separate count array,
+so task-profile mode asks for ``--output-format gguf``.
+
+Counts are produced for ``GGML_OP_MUL_MAT_ID``. Gate, up, and down projections
+of one layer see the same routing; this reader averages those tensors.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from tierwiseai.errors import UserFacingError
+from tierwiseai.gguf_model import _EXPERT
+from tierwiseai.profile import Profile
+
+
+def imatrix_command(llama_imatrix: str, model: str, prompts: str, output: str) -> list[str]:
+    return [
+        llama_imatrix,
+        "-m",
+        model,
+        "-f",
+        prompts,
+        "-o",
+        output,
+        "--output-format",
+        "gguf",
+        "--no-ppl",
+    ]
+
+
+def profile_from_imatrix(path: str | Path, name: str = "task") -> Profile:
+    try:
+        from gguf import GGUFReader
+    except ImportError as exc:
+        raise UserFacingError("The gguf package is required to read an imatrix file.") from exc
+
+    src = Path(path)
+    if not src.is_file():
+        raise UserFacingError(f"imatrix file not found: {src}")
+    reader = GGUFReader(str(src))
+    grouped: dict[int, list[list[float]]] = {}
+    for tensor in reader.tensors:
+        tname = str(tensor.name)
+        if not tname.endswith(".counts"):
+            continue
+        base = tname[: -len(".counts")]
+        match = _EXPERT.match(base)
+        if not match:
+            continue
+        layer = int(match.group(1))
+        values = [float(v) for v in tensor.data.reshape(-1)]
+        grouped.setdefault(layer, []).append(values)
+
+    if not grouped:
+        raise UserFacingError(
+            f"{src} has no blk.N.ffn_*_exps.counts tensors. "
+            "Re-run llama-imatrix with --output-format gguf. "
+            "The legacy .dat format does not store a separate per-expert count array."
+        )
+
+    layers: dict[int, list[float]] = {}
+    notes = [
+        "Counts are the mean of the expert-tensor .counts arrays in this imatrix "
+        "(gate, up, and down see the same router). This is measured routing, "
+        "not a cost-model estimate."
+    ]
+    for layer, arrays in grouped.items():
+        width = len(arrays[0])
+        if any(len(a) != width for a in arrays):

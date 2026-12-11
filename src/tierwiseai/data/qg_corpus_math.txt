@@ -1,0 +1,195 @@
+Let n be a positive integer. Prove that n(n + 1) is always even, and then prove that the sum of the first n integers equals n(n + 1)/2 by induction.
+Solve x^2 - 5x + 6 = 0 by factoring. Which root is larger, and how do you know without computing a decimal?
+A sequence is defined by a_1 = 2 and a_{k+1} = 3 a_k + 1. Find a closed form, and show it satisfies the recurrence and the first term.
+How many ways can you choose 3 distinct elements from a set of 8? Compute the binomial coefficient and explain the division by 3!.
+Show that the square root of 2 is irrational. Point out the step that uses prime factorization of a square.
+A fair coin is flipped 4 times. What is the probability of at least 3 heads? Leave the answer as a simplified fraction.
+An arithmetic sequence has first term 7 and common difference 4. What is the 20th term, and what is the sum of the first 20 terms?
+A rectangle has perimeter 28 and area 48. Find both side lengths. Which quadratic did you solve?
+Simplify (x^2 - 1)/(x - 1) for x not equal to 1, and name the identity you cancelled.
+
+Problem 1: Solve 4x + (-19) = -3.
+Solution: Subtract (-19) from both sides: 4x = 16. Divide by 4: x = 4.
+Check: 4 * 4 + (-19) = -3. It holds.
+Answer: x = 4
+
+Problem 2: Add 5/8 and 4/7 and reduce.
+Solution: The common denominator is 56. 5/8 = 35/56 and 4/7 = 32/56. The sum is 67/56, which reduces to 67/56.
+Answer: 67/56
+
+Problem 3: A jacket costs 80 pounds and is reduced by 10 percent. What is the sale price?
+Solution: The discount is 80 * 10/100 = 8. The sale price is 80 - 8 = 72.
+Answer: 72 pounds
+
+Problem 4: In how many ways can a committee of 2 be chosen from 12 people?
+Solution: The count is C(12, 2) = 12! / (2! * 10!) = 66.
+Answer: 66
+
+Problem 5: Find the greatest common divisor of 264 and 104.
+Solution: Use the Euclidean algorithm. gcd(264, 104) = gcd(104, 56) ... the last nonzero remainder is 8. So 264 = 8 * 33 and 104 = 8 * 13, and 33 and 13 share no factor.
+Answer: 8
+
+Problem 6: Find the roots of x^2 + (-3)x + (-28) = 0.
+Solution: Look for two numbers with sum 3 and product -28. They are -4 and 7. So the polynomial factors as (x - (-4))(x - (7)) and the roots are -4 and 7.
+Answer: x = -4 or x = 7
+
+Problem 7: Sum the arithmetic series that starts at 5, has common difference 2, and has 10 terms.
+Solution: The last term is 5 + 9 * 2 = 23. The sum is 10 * (5 + 23) / 2 = 10 * 28 / 2 = 140.
+Answer: 140
+
+Problem 8: Compute 76 * 30 - 8 * 76.
+Solution: Factor out 76: 76 * (30 - 8) = 76 * 22 = 1672.
+Answer: 1672
+
+Problem 9: Solve 3x + (-10) = -7.
+Solution: Subtract (-10) from both sides: 3x = 3. Divide by 3: x = 1.
+Check: 3 * 1 + (-10) = -7. It holds.
+Answer: x = 1
+
+Problem 10: Add 6/5 and 7/5 and reduce.
+Solution: The common denominator is 5. 6/5 = 6/5 and 7/5 = 7/5. The sum is 13/5, which reduces to 13/5.
+Answer: 13/5
+
+Problem 11: A jacket costs 120 pounds and is reduced by 5 percent. What is the sale price?
+Solution: The discount is 120 * 5/100 = 6. The sale price is 120 - 6 = 114.
+Answer: 114 pounds
+
+Problem 12: In how many ways can a committee of 3 be chosen from 9 people?
+Solution: The count is C(9, 3) = 9! / (3! * 6!) = 84.
+Answer: 84
+
+Problem 13: Find the greatest common divisor of 26 and 187.
+Solution: Use the Euclidean algorithm. gcd(26, 187) = gcd(187, 26) ... the last nonzero remainder is 1. So 26 = 1 * 26 and 187 = 1 * 187, and 26 and 187 share no factor.
+Answer: 1
+
+Problem 14: Find the roots of x^2 + (-5)x + (-24) = 0.
+Solution: Look for two numbers with sum 5 and product -24. They are -3 and 8. So the polynomial factors as (x - (-3))(x - (8)) and the roots are -3 and 8.
+Answer: x = -3 or x = 8
+
+Problem 15: Sum the arithmetic series that starts at 12, has common difference 7, and has 25 terms.
+Solution: The last term is 12 + 24 * 7 = 180. The sum is 25 * (12 + 180) / 2 = 25 * 192 / 2 = 2400.
+Answer: 2400
+
+Problem 16: Compute 62 * 63 - 13 * 62.
+Solution: Factor out 62: 62 * (63 - 13) = 62 * 50 = 3100.
+Answer: 3100
+
+Problem 17: Solve 6x + (-10) = 74.
+Solution: Subtract (-10) from both sides: 6x = 84. Divide by 6: x = 14.
+Check: 6 * 14 + (-10) = 74. It holds.
+Answer: x = 14
+
+Problem 18: Add 1/3 and 1/3 and reduce.
+Solution: The common denominator is 3. 1/3 = 1/3 and 1/3 = 1/3. The sum is 2/3, which reduces to 2/3.
+Answer: 2/3
+
+Problem 19: A jacket costs 40 pounds and is reduced by 40 percent. What is the sale price?
+Solution: The discount is 40 * 40/100 = 16. The sale price is 40 - 16 = 24.
+Answer: 24 pounds
+
+Problem 20: In how many ways can a committee of 3 be chosen from 12 people?
+Solution: The count is C(12, 3) = 12! / (3! * 9!) = 220.
+Answer: 220
+
+Problem 21: Find the greatest common divisor of 109 and 109.
+Solution: Use the Euclidean algorithm. gcd(109, 109) = gcd(109, 0) ... the last nonzero remainder is 109. So 109 = 109 * 1 and 109 = 109 * 1, and 1 and 1 share no factor.
+Answer: 109
+
+Problem 22: Find the roots of x^2 + (-8)x + (7) = 0.
+Solution: Look for two numbers with sum 8 and product 7. They are 1 and 7. So the polynomial factors as (x - (1))(x - (7)) and the roots are 1 and 7.
+Answer: x = 1 or x = 7
+
+Problem 23: Sum the arithmetic series that starts at 10, has common difference 3, and has 9 terms.
+Solution: The last term is 10 + 8 * 3 = 34. The sum is 9 * (10 + 34) / 2 = 9 * 44 / 2 = 198.
+Answer: 198
+
+Problem 24: Compute 60 * 67 - 17 * 60.
+Solution: Factor out 60: 60 * (67 - 17) = 60 * 50 = 3000.
+Answer: 3000
+
+Problem 25: Solve 5x + (11) = 41.
+Solution: Subtract (11) from both sides: 5x = 30. Divide by 5: x = 6.
+Check: 5 * 6 + (11) = 41. It holds.
+Answer: x = 6
+
+Problem 26: Add 2/3 and 5/9 and reduce.
+Solution: The common denominator is 9. 2/3 = 6/9 and 5/9 = 5/9. The sum is 11/9, which reduces to 11/9.
+Answer: 11/9
+
+Problem 27: A jacket costs 120 pounds and is reduced by 25 percent. What is the sale price?
+Solution: The discount is 120 * 25/100 = 30. The sale price is 120 - 30 = 90.
+Answer: 90 pounds
+
+Problem 28: In how many ways can a committee of 2 be chosen from 11 people?
+Solution: The count is C(11, 2) = 11! / (2! * 9!) = 55.
+Answer: 55
+
+Problem 29: Find the greatest common divisor of 151 and 210.
+Solution: Use the Euclidean algorithm. gcd(151, 210) = gcd(210, 151) ... the last nonzero remainder is 1. So 151 = 1 * 151 and 210 = 1 * 210, and 151 and 210 share no factor.
+Answer: 1
+
+Problem 30: Find the roots of x^2 + (-6)x + (-16) = 0.
+Solution: Look for two numbers with sum 6 and product -16. They are -2 and 8. So the polynomial factors as (x - (-2))(x - (8)) and the roots are -2 and 8.
+Answer: x = -2 or x = 8
+
+Problem 31: Sum the arithmetic series that starts at 14, has common difference 3, and has 15 terms.
+Solution: The last term is 14 + 14 * 3 = 56. The sum is 15 * (14 + 56) / 2 = 15 * 70 / 2 = 525.
+Answer: 525
+
+Problem 32: Compute 19 * 80 - 9 * 19.
+Solution: Factor out 19: 19 * (80 - 9) = 19 * 71 = 1349.
+Answer: 1349
+
+Problem 33: Solve 8x + (-20) = -68.
+Solution: Subtract (-20) from both sides: 8x = -48. Divide by 8: x = -6.
+Check: 8 * -6 + (-20) = -68. It holds.
+Answer: x = -6
+
+Problem 34: Add 3 and 3/4 and reduce.
+Solution: The common denominator is 4. 3 = 12/4 and 3/4 = 3/4. The sum is 15/4, which reduces to 15/4.
+Answer: 15/4
+
+Problem 35: A jacket costs 150 pounds and is reduced by 30 percent. What is the sale price?
+Solution: The discount is 150 * 30/100 = 45. The sale price is 150 - 45 = 105.
+Answer: 105 pounds
+
+Problem 36: In how many ways can a committee of 3 be chosen from 8 people?
+Solution: The count is C(8, 3) = 8! / (3! * 5!) = 56.
+Answer: 56
+
+Problem 37: Find the greatest common divisor of 243 and 273.
+Solution: Use the Euclidean algorithm. gcd(243, 273) = gcd(273, 243) ... the last nonzero remainder is 3. So 243 = 3 * 81 and 273 = 3 * 91, and 81 and 91 share no factor.
+Answer: 3
+
+Problem 38: Find the roots of x^2 + (-3)x + (-10) = 0.
+Solution: Look for two numbers with sum 3 and product -10. They are -2 and 5. So the polynomial factors as (x - (-2))(x - (5)) and the roots are -2 and 5.
+Answer: x = -2 or x = 5
+
+Problem 39: Sum the arithmetic series that starts at 13, has common difference 5, and has 11 terms.
+Solution: The last term is 13 + 10 * 5 = 63. The sum is 11 * (13 + 63) / 2 = 11 * 76 / 2 = 418.
+Answer: 418
+
+Problem 40: Compute 66 * 76 - 3 * 66.
+Solution: Factor out 66: 66 * (76 - 3) = 66 * 73 = 4818.
+Answer: 4818
+
+Problem 41: Solve 8x + (20) = 76.
+Solution: Subtract (20) from both sides: 8x = 56. Divide by 8: x = 7.
+Check: 8 * 7 + (20) = 76. It holds.
+Answer: x = 7
+
+Problem 42: Add 1/9 and 7/5 and reduce.
+Solution: The common denominator is 45. 1/9 = 5/45 and 7/5 = 63/45. The sum is 68/45, which reduces to 68/45.
+Answer: 68/45
+
+Problem 43: A jacket costs 120 pounds and is reduced by 15 percent. What is the sale price?
+Solution: The discount is 120 * 15/100 = 18. The sale price is 120 - 18 = 102.
+Answer: 102 pounds
+
+Problem 44: In how many ways can a committee of 2 be chosen from 9 people?
+Solution: The count is C(9, 2) = 9! / (2! * 7!) = 36.
+Answer: 36
+
+Problem 45: Find the greatest common divisor of 296 and 101.
+Solution: Use the Euclidean algorithm. gcd(296, 101) = gcd(101, 94) ... the last nonzero remainder is 1. So 296 = 1 * 296 and 101 = 1 * 101, and 296 and 101 share no factor.
+Answer: 1
