@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from tierwiseai.exit_codes import EXIT_GATE, EXIT_OK, EXIT_RUNTIME
+from tierwiseai.io_util import command_argv
 from tierwiseai.planner import MTP_DRAFT_CAP, clamp_spec_drafts
 
 # Same cold rule the bench uses for repacked GGUFs (scripts/windows/bench.ps1 Get-RepackArgv).
@@ -274,7 +275,7 @@ def run_variant(
     full_env.update(env or {})
     t0 = time.monotonic()
     with open(log_path, "wb") as log:
-        proc = subprocess.Popen(variant.argv, stdout=log, stderr=subprocess.STDOUT, env=full_env)
+        proc = subprocess.Popen(command_argv(variant.argv), stdout=log, stderr=subprocess.STDOUT, env=full_env)
         try:
             if not _wait_ready(proc, base, ready_timeout_s):
                 row["status"] = "failed" if proc.poll() is not None else "timeout"

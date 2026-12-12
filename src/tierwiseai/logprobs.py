@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from tierwiseai.errors import UserFacingError
+from tierwiseai.io_util import command_argv
 
 PASS, WARN, FAIL = "pass", "warn", "fail"
 
@@ -594,7 +595,7 @@ def collect_from_server(
     env = dict(os.environ)
     env.setdefault("LLAMA_GPU_NO_HOST_FALLBACK", "1")
     with log_path.open("wb") as log:
-        proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=env)
+        proc = subprocess.Popen(command_argv(argv), stdout=log, stderr=subprocess.STDOUT, env=env)
         try:
             if not _wait_ready(proc, base, ready_timeout_s):
                 out["status"] = "failed"

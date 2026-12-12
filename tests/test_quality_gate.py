@@ -15,6 +15,7 @@ import pytest
 from tierwiseai import quality_gate as qg
 from tierwiseai.cli import main
 from tierwiseai.errors import UserFacingError
+from tierwiseai.io_util import command_argv, shebang_interpreter
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -152,6 +153,19 @@ def test_powershell_quoting_uses_call_operator_for_paths_with_spaces():
 def test_wrong_runners_are_refused_with_the_reason(name):
     with pytest.raises(UserFacingError, match="cannot score a fixed text"):
         qg.check_runner(name)
+
+
+def test_windows_shebang_runner_is_started_with_its_interpreter(tmp_path):
+    script = tmp_path / "llama-perplexity"
+    script.write_text("#!" + sys.executable + "\nprint('ok')\n", encoding="utf-8")
+    assert shebang_interpreter(str(script)) == sys.executable
+    argv = command_argv([str(script), "-m", "base.gguf"])
+    if os.name == "nt":
+        assert argv[:2] == [sys.executable, str(script)]
+        assert argv[2:] == ["-m", "base.gguf"]
+    else:
+        assert argv == [str(script), "-m", "base.gguf"]
+    assert command_argv(["llama-perplexity.exe", "-m", "a.gguf"]) == ["llama-perplexity.exe", "-m", "a.gguf"]
 
 
 def test_missing_runner_points_at_the_docs(tmp_path):

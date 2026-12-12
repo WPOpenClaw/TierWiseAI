@@ -52,6 +52,7 @@ from typing import Any, Mapping, Sequence
 
 from tierwiseai.errors import UserFacingError
 from tierwiseai.exit_codes import EXIT_GATE, EXIT_OK, EXIT_RUNTIME
+from tierwiseai.io_util import command_argv
 
 SCHEMA = "tierwise.quality_gate/1"
 DOMAINS = ("coding", "math", "reasoning", "writing", "agentic")
@@ -330,7 +331,7 @@ def run_one(
     row: dict[str, Any] = {"argv": list(argv), "log": str(log_path)}
     try:
         proc = subprocess.run(
-            list(argv),
+            command_argv(argv),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env=full_env,
