@@ -308,3 +308,230 @@ def test_tokenize_pieces_and_prefix_caps():
     assert lp.greedy_count(0, 10) == 8
     assert lp.greedy_count(4, 512) == 4
     assert lp.greedy_prompt(text_pieces, "ignored", ctx=8, n_predict=4) == "ab"
+
+
+def _dist(*pairs: tuple[str, float]) -> dict[str, float]:
+    return {token: math.log(prob) for token, prob in pairs}
+
+
+def _mass(dist: dict[str, float]) -> float:
+    return sum(math.exp(value) for value in dist.values())
+
+
+def _score_kwargs() -> dict:
+    return {"ref_support": "topk", "cand_support": "topk", "max_kl": 2.0, "min_top1": 0.5, "warn_fraction": 0.5}
+
+
+def test_mixed_confident_and_tail_positions_use_leftover_bucket():
+    """A confident head must not rescore an unrenormalized run as intersection KL."""
+    tail_ref = _dist(("A", 0.50), ("B", 0.40))
+    tail_cand = _dist(("A", 0.45), ("B", 0.30))
+    tail_ref_b = _dist(("A", 0.40), ("B", 0.20))
+    tail_cand_b = _dist(("A", 0.30), ("B", 0.10))
+    closed_ref = _dist(("A", 0.90), ("B", 0.095))
+    closed_cand = _dist(("A", 0.80), ("B", 0.20))
+    closed_ref_b = _dist(("A", 0.70), ("B", 0.30))
+    closed_cand_b = _dist(("A", 0.60), ("B", 0.40))
+    assert _mass(tail_ref) < 0.95 and _mass(tail_cand) < 0.95
+    assert _mass(tail_ref_b) < 0.95 and _mass(tail_cand_b) < 0.95
+    assert _mass(closed_ref) >= 0.99 and _mass(closed_cand) >= 0.99
+    assert _mass(closed_ref_b) == pytest.approx(1.0) and _mass(closed_cand_b) == pytest.approx(1.0)
+    assert lp.kl_leftover_bucket(closed_ref_b, closed_cand_b) is None
+    tail_kl = (
+        0.50 * math.log(0.50 / 0.45)
+        + 0.40 * math.log(0.40 / 0.30)
+        + 0.10 * math.log(0.10 / 0.25)
+    )
+    tail_kl_b = (
+        0.40 * math.log(0.40 / 0.30)
+        + 0.20 * math.log(0.20 / 0.10)
+        + 0.40 * math.log(0.40 / 0.60)
+    )
+    # Reported probabilities, no leftover bin: both residuals are inside 0.01.
+    closed_kl = 0.90 * math.log(0.90 / 0.80) + 0.095 * math.log(0.095 / 0.20)
+    closed_kl_b = 0.70 * math.log(0.70 / 0.60) + 0.30 * math.log(0.30 / 0.40)
+    assert lp.kl_leftover_bucket(closed_ref, closed_cand, allow_closed=True) == pytest.approx(closed_kl)
+    assert not math.isinf(closed_kl)
+    refs = [tail_ref, closed_ref, closed_ref_b, tail_ref_b]
+    cands = [tail_cand, closed_cand, closed_cand_b, tail_cand_b]
+    scored = lp.score_pair(refs, cands, **_score_kwargs())
+    assert scored["kl_support"] == lp.SUPPORT_LEFTOVER
+    assert scored["kl_infinite"] is False
+    assert scored["kl_position_methods"] == [
+        lp.POSITION_LEFTOVER,
+        lp.POSITION_CLOSED,
+        lp.POSITION_CLOSED,
+        lp.POSITION_LEFTOVER,
+    ]
+    assert scored["kl_leftover_positions"] == 2
+    assert scored["kl_closed_positions"] == 2
+    assert scored["kl_intersection_positions"] == 0
+    assert scored["kl_positions"] == 4
+    assert scored["kl_divergence"] == pytest.approx((tail_kl + closed_kl + closed_kl_b + tail_kl_b) / 4)
+    collapsed = sum(lp.kl_intersection(ref, cand) for ref, cand in zip(refs, cands)) / 4
+    assert abs(scored["kl_divergence"] - collapsed) > 1e-4
+    # Without another position that has a tail, the same confident heads stay on the intersection.
+    alone = lp.score_pair([closed_ref, closed_ref_b], [closed_cand, closed_cand_b], **_score_kwargs())
+    assert alone["kl_support"] == lp.SUPPORT_TOPK
+    assert alone["kl_position_methods"] == [lp.POSITION_INTERSECTION, lp.POSITION_INTERSECTION]
+    kwargs = dict(_score_kwargs(), domain_names=["math", "code"])
+    domains = lp.score_domains(
+        {"math": [closed_ref, closed_ref_b], "code": [tail_ref, tail_ref_b]},
+        {"math": [closed_cand, closed_cand_b], "code": [tail_cand, tail_cand_b]},
+        **kwargs,
+    )
+    assert domains["domains"]["math"]["kl_support"] == lp.SUPPORT_LEFTOVER
+    assert domains["domains"]["code"]["kl_support"] == lp.SUPPORT_LEFTOVER
+    assert domains["overall"]["kl_support"] == lp.SUPPORT_LEFTOVER
+    assert domains["domains"]["math"]["kl_position_methods"] == [lp.POSITION_CLOSED, lp.POSITION_CLOSED]
+    assert domains["domains"]["code"]["kl_position_methods"] == [lp.POSITION_LEFTOVER, lp.POSITION_LEFTOVER]
+    assert domains["overall"]["kl_divergence"] == pytest.approx((closed_kl + closed_kl_b + tail_kl + tail_kl_b) / 4)
+    assert "leftover_closed" in domains["semantics"]
+    from tierwiseai.quality_gate import _format_position_support
+
+    line = _format_position_support(domains["overall"])
+    assert line == "KL positions: 2 leftover, 2 closed-head residual, 0 intersection"
+
+
+def test_renormalized_and_invalid_streams_stay_on_intersection():
+    renorm_ref = _dist(("A", 0.7), ("B", 0.2), ("C", 0.1))
+    renorm_cand = _dist(("A", 0.6), ("B", 0.3), ("C", 0.1))
+    assert _mass(renorm_ref) == pytest.approx(1.0) and _mass(renorm_cand) == pytest.approx(1.0)
+    scored = lp.score_pair([renorm_ref, renorm_ref], [renorm_cand, renorm_cand], **_score_kwargs())
+    assert scored["kl_support"] == lp.SUPPORT_TOPK
+    assert scored["kl_position_methods"] == [lp.POSITION_INTERSECTION, lp.POSITION_INTERSECTION]
+    assert scored["kl_leftover_positions"] == 0
+    assert scored["kl_closed_positions"] == 0
+    assert scored["kl_intersection_positions"] == 2
+    assert scored["kl_divergence"] == pytest.approx(lp.kl_intersection(renorm_ref, renorm_cand))
+    # Every head within 0.01 of 1, none below 0.95: still no observable tail.
+    near = _dist(("A", 0.90), ("B", 0.095))
+    other = _dist(("A", 0.70), ("B", 0.295))
+    assert _mass(near) >= 0.99 and _mass(other) >= 0.99
+    near_scored = lp.score_pair([near, near], [other, other], **_score_kwargs())
+    assert near_scored["kl_support"] == lp.SUPPORT_TOPK
+    over = {"A": _ln(0.9), "B": _ln(0.9)}
+    assert _mass(over) > 1.01
+    invalid = lp.score_pair([over, over], [over, over], **_score_kwargs())
+    assert invalid["kl_support"] == lp.SUPPORT_TOPK
+    assert invalid["kl_position_methods"] == [lp.POSITION_INTERSECTION, lp.POSITION_INTERSECTION]
+    assert invalid["kl_divergence"] == pytest.approx(0.0)
+    missing = lp.score_pair(
+        [renorm_ref, {}],
+        [renorm_cand, {"A": _ln(0.5)}],
+        **_score_kwargs(),
+    )
+    assert missing["kl_support"] == lp.SUPPORT_TOPK
+    assert missing["kl_position_methods"] == [lp.POSITION_INTERSECTION, lp.POSITION_UNSCORED]
+    assert missing["kl_divergence"] == pytest.approx(lp.kl_intersection(renorm_ref, renorm_cand))
+    # One invalid head does not throw away leftover scores from a position that has a tail.
+    tail_ref = _dist(("A", 0.50), ("B", 0.40))
+    tail_cand = _dist(("A", 0.45), ("B", 0.30))
+    mixed = lp.score_pair([tail_ref, over], [tail_cand, over], **_score_kwargs())
+    tail_kl = 0.50 * math.log(0.50 / 0.45) + 0.40 * math.log(0.40 / 0.30) + 0.10 * math.log(0.10 / 0.25)
+    assert mixed["kl_support"] == lp.SUPPORT_LEFTOVER
+    assert mixed["kl_position_methods"] == [lp.POSITION_LEFTOVER, lp.POSITION_INTERSECTION]
+    assert mixed["kl_intersection_positions"] == 1
+    assert mixed["kl_positions"] == 1
+    assert mixed["kl_divergence"] == pytest.approx(tail_kl)
+    from tierwiseai.quality_gate import _format_position_support
+
+    assert _format_position_support(mixed) == (
+        "KL positions: 1 leftover, 0 closed-head residual, 1 intersection "
+        "(intersection positions are not in the leftover mean)"
+    )
+
+
+def test_mixed_leftover_receipt_is_float_free_and_legacy_receipts_still_validate():
+    from tierwiseai import receipt as rc
+
+    tail_ref = _dist(("A", 0.40), ("B", 0.20))
+    tail_cand = _dist(("A", 0.30), ("B", 0.10))
+    closed_ref = _dist(("A", 0.70), ("B", 0.30))
+    closed_cand = _dist(("A", 0.60), ("B", 0.40))
+    kwargs = dict(_score_kwargs(), domain_names=["math", "code"])
+    scored = lp.score_domains(
+        {"math": [closed_ref], "code": [tail_ref]},
+        {"math": [closed_cand], "code": [tail_cand]},
+        **kwargs,
+    )
+    assert scored["overall"]["kl_support"] == lp.SUPPORT_LEFTOVER
+    assert scored["overall"]["kl_closed_positions"] == 1
+    assert scored["overall"]["kl_leftover_positions"] == 1
+    overall = dict(scored["overall"])
+    overall["error_bars"] = scored["error_bars"]
+    overall["kl_mode"] = "forced"
+
+    def _row(name: str) -> dict:
+        row = dict(scored["domains"][name])
+        row["domain"] = name
+        row["status"] = "pass"
+        row["delta_nll"] = 0.0
+        return row
+
+    result = {
+        "models": [],
+        "comparisons": [
+            {
+                "candidate": "repacked",
+                "baseline": "stock",
+                "verdict": "pass",
+                "overall": overall,
+                "domains": [_row("math"), _row("code")],
+            }
+        ],
+    }
+    metrics = rc.quality_gate_metrics(result)
+
+    def _walk(obj):
+        assert not isinstance(obj, float)
+        if isinstance(obj, dict):
+            for value in obj.values():
+                _walk(value)
+        elif isinstance(obj, list):
+            for value in obj:
+                _walk(value)
+
+    _walk(metrics)
+    assert metrics["kl_support"] == lp.SUPPORT_LEFTOVER
+    assert metrics["kl_leftover_positions"] == 1
+    assert metrics["kl_closed_positions"] == 1
+    assert metrics["kl_intersection_positions"] == 0
+    assert isinstance(metrics["kl_div_e6"], int)
+    math_row = metrics["candidates"][0]["domains"][0]
+    assert math_row["domain"] == "math"
+    assert math_row["kl_closed_positions"] == 1
+    assert math_row["kl_leftover_positions"] == 0
+    assert "kl_position_methods" not in metrics
+    artifacts = {"corpus_sha256": "ab" * 32}
+    doc = rc.build_receipt(
+        stage="quality_gate",
+        command="quality-gate",
+        data_classes=["model_weights", "eval_corpus"],
+        artifacts=artifacts,
+        flags={"kl_mode": "forced", "max_kl": "0.10"},
+        metrics=metrics,
+        run_id="tw-mixed-kl",
+        created_at="2026-12-12T00:00:00Z",
+    )
+    rc.validate_receipt(doc)
+    rc.canonical_bytes(doc)
+    assert doc["schema_version"] == "tierwise.receipt.v1"
+    assert "kl_position_methods" not in json.dumps(doc)
+    legacy = rc.build_receipt(
+        stage="quality_gate",
+        command="quality-gate",
+        data_classes=["model_weights", "eval_corpus"],
+        artifacts=artifacts,
+        flags={"max_delta_nll": "0.05"},
+        metrics={"passed": True, "quality_gate_passed": True, "status": "pass", "kl_div_e6": 12, "top1_bps": 9800},
+        run_id="tw-legacy",
+        created_at="2026-12-12T00:00:00Z",
+    )
+    rc.validate_receipt(legacy)
+    rc.canonical_bytes(legacy)
+    assert "kl_closed_positions" not in legacy["metrics"]
+    poisoned = dict(metrics)
+    poisoned["kl_closed_positions"] = 0.5
+    with pytest.raises(ValueError, match="float"):
+        rc.canonical_bytes(poisoned)

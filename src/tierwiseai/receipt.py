@@ -530,6 +530,7 @@ def quality_gate_metrics(result: Mapping[str, Any], *, dry_run: bool = False) ->
                 "kl_positions": _kl_positions(overall),
                 "kl_infinite": bool(overall.get("kl_infinite")),
                 "domains": domains,
+                **_kl_support_counts(overall),
                 **_qg_error_bars(overall),
             }
         )
@@ -558,6 +559,7 @@ def quality_gate_metrics(result: Mapping[str, Any], *, dry_run: bool = False) ->
         "kl_support": headline.get("kl_support"),
         "kl_mode": headline.get("kl_mode"),
         "kl_positions": headline.get("kl_positions"),
+        **_headline_support_counts(headline),
         "kl_bootstrap_se_e6": headline.get("kl_bootstrap_se_e6"),
         "kl_bootstrap_lo_e6": headline.get("kl_bootstrap_lo_e6"),
         "kl_bootstrap_hi_e6": headline.get("kl_bootstrap_hi_e6"),
@@ -624,6 +626,35 @@ def _qg_error_bars(overall: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _headline_support_counts(headline: Mapping[str, Any]) -> dict[str, int]:
+    """Copy measured support counts. Omit nulls so a delta-NLL-only receipt stays the same shape."""
+    out: dict[str, int] = {}
+    for key in ("kl_leftover_positions", "kl_closed_positions", "kl_intersection_positions"):
+        value = headline.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            out[key] = value
+    return out
+
+
+def _kl_support_counts(row: Mapping[str, Any]) -> dict[str, int]:
+    """Integer per-position support counts. Absent when KL was not measured.
+
+    Older receipts omit these keys. ``kl_closed_positions`` counts confident
+    heads scored on the reported probabilities because another position in the
+    run had an observable tail. ``kl_intersection_positions`` counts the
+    intersection fallback. None of these values is a float.
+    """
+    status = row.get("kl_status")
+    if status in {None, "not_measured"}:
+        return {}
+    out: dict[str, int] = {}
+    for key in ("kl_leftover_positions", "kl_closed_positions", "kl_intersection_positions"):
+        value = _count_int(row.get(key))
+        if value is not None:
+            out[key] = value
+    return out
+
+
 def _qg_domain(row: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "domain": str(row.get("domain") or ""),
@@ -634,6 +665,7 @@ def _qg_domain(row: Mapping[str, Any]) -> dict[str, Any]:
         "kl_div_max_e6": e6(row.get("kl_divergence_max")),
         "top1_bps": bps(row.get("top1_agreement")),
         "kl_status": _optional_str(row.get("kl_status")),
+        **_kl_support_counts(row),
     }
 
 
