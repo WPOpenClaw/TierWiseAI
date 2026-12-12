@@ -45,7 +45,7 @@ Add `--dry-run` to print the commands without starting anything. The repacked GG
 
 ## 4. Measured A/B on the RTX 3060 Laptop 6 GiB (reported by Stu)
 
-Windows 11, 32 GB RAM, Qwen4-35B-A3B-UD-Q4_K_M, `llama-server`, `n_predict=256`, 2 repeats per variant. Zero crashes across all runs. These numbers come from Stu's run report; the raw `spec-ab` JSON is not in this repository.
+Windows 11, 32 GB RAM, Qwen4-35B-A3B-UD-Q4_K_M, `llama-server`, `n_predict=256`, 2 repeats per variant. Zero crashes across all runs. These numbers come from the Sprint 1 `spec-ab` receipts. The raw JSON is not committed in this repository. It is published on the [`ezaihelp/tierwise-qwen4-profiles`](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles) dataset under `results/` (`spec-ab.json`, `spec-ab-coding.json`, `spec-ab-writing.json`, `spec-ab-math.json`). `MANIFEST.sha256` on that dataset lists the hashes.
 
 | prompt | variant | ready s | prompt tok/s | decode tok/s | decode vs control | acceptance | text_stable |
 |---|---|---|---|---|---|---|---|

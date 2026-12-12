@@ -1,13 +1,15 @@
 # TierWiseAI
 
-**Alpha** (`0.4.0a1`). Hardware-aware autotuner, test harness, and scheduler
+**Alpha** (`0.4.0a1`, GitHub pre-release
+[Alpha (0.4.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.4.0a1)).
+Hardware-aware autotuner, test harness, and scheduler
 for Mixture-of-Experts inference on [llama.cpp](https://github.com/ggml-org/llama.cpp).
-It is a planner and a wrapper. It is not a fork of llama.cpp. `0.2.0a1` adds a
-patch series, pinned to llama.cpp release `b13104`
-(`60caf033b86575d49e4f8455c4f793d60fab9217`),
-that the planner can use. The full write-up is [docs/REPORT.md](docs/REPORT.md).
-Where things stand is [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
-The roadmap is [ROADMAP.md](ROADMAP.md).
+It is a planner and a wrapper. It is not a fork of llama.cpp. The patch series
+started in `0.2.0a1` and is pinned to llama.cpp release `b13104`
+(`60caf033b86575d49e4f8455c4f793d60fab9217`).
+The full write-up is [docs/REPORT.md](docs/REPORT.md).
+[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) is the `0.3.0a1` source map.
+The current roadmap is [ROADMAP.md](ROADMAP.md).
 The technical whitepaper is [docs/WHITEPAPER.md](docs/WHITEPAPER.md).
 It keeps measured laptop tokens/s, cost-model microseconds, and the
 unbenchmarked EPYC + R9700 target in separate labels.
@@ -21,6 +23,9 @@ The live interactive 7-domain benchmark page for the 2026-12-10 run
 [docs/benchmark-report.html](docs/benchmark-report.html)
 (open that file directly; it does not need a network).
 The numbers on that page are summarized in [ROADMAP.md](ROADMAP.md).
+Phase 2 on the same laptop is
+[docs/PHASE2_SPRINT1.md](docs/PHASE2_SPRINT1.md) and
+[docs/PHASE2_SPRINT2.md](docs/PHASE2_SPRINT2.md).
 Hosted benchmark pages:
 
 - [TierWiseAI Qwen4 & Qwen3 benchmarks](https://tierwiseai-qwen4-and-qwen3-benchmarks-723s.pages.grok.bot/):
@@ -29,6 +34,48 @@ Hosted benchmark pages:
 - [The interactive 5-domain report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/):
   the hosted page from the earlier bench.
 
+## Release and hosted copies
+
+`0.4.0a1` is the current published alpha. Commits on `main` after that tag are
+listed under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
+
+Patched llama.cpp binaries are the separate release
+[`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104)
+(tag commit `e7141d3`, 10 Dec 2026). Assets:
+`tierwise-llama-b13104-win-cuda-x64.zip` (CUDA 12.4, sm_86 and sm_89),
+`tierwise-llama-b13104-linux-x64.tar.gz` (CPU), and `SHA256SUMS.txt`.
+The release notes list `pci=` on `--list-devices`, `--moe-cache-seed`,
+`GGML_GPU_HOST_FALLBACK`, Qwen3-MoE hot/cold tensors, and MoE cache reseed.
+That tag commit contains patches `0001` through `0004`. Patch `0005`
+(`qwen4exp` hot/cold) is in this source tree and is not in that commit.
+As of 12 Dec 2026, no later GitHub release has replaced those archives.
+
+Public Hugging Face copies (published 11 Dec 2026):
+
+- Org: [ezaihelp](https://huggingface.co/ezaihelp)
+- Interactive VRAM/tier planner: [ezaihelp/tierwise-planner](https://huggingface.co/spaces/ezaihelp/tierwise-planner)
+- Profiles and benchmarks: [ezaihelp/tierwise-qwen4-profiles](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles)
+
+The dataset `results/` directory holds the six Sprint 1 and Sprint 2 JSON
+receipts: `quality-gate-q2kxl.json`, `spec-ab.json`, `spec-ab-q2kxl.json`,
+`spec-ab-coding.json`, `spec-ab-writing.json`, and `spec-ab-math.json`.
+`MANIFEST.sha256` on that dataset lists their hashes. Those six files are
+not committed in this git repository.
+
+A [community benchmark submission](https://github.com/WPOpenClaw/TierWiseAI/issues/new?template=benchmark-submission.yml)
+form is in `.github/ISSUE_TEMPLATE/benchmark-submission.yml`. It asks another
+machine for its `spec-ab` and `quality-gate` JSON. `benchmarks/runs/` still
+has only the RTX 3060 Laptop.
+
+## What this alpha claims
+
+[ROADMAP.md](ROADMAP.md) is the full positioning. The short form:
+
+- With drafting off, placement is bit-exact on stock GGUF weights. `tierwise repack` reorders experts into a hot prefix and a `.weight.cold` tail. The values stay the publisher's values. The patched loader is specified to match the stock file in that mode. A logit-level repack-versus-stock comparison is not in the published runs. Sprint 2 scored the stock files and treats the repack as the same model because only the order changes.
+- Opt-in MTP (`--fast-interactive`, `--spec-type draft-mtp`) is a different path. Sprint 1 records `text_stable: false` on math and coding. Sprint 2 records `text_matches_control: false` on `UD-Q2_K_XL` `repacked-mtp2[none]`.
+- `tierwise quality-gate` is a smoke test of the built-in corpus. It is not a general quality benchmark. A negative delta NLL on that corpus means no measurable loss on this corpus.
+- Every published tokens/s figure is from one machine: an RTX 3060 Laptop, 6 GB VRAM, 32 GB RAM, Windows 11. It does not transfer to another GPU.
+
 The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI
 PRO R9700s (32 GB, gfx1201) executing the experts they hold, 256 GB of
 8-channel DDR4-3200 on an EPYC 7413, and NVMe behind that. An R9700 helps
@@ -36,11 +83,12 @@ when the HIP backend runs the experts in its own VRAM. Copying those weights
 back to the 4080 over PCIe does not.
 
 Every time the planner prints is a **cost-model estimate**. Measured tokens/s
-from the Windows laptop are in `docs/results/` and the method is
+from the Windows laptop are in `docs/results/` (9 Dec), `benchmarks/runs/`
+(10–11 Dec), and the two Phase 2 sprint notes. The method is
 [REPRODUCIBILITY.md](REPRODUCIBILITY.md). Those measurements are llama.cpp
 log lines. They are a different unit from the planner's expert-read microseconds.
 
-## Patches in 0.2.0a1
+## llama.cpp patches
 
 Apply them on a checkout of the pinned commit, then build:
 
@@ -52,10 +100,11 @@ What the patches change:
 
 - `--list-devices` prints `pci=` so the probe can join GPUs by bus id.
 - Qwen3-MoE can load `blk.N.ffn_*_exps.weight` (hot prefix) and `blk.N.ffn_*_exps.weight.cold` on different devices. `tierwise repack` writes that GGUF. The cold tail runs from CPU RAM. `--vram-budget-mib` can reserve a draft GGUF before the hot experts are packed. Grouped routing (`expert_group_count > 1`) is refused. Drafting stays off unless you opt in.
+- `0005` does the same hot/cold split for `qwen4exp` (`ffn_gate_exps`, `ffn_up_exps`, `ffn_down_exps`). It is in this tree. The published [`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) tag commit does not contain it.
 - `--moe-cache-seed FILE` and `LLAMA_MOE_CACHE_SEED` preload hot experts into the MoE cache at startup. `POST /moe-cache/seed` and `SIGUSR1` re-read the file on the next batch. `-ot` tensors do not move until the process reloads the model.
 - A device allocation whose free VRAM barely changes is logged as `GGML_GPU_HOST_FALLBACK`. `LLAMA_GPU_NO_HOST_FALLBACK=1` makes that allocation fail instead of continuing from host or GTT memory.
 
-The CPU build of this patch series was compiled against `b13104` in the development environment (`llama-cli`, `llama-server`, and `llama-completion`). `--help` lists `--moe-cache-seed`. CUDA and HIP were not compiled here, so `GGML_GPU_HOST_FALLBACK` was apply-checked and is compiled by the Windows CUDA workflow. That CPU build produced no tokens/s. The published laptop measurements use the official Windows CUDA zip, not this patched build.
+The CPU build of this patch series was compiled against `b13104` in the development environment (`llama-cli`, `llama-server`, and `llama-completion`). `--help` lists `--moe-cache-seed`. CUDA and HIP were not compiled here, so `GGML_GPU_HOST_FALLBACK` was apply-checked and is compiled by the Windows CUDA workflow. That CPU build produced no tokens/s. The 9 Dec laptop paste in `docs/results/` used the official Windows CUDA zip for tag `b13101`. The 10–11 Dec folders under `benchmarks/runs/` record a patched loader (`pci=`, `--moe-cache-seed`, host-fallback logging, hot/cold tensors). `llama_version` in those files is null, so the log does not name which zip was installed.
 
 ## Prebuilt patched binaries
 
@@ -70,6 +119,9 @@ Run it from the Actions tab (`workflow_dispatch`). Set `publish_release` to
 create or update a GitHub Release, and set `release_tag` when the default
 `llama-patched-<upstream tag>` is not the tag you want. A push of `v*` or
 `llama-patched-*` publishes as well. The release includes `SHA256SUMS.txt`.
+The release that exists today is
+[`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104).
+Its tag commit is `e7141d3` and does not include patch `0005`.
 
 `scripts/windows/setup.ps1 -LlamaSource auto` (the default) downloads the
 newest TierWiseAI release asset named `tierwise-llama-*-win-cuda-x64.zip`
@@ -79,13 +131,14 @@ when one exists. Otherwise it prints one line and uses the official
 keeps the official zip. `update.ps1` takes the same switch. Details are in
 [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
 
-## What is untested on real hardware
+## Not run on the Ubuntu target
 
 The unit tests and `tierwise run --mock` were run without NVIDIA or AMD GPUs.
-A Windows laptop (RTX 3060 Laptop, 6 GB, llama.cpp `b13101`) has measured
-stock, `baseline-moe`, and tuned runs. How to repeat them is
-[REPRODUCIBILITY.md](REPRODUCIBILITY.md). The following have **not** been
-executed on the Ubuntu EPYC target:
+A Windows laptop (RTX 3060 Laptop, 6 GB VRAM, 32 GB RAM) has measured stock,
+`baseline-moe`, tuned, and repacked runs. The 9 Dec paste used llama.cpp
+`b13101`. The 10–11 Dec runs record a patched `b13104` loader. How to repeat
+them is [REPRODUCIBILITY.md](REPRODUCIBILITY.md). Those numbers are that one
+machine. The following have **not** been executed on the Ubuntu EPYC target:
 
 - The CUDA + HIP llama.cpp build below
 - `nvidia-smi`, `amd-smi`, ROCm sysfs, and `llama-server --list-devices` on that host
@@ -101,8 +154,7 @@ its `hardware.json` as a fixture, not as a probe of the computer you are on.
 
 ## Install
 
-Ubuntu 24.04, Python 3.11 or newer. A Windows laptop kit for a first real
-test, before that machine exists, is in
+Ubuntu 24.04, Python 3.11 or newer. The Windows laptop kit is in
 [docs/WINDOWS_LAPTOP_TEST.md](docs/WINDOWS_LAPTOP_TEST.md). It does not replace
 the Ubuntu target.
 
@@ -179,8 +231,9 @@ sysfs in vendor order.
 
 Platform notes from the design, not re-validated here: Ubuntu 24.04, NVIDIA
 driver branch R620 with CUDA 13.5 (a 580+ driver can run CUDA 13.x), ROCm
-10.x for the R9700. `iommu=pt` is the ROCm multi-GPU suggestion. Phase 2
-(more R9700s, 3090s, nvdriver) is out of scope.
+10.x for the R9700. `iommu=pt` is the ROCm multi-GPU suggestion. More R9700s,
+3090s, and nvdriver are the unbenchmarked rig in
+[ROADMAP.md](ROADMAP.md). That rig has not been run.
 
 ## Using a real GGUF
 
