@@ -1,0 +1,724 @@
+{
+  "schema": "tierwise.forced_kl_pairs/1",
+  "created": "2026-12-12T21:26:55+00:00",
+  "kl_mode": "forced",
+  "settings": {
+    "ctx": 512,
+    "topk": 10,
+    "max_positions": 128,
+    "endpoint": "completion",
+    "max_kl": 0.1,
+    "min_top1": 0.9
+  },
+  "corpus": [
+    {
+      "name": "coding",
+      "chars": 10500,
+      "sha256": "96213d00d30646ee5d8797ffc1288e4c7755e602b88397eb59684f797ed56e89"
+    },
+    {
+      "name": "math",
+      "chars": 9171,
+      "sha256": "2f0672c929e953b6dd6fc58551cba69fd1395b872aac5ec60ff76a85de81f40c"
+    },
+    {
+      "name": "reasoning",
+      "chars": 9231,
+      "sha256": "97f5022639adc4be11631c5150ca6831d02d66189a266fce0cd9f395a776e42f"
+    },
+    {
+      "name": "writing",
+      "chars": 9234,
+      "sha256": "8a494a37c033997db65ef53220b1563ea3df4538626b3f44aaaf997b6b4517f4"
+    },
+    {
+      "name": "agentic",
+      "chars": 9528,
+      "sha256": "c8f71b08ce0c0aaa659ccaf62ddbaea5ca10a0987f16246367470d0c96e86d32"
+    }
+  ],
+  "sides": {
+    "stock_fit": {
+      "model": "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "extra": [
+        "--fit",
+        "on"
+      ],
+      "status": "ok",
+      "seconds": 92.0,
+      "argv": [
+        "E:\\TierWise\\llama\\bin\\llama-server.exe",
+        "-m",
+        "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "--ple",
+        "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+        "-c",
+        "512",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "52814",
+        "--fit",
+        "on"
+      ],
+      "positions_per_domain": {
+        "coding": 128,
+        "math": 128,
+        "reasoning": 128,
+        "writing": 128,
+        "agentic": 128
+      }
+    },
+    "perlayer_budget": {
+      "model": "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer.gguf",
+      "extra": [
+        "-ngl",
+        "99",
+        "--fit",
+        "off",
+        "-ot",
+        "\\.weight\\.cold$=CPU"
+      ],
+      "status": "ok",
+      "seconds": 87.0,
+      "argv": [
+        "E:\\TierWise\\llama\\bin\\llama-server.exe",
+        "-m",
+        "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer.gguf",
+        "--ple",
+        "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+        "-c",
+        "512",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "55636",
+        "-ngl",
+        "99",
+        "--fit",
+        "off",
+        "-ot",
+        "\\.weight\\.cold$=CPU"
+      ],
+      "positions_per_domain": {
+        "coding": 128,
+        "math": 128,
+        "reasoning": 128,
+        "writing": 128,
+        "agentic": 128
+      }
+    },
+    "perlayer_coverage": {
+      "model": "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf",
+      "extra": [
+        "-ngl",
+        "99",
+        "--fit",
+        "off",
+        "-ot",
+        "\\.weight\\.cold$=CPU"
+      ],
+      "status": "ok",
+      "seconds": 82.0,
+      "argv": [
+        "E:\\TierWise\\llama\\bin\\llama-server.exe",
+        "-m",
+        "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf",
+        "--ple",
+        "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+        "-c",
+        "512",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "57067",
+        "-ngl",
+        "99",
+        "--fit",
+        "off",
+        "-ot",
+        "\\.weight\\.cold$=CPU"
+      ],
+      "positions_per_domain": {
+        "coding": 128,
+        "math": 128,
+        "reasoning": 128,
+        "writing": 128,
+        "agentic": 128
+      }
+    },
+    "global_budget": {
+      "model": "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf",
+      "extra": [
+        "-ngl",
+        "99",
+        "--fit",
+        "off",
+        "-ot",
+        "\\.weight\\.cold$=CPU"
+      ],
+      "status": "ok",
+      "seconds": 81.3,
+      "argv": [
+        "E:\\TierWise\\llama\\bin\\llama-server.exe",
+        "-m",
+        "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf",
+        "--ple",
+        "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+        "-c",
+        "512",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "53023",
+        "-ngl",
+        "99",
+        "--fit",
+        "off",
+        "-ot",
+        "\\.weight\\.cold$=CPU"
+      ],
+      "positions_per_domain": {
+        "coding": 128,
+        "math": 128,
+        "reasoning": 128,
+        "writing": 128,
+        "agentic": 128
+      }
+    }
+  },
+  "pairs": {
+    "perlayer_budget__vs__global_budget": {
+      "note": "A/A control: byte-identical GGUFs (SHA-256 equal), same placement",
+      "baseline": "perlayer_budget",
+      "candidate": "global_budget",
+      "result": {
+        "domains": {
+          "coding": {
+            "kl_divergence": 0.0,
+            "kl_divergence_max": 0.0,
+            "top1_agreement": 1.0,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "pass",
+            "length_mismatch": false,
+            "kl_sum": 0.0,
+            "top1_hits": 128,
+            "top1_n": 128
+          },
+          "math": {
+            "kl_divergence": 0.0,
+            "kl_divergence_max": 0.0,
+            "top1_agreement": 1.0,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "pass",
+            "length_mismatch": false,
+            "kl_sum": 0.0,
+            "top1_hits": 128,
+            "top1_n": 128
+          },
+          "reasoning": {
+            "kl_divergence": 0.0,
+            "kl_divergence_max": 0.0,
+            "top1_agreement": 1.0,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "pass",
+            "length_mismatch": false,
+            "kl_sum": 0.0,
+            "top1_hits": 128,
+            "top1_n": 128
+          },
+          "writing": {
+            "kl_divergence": 0.0,
+            "kl_divergence_max": 0.0,
+            "top1_agreement": 1.0,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "pass",
+            "length_mismatch": false,
+            "kl_sum": 0.0,
+            "top1_hits": 128,
+            "top1_n": 128
+          },
+          "agentic": {
+            "kl_divergence": 0.0,
+            "kl_divergence_max": 0.0,
+            "top1_agreement": 1.0,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "pass",
+            "length_mismatch": false,
+            "kl_sum": 0.0,
+            "top1_hits": 128,
+            "top1_n": 128
+          }
+        },
+        "overall": {
+          "kl_divergence": 0.0,
+          "kl_divergence_max": 0.0,
+          "top1_agreement": 1.0,
+          "kl_status": "ok",
+          "kl_support": "topk_intersection_renormalized",
+          "kl_positions": 640,
+          "kl_paired": 640,
+          "kl_infinite": false,
+          "kl_verdict": "pass",
+          "length_mismatch": false,
+          "kl_sum": 0.0,
+          "top1_hits": 640,
+          "top1_n": 640
+        },
+        "runtime_error": false,
+        "semantics": "topk_intersection_renormalized: each per-token KL renormalizes the reference and the candidate onto the tokens both responses gave a logprob for, then takes KL(reference || candidate). Tokens present on only one side are dropped. This is not the full-vocabulary KL. top-1 agreement compares each side's own highest-logprob token before that intersection. Log probabilities are natural logs.",
+        "error_bars": {
+          "unit": "prompt",
+          "resamples": 2000,
+          "seed": 20261211,
+          "n_prompts": 5,
+          "kl": {
+            "point": 0.0,
+            "se": 0.0,
+            "lo": 0.0,
+            "hi": 0.0
+          },
+          "top1": {
+            "point": 1.0,
+            "se": 0.0,
+            "lo": 1.0,
+            "hi": 1.0
+          },
+          "paired": {
+            "kl": {
+              "point": 0.0,
+              "se": 0.0,
+              "lo": 0.0,
+              "hi": 0.0
+            },
+            "top1": {
+              "point": 1.0,
+              "se": 0.0,
+              "lo": 1.0,
+              "hi": 1.0
+            }
+          }
+        }
+      }
+    },
+    "perlayer_coverage__vs__global_budget": {
+      "note": "per-layer equal-hit-coverage repack vs global-activation repack, same 1019 slots, same placement",
+      "baseline": "perlayer_coverage",
+      "candidate": "global_budget",
+      "result": {
+        "domains": {
+          "coding": {
+            "kl_divergence": 0.016801794258134432,
+            "kl_divergence_max": 0.30152328660151617,
+            "top1_agreement": 0.9375,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "warn",
+            "length_mismatch": false,
+            "kl_sum": 2.1506296650412073,
+            "top1_hits": 120,
+            "top1_n": 128
+          },
+          "math": {
+            "kl_divergence": 0.00852887403936112,
+            "kl_divergence_max": 0.15980223592417592,
+            "top1_agreement": 0.9453125,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "warn",
+            "length_mismatch": false,
+            "kl_sum": 1.0916958770382235,
+            "top1_hits": 121,
+            "top1_n": 128
+          },
+          "reasoning": {
+            "kl_divergence": 0.016895238619434937,
+            "kl_divergence_max": 0.1392550444845362,
+            "top1_agreement": 0.8984375,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "fail",
+            "length_mismatch": false,
+            "kl_sum": 2.162590543287672,
+            "top1_hits": 115,
+            "top1_n": 128
+          },
+          "writing": {
+            "kl_divergence": 0.025760787104779345,
+            "kl_divergence_max": 0.1818124859185328,
+            "top1_agreement": 0.8828125,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "fail",
+            "length_mismatch": false,
+            "kl_sum": 3.297380749411756,
+            "top1_hits": 113,
+            "top1_n": 128
+          },
+          "agentic": {
+            "kl_divergence": 0.04185418756944189,
+            "kl_divergence_max": 0.48444704347142853,
+            "top1_agreement": 0.8984375,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "fail",
+            "length_mismatch": false,
+            "kl_sum": 5.357336008888562,
+            "top1_hits": 115,
+            "top1_n": 128
+          }
+        },
+        "overall": {
+          "kl_divergence": 0.021968176318230344,
+          "kl_divergence_max": 0.48444704347142853,
+          "top1_agreement": 0.9125,
+          "kl_status": "ok",
+          "kl_support": "topk_intersection_renormalized",
+          "kl_positions": 640,
+          "kl_paired": 640,
+          "kl_infinite": false,
+          "kl_verdict": "warn",
+          "length_mismatch": false,
+          "kl_sum": 14.059632843667421,
+          "top1_hits": 584,
+          "top1_n": 640
+        },
+        "runtime_error": false,
+        "semantics": "topk_intersection_renormalized: each per-token KL renormalizes the reference and the candidate onto the tokens both responses gave a logprob for, then takes KL(reference || candidate). Tokens present on only one side are dropped. This is not the full-vocabulary KL. top-1 agreement compares each side's own highest-logprob token before that intersection. Log probabilities are natural logs.",
+        "error_bars": {
+          "unit": "prompt",
+          "resamples": 2000,
+          "seed": 20261211,
+          "n_prompts": 5,
+          "kl": {
+            "point": 0.021968176318230347,
+            "se": 0.005155328501918058,
+            "lo": 0.011975256652444765,
+            "hi": 0.03362502881424789
+          },
+          "top1": {
+            "point": 0.9125,
+            "se": 0.010958286024409725,
+            "lo": 0.8921875,
+            "hi": 0.934375
+          },
+          "paired": {
+            "kl": {
+              "point": 0.021968176318230347,
+              "se": 0.005155328501918058,
+              "lo": 0.011975256652444765,
+              "hi": 0.03362502881424789
+            },
+            "top1": {
+              "point": 0.9125,
+              "se": 0.010958286024409725,
+              "lo": 0.8921875,
+              "hi": 0.934375
+            }
+          }
+        }
+      }
+    },
+    "stock_fit__vs__global_budget": {
+      "note": "stock --fit on vs global repack (placement differs; compare with 2026-12-12 4b)",
+      "baseline": "stock_fit",
+      "candidate": "global_budget",
+      "result": {
+        "domains": {
+          "coding": {
+            "kl_divergence": 0.01474799784264274,
+            "kl_divergence_max": 0.09701424339811471,
+            "top1_agreement": 0.9375,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "warn",
+            "length_mismatch": false,
+            "kl_sum": 1.8877437238582708,
+            "top1_hits": 120,
+            "top1_n": 128
+          },
+          "math": {
+            "kl_divergence": 0.011484992073098945,
+            "kl_divergence_max": 0.19336976481986595,
+            "top1_agreement": 0.953125,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "pass",
+            "length_mismatch": false,
+            "kl_sum": 1.470078985356665,
+            "top1_hits": 122,
+            "top1_n": 128
+          },
+          "reasoning": {
+            "kl_divergence": 0.02531339972627601,
+            "kl_divergence_max": 0.341752735933514,
+            "top1_agreement": 0.9296875,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "warn",
+            "length_mismatch": false,
+            "kl_sum": 3.240115164963329,
+            "top1_hits": 119,
+            "top1_n": 128
+          },
+          "writing": {
+            "kl_divergence": 0.02166429915869145,
+            "kl_divergence_max": 0.2496228173532086,
+            "top1_agreement": 0.8984375,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "fail",
+            "length_mismatch": false,
+            "kl_sum": 2.7730302923125056,
+            "top1_hits": 115,
+            "top1_n": 128
+          },
+          "agentic": {
+            "kl_divergence": 0.03410301292719425,
+            "kl_divergence_max": 0.3015602916324765,
+            "top1_agreement": 0.8984375,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "fail",
+            "length_mismatch": false,
+            "kl_sum": 4.365185654680864,
+            "top1_hits": 115,
+            "top1_n": 128
+          }
+        },
+        "overall": {
+          "kl_divergence": 0.021462740345580676,
+          "kl_divergence_max": 0.341752735933514,
+          "top1_agreement": 0.9234375,
+          "kl_status": "ok",
+          "kl_support": "topk_intersection_renormalized",
+          "kl_positions": 640,
+          "kl_paired": 640,
+          "kl_infinite": false,
+          "kl_verdict": "warn",
+          "length_mismatch": false,
+          "kl_sum": 13.736153821171634,
+          "top1_hits": 591,
+          "top1_n": 640
+        },
+        "runtime_error": false,
+        "semantics": "topk_intersection_renormalized: each per-token KL renormalizes the reference and the candidate onto the tokens both responses gave a logprob for, then takes KL(reference || candidate). Tokens present on only one side are dropped. This is not the full-vocabulary KL. top-1 agreement compares each side's own highest-logprob token before that intersection. Log probabilities are natural logs.",
+        "error_bars": {
+          "unit": "prompt",
+          "resamples": 2000,
+          "seed": 20261211,
+          "n_prompts": 5,
+          "kl": {
+            "point": 0.021462740345580676,
+            "se": 0.003618970799262244,
+            "lo": 0.014826055798034966,
+            "hi": 0.0288292450066433
+          },
+          "top1": {
+            "point": 0.9234375,
+            "se": 0.009799123919506466,
+            "lo": 0.9046875,
+            "hi": 0.94375
+          },
+          "paired": {
+            "kl": {
+              "point": 0.021462740345580676,
+              "se": 0.003618970799262244,
+              "lo": 0.014826055798034966,
+              "hi": 0.0288292450066433
+            },
+            "top1": {
+              "point": 0.9234375,
+              "se": 0.009799123919506466,
+              "lo": 0.9046875,
+              "hi": 0.94375
+            }
+          }
+        }
+      }
+    },
+    "stock_fit__vs__perlayer_coverage": {
+      "note": "stock --fit on vs per-layer-coverage repack (placement differs)",
+      "baseline": "stock_fit",
+      "candidate": "perlayer_coverage",
+      "result": {
+        "domains": {
+          "coding": {
+            "kl_divergence": 0.014994917829628184,
+            "kl_divergence_max": 0.2754314869612293,
+            "top1_agreement": 0.921875,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "warn",
+            "length_mismatch": false,
+            "kl_sum": 1.9193494821924075,
+            "top1_hits": 118,
+            "top1_n": 128
+          },
+          "math": {
+            "kl_divergence": 0.009709285099874189,
+            "kl_divergence_max": 0.2426090926388364,
+            "top1_agreement": 0.953125,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "pass",
+            "length_mismatch": false,
+            "kl_sum": 1.2427884927838961,
+            "top1_hits": 122,
+            "top1_n": 128
+          },
+          "reasoning": {
+            "kl_divergence": 0.027542973477347236,
+            "kl_divergence_max": 0.5005163360157231,
+            "top1_agreement": 0.8828125,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "fail",
+            "length_mismatch": false,
+            "kl_sum": 3.5255006051004463,
+            "top1_hits": 113,
+            "top1_n": 128
+          },
+          "writing": {
+            "kl_divergence": 0.019909977126717403,
+            "kl_divergence_max": 0.09697686223584821,
+            "top1_agreement": 0.9140625,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "warn",
+            "length_mismatch": false,
+            "kl_sum": 2.5484770722198276,
+            "top1_hits": 117,
+            "top1_n": 128
+          },
+          "agentic": {
+            "kl_divergence": 0.037806972228173155,
+            "kl_divergence_max": 0.9553759238426052,
+            "top1_agreement": 0.90625,
+            "kl_status": "ok",
+            "kl_support": "topk_intersection_renormalized",
+            "kl_positions": 128,
+            "kl_paired": 128,
+            "kl_infinite": false,
+            "kl_verdict": "warn",
+            "length_mismatch": false,
+            "kl_sum": 4.839292445206164,
+            "top1_hits": 116,
+            "top1_n": 128
+          }
+        },
+        "overall": {
+          "kl_divergence": 0.021992825152348034,
+          "kl_divergence_max": 0.9553759238426052,
+          "top1_agreement": 0.915625,
+          "kl_status": "ok",
+          "kl_support": "topk_intersection_renormalized",
+          "kl_positions": 640,
+          "kl_paired": 640,
+          "kl_infinite": false,
+          "kl_verdict": "warn",
+          "length_mismatch": false,
+          "kl_sum": 14.075408097502741,
+          "top1_hits": 586,
+          "top1_n": 640
+        },
+        "runtime_error": false,
+        "semantics": "topk_intersection_renormalized: each per-token KL renormalizes the reference and the candidate onto the tokens both responses gave a logprob for, then takes KL(reference || candidate). Tokens present on only one side are dropped. This is not the full-vocabulary KL. top-1 agreement compares each side's own highest-logprob token before that intersection. Log probabilities are natural logs.",
+        "error_bars": {
+          "unit": "prompt",
+          "resamples": 2000,
+          "seed": 20261211,
+          "n_prompts": 5,
+          "kl": {
+            "point": 0.021992825152348034,
+            "se": 0.00447644206283856,
+            "lo": 0.013863676597144431,
+            "hi": 0.03119176159829897
+          },
+          "top1": {
+            "point": 0.915625,
+            "se": 0.01041376312397895,
+            "lo": 0.8953125,
+            "hi": 0.9359765624999997
+          },
+          "paired": {
+            "kl": {
+              "point": 0.021992825152348034,
+              "se": 0.00447644206283856,
+              "lo": 0.013863676597144431,
+              "hi": 0.03119176159829897
+            },
+            "top1": {
+              "point": 0.915625,
+              "se": 0.01041376312397895,
+              "lo": 0.8953125,
+              "hi": 0.9359765624999997
+            }
+          }
+        }
+      }
+    }
+  }
+}

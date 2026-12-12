@@ -1,0 +1,497 @@
+{
+  "schema": "tierwise.quality_gate/1",
+  "corpus_fingerprint": "0481eab02699c1de457e15dad7fd49b75014f9066fe1a3ea320bb757c506e282",
+  "settings": {
+    "ctx": 512,
+    "batch": 512,
+    "chunks": 0,
+    "offload": "fit",
+    "load_mode": null,
+    "scored_tokens_per_chunk": 255,
+    "max_delta_nll": 0.05,
+    "warn_fraction": 0.5,
+    "max_kl": 0.1,
+    "min_top1": 0.9
+  },
+  "eval_sets": [
+    {
+      "name": "coding",
+      "source": "builtin",
+      "chars": 10500,
+      "sha256": "96213d00d30646ee5d8797ffc1288e4c7755e602b88397eb59684f797ed56e89"
+    },
+    {
+      "name": "math",
+      "source": "builtin",
+      "chars": 9171,
+      "sha256": "2f0672c929e953b6dd6fc58551cba69fd1395b872aac5ec60ff76a85de81f40c"
+    },
+    {
+      "name": "reasoning",
+      "source": "builtin",
+      "chars": 9231,
+      "sha256": "97f5022639adc4be11631c5150ca6831d02d66189a266fce0cd9f395a776e42f"
+    },
+    {
+      "name": "writing",
+      "source": "builtin",
+      "chars": 9234,
+      "sha256": "8a494a37c033997db65ef53220b1563ea3df4538626b3f44aaaf997b6b4517f4"
+    },
+    {
+      "name": "agentic",
+      "source": "builtin",
+      "chars": 9528,
+      "sha256": "c8f71b08ce0c0aaa659ccaf62ddbaea5ca10a0987f16246367470d0c96e86d32"
+    }
+  ],
+  "models": [
+    {
+      "label": "repack-qwen4-udq4km-perlayer-coverage",
+      "path": "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf",
+      "ple": [
+        "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+      ],
+      "domains": {
+        "coding": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     42,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 2.44,
+          "log_tail": [
+            "0.01.821.932 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     42,      1",
+            "0.01.821.940 E llama_model_load_from_file_impl: failed to load model",
+            "0.01.824.985 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model",
+            "0.02.199.261 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     42,      1",
+            "0.02.199.269 E llama_model_load_from_file_impl: failed to load model",
+            "0.02.200.036 E cmn  common_init_: failed to load model 'E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf'",
+            "0.02.200.048 E llama_perplexity: unable to load model"
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-perlayer-coverage-coding.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-coding.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        },
+        "math": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     42,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 1.03,
+          "log_tail": [
+            "0.00.570.677 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     42,      1",
+            "0.00.570.684 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.570.726 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model",
+            "0.00.956.946 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     42,      1",
+            "0.00.956.958 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.956.968 E cmn  common_init_: failed to load model 'E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf'",
+            "0.00.956.972 E llama_perplexity: unable to load model"
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-perlayer-coverage-math.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-math.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        },
+        "reasoning": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     42,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 1.0,
+          "log_tail": [
+            "0.00.566.621 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     42,      1",
+            "0.00.566.629 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.566.679 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model",
+            "0.00.941.972 E "
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-perlayer-coverage-reasoning.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-reasoning.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        },
+        "writing": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     42,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 1.16,
+          "log_tail": [
+            "0.00.720.350 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     42,      1",
+            "0.00.720.359 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.720.406 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model",
+            "0.01.095.591 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     42,      1",
+            "0.01.095.599 E llama_model_load_from_file_impl: failed to load model",
+            "0.01.095.609 E cmn  common_init_: failed to load model 'E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf'",
+            "0.01.095.612 E llama_perplexity: unable to load model"
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-perlayer-coverage-writing.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-writing.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        },
+        "agentic": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     42,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 1.14,
+          "log_tail": [
+            "0.00.710.065 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     42,      1",
+            "0.00.710.074 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.710.120 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model",
+            "0.01.087.192 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     42,      1",
+            "0.01.087.200 E llama_model_load_from_file_impl: failed to load model",
+            "0.01.087.211 E cmn  common_init_: failed to load model 'E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf'",
+            "0.01.087.214 E llama_perplexity: unable to load model"
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-perlayer-coverage-agentic.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-agentic.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        }
+      },
+      "overall": {
+        "status": "failed"
+      }
+    },
+    {
+      "label": "repack-qwen4-udq4km-global",
+      "path": "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf",
+      "ple": [
+        "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+      ],
+      "domains": {
+        "coding": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     27,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 1.22,
+          "log_tail": [
+            "0.00.733.090 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     27,      1",
+            "0.00.733.098 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.733.144 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model",
+            "0.01.130.634 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     27,      1",
+            "0.01.130.643 E llama_model_load_from_file_impl: failed to load model",
+            "0.01.130.655 E cmn  common_init_: failed to load model 'E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf'",
+            "0.01.130.659 E llama_perplexity: unable to load model"
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-global-coding.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-coding.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        },
+        "math": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     27,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 1.22,
+          "log_tail": [
+            "0.00.757.142 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     27,      1",
+            "0.00.757.150 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.757.200 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model",
+            "0.01.162.435 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     27,      1",
+            "0.01.162.446 E llama_model_load_from_file_impl: failed to load model",
+            "0.01.162.453 E cmn  common_init_: failed to load model 'E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf'",
+            "0.01.162.457 E llama_perplexity: unable to load model"
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-global-math.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-math.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        },
+        "reasoning": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     27,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 1.2,
+          "log_tail": [
+            "0.00.735.403 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     27,      1",
+            "0.00.735.410 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.735.457 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model"
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-global-reasoning.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-reasoning.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        },
+        "writing": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     27,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 1.17,
+          "log_tail": [
+            "0.00.724.327 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     27,      1",
+            "0.00.724.337 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.724.383 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model"
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-global-writing.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-writing.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        },
+        "agentic": {
+          "status": "failed",
+          "exit_code": 1,
+          "error": "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected 512,   2048,    256, got 512,   2048,     27,      1. A repacked GGUF keeps the hot experts in the original tensor and the tail in blk.0.ffn_down_exps.weight.cold, so the expert count is no longer the stock count. Official llama.cpp b13104 llama-perplexity cannot load that shape. Use a llama-perplexity built by .github/workflows/build-patched-llama.yml (the patched loader accepts .weight.cold). The published llama-patched-b13104 archives do not include llama-perplexity yet.",
+          "seconds": 1.19,
+          "log_tail": [
+            "0.00.727.292 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     27,      1",
+            "0.00.727.308 E llama_model_load_from_file_impl: failed to load model",
+            "0.00.727.368 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model",
+            "0.01.115.781 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; expected    512,   2048,    256, got    512,   2048,     27,      1",
+            "0.01.115.791 E llama_model_load_from_file_impl: failed to load model",
+            "0.01.115.804 E cmn  common_init_: failed to load model 'E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf'",
+            "0.01.115.807 E llama_perplexity: unable to load model"
+          ],
+          "log": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\repack-qwen4-udq4km-global-agentic.log",
+          "argv": [
+            "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+            "-m",
+            "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf",
+            "--ple",
+            "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "-f",
+            "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer\\qg-agentic.txt",
+            "-c",
+            "512",
+            "-b",
+            "512",
+            "--ppl-output-type",
+            "1",
+            "--no-warmup",
+            "--fit",
+            "on"
+          ]
+        }
+      },
+      "overall": {
+        "status": "failed"
+      }
+    }
+  ],
+  "comparisons": [
+    {
+      "baseline": "repack-qwen4-udq4km-perlayer-coverage",
+      "candidate": "repack-qwen4-udq4km-global",
+      "max_delta_nll": 0.05,
+      "warn_fraction": 0.5,
+      "overall": {
+        "status": "fail",
+        "reason": "no domain finished for both models",
+        "kl_divergence": null,
+        "kl_divergence_max": null,
+        "top1_agreement": null,
+        "kl_status": "not_measured",
+        "kl_support": null,
+        "kl_positions": 0,
+        "kl_infinite": false,
+        "kl_verdict": null
+      },
+      "domains": [
+        {
+          "domain": "coding",
+          "status": "fail",
+          "reason": "the baseline or candidate run for this domain did not finish",
+          "kl_divergence": null,
+          "kl_divergence_max": null,
+          "top1_agreement": null,
+          "kl_status": "not_measured",
+          "kl_support": null,
+          "kl_positions": 0,
+          "kl_infinite": false,
+          "kl_verdict": null
+        },
+        {
+          "domain": "math",
+          "status": "fail",
+          "reason": "the baseline or candidate run for this domain did not finish",
+          "kl_divergence": null,
+          "kl_divergence_max": null,
+          "top1_agreement": null,
+          "kl_status": "not_measured",
+          "kl_support": null,
+          "kl_positions": 0,
+          "kl_infinite": false,
+          "kl_verdict": null
+        },
+        {
+          "domain": "reasoning",
+          "status": "fail",
+          "reason": "the baseline or candidate run for this domain did not finish",
+          "kl_divergence": null,
+          "kl_divergence_max": null,
+          "top1_agreement": null,
+          "kl_status": "not_measured",
+          "kl_support": null,
+          "kl_positions": 0,
+          "kl_infinite": false,
+          "kl_verdict": null
+        },
+        {
+          "domain": "writing",
+          "status": "fail",
+          "reason": "the baseline or candidate run for this domain did not finish",
+          "kl_divergence": null,
+          "kl_divergence_max": null,
+          "top1_agreement": null,
+          "kl_status": "not_measured",
+          "kl_support": null,
+          "kl_positions": 0,
+          "kl_infinite": false,
+          "kl_verdict": null
+        },
+        {
+          "domain": "agentic",
+          "status": "fail",
+          "reason": "the baseline or candidate run for this domain did not finish",
+          "kl_divergence": null,
+          "kl_divergence_max": null,
+          "top1_agreement": null,
+          "kl_status": "not_measured",
+          "kl_support": null,
+          "kl_positions": 0,
+          "kl_infinite": false,
+          "kl_verdict": null
+        }
+      ],
+      "worst_domain": null,
+      "verdict": "fail",
+      "worst_status": "fail",
+      "notes": [],
+      "kl_semantics": null,
+      "error_bars": null
+    }
+  ],
+  "baseline": "repack-qwen4-udq4km-perlayer-coverage"
+}

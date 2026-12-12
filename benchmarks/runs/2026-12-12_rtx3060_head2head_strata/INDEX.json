@@ -1,5 +1,6 @@
 {
   "date_label": "2026-12-12 15:46–18:15 UTC",
+  "stamp": "2026-12-12_1546",
   "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU (6 GB)",
   "models": "Qwen4-35B-A3B UD-Q4_K_M, UD-Q2_K_XL (+ TierWise repacks), Strata Compact",
   "domains": "agentic, coding (speed); coding, math, reasoning, writing, agentic (quality)",

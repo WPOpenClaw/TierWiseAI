@@ -1,0 +1,30 @@
+[
+ {
+  "gen_tokens_per_second": 28.186265884012066,
+  "prompt_tokens_per_second": 125.82220386272245,
+  "latency_s": 11.686780393123627,
+  "power_limit_w": null,
+  "enforced_power_limit_w": 95.0
+ },
+ {
+  "gen_tokens_per_second": 27.907547797257784,
+  "prompt_tokens_per_second": 125.81849447991075,
+  "latency_s": 11.776502132415771,
+  "power_limit_w": null,
+  "enforced_power_limit_w": 95.0
+ },
+ {
+  "gen_tokens_per_second": 27.59443696446092,
+  "prompt_tokens_per_second": 125.90590113896977,
+  "latency_s": 11.88507217168808,
+  "power_limit_w": null,
+  "enforced_power_limit_w": 95.0
+ },
+ {
+  "gen_tokens_per_second": 28.04986302860299,
+  "prompt_tokens_per_second": 124.07808169912929,
+  "latency_s": 11.764981508255005,
+  "power_limit_w": null,
+  "enforced_power_limit_w": 95.0
+ }
+]

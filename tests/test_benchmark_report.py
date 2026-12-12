@@ -277,3 +277,79 @@ def test_2026_12_12_section_does_not_claim_bit_exact_outputs():
     assert "not claimed to be bit-exact" in section
     assert "numerically equivalent" in section
     assert "lossless on weights" in section
+
+RUN_ABBA = ROOT / "benchmarks/runs/2026-12-12_rtx3060_abba_leftover_kl"
+
+
+def _section_abba() -> str:
+    html = _html()
+    start = html.index('id="abba-kl-2026-12-12"')
+    end = html.index('id="h2h-2026-12-12"')
+    assert start < end
+    return html[start:end]
+
+
+def _run_abba(name: str) -> dict:
+    return json.loads((RUN_ABBA / name).read_text(encoding="utf-8"))
+
+
+def test_2026_12_12_abba_section_matches_committed_run_files():
+    section = _section_abba()
+    for name in (
+        "abba_global_vs_perlayer/abba-session1-perlayerbudget-vs-globalbudget.json",
+        "abba_global_vs_perlayer/abba-session2-perlayercoverage-vs-globalbudget.json",
+    ):
+        session = _run_abba(name)
+        assert session["schema"] == "tierwiseai.abba.v1"
+        assert session["order"] == ["A", "B", "B", "A"]
+        deltas = session["deltas"]
+        assert deltas["enforced_power_limit_w"] == 95.0
+        assert f"{deltas['gen_tok_s_mean']:+.2f}" in section
+        assert f"{deltas['latency_s_mean']:+.3f} s" in section
+        a = mean(run["gen_tokens_per_second"] for run in session["runs"] if run["config"] == "A")
+        b = mean(run["gen_tokens_per_second"] for run in session["runs"] if run["config"] == "B")
+        assert f"{a:.2f}" in section and f"{b:.2f}" in section
+        assert f"{deltas['gen_tok_s_mean'] / a * 100:+.1f}%" in section
+    report = _run_abba("abba_global_vs_perlayer/repack-report-perlayer-coverage.json")
+    assert f"{report['effective_hot_coverage'] * 100:.2f}% profile-derived" in section
+    report = _run_abba("abba_global_vs_perlayer/repack-report-global.json")
+    assert f"{report['effective_hot_coverage'] * 100:.2f}% profile-derived" in section
+
+
+def test_2026_12_12_leftover_bucket_kl_matches_committed_run_files():
+    section = _section_abba()
+    gate = _run_abba("leftover_kl_verify/quality-gate-q4km-vs-q2kxl-forced-kl.json")["comparisons"][0]
+    overall = gate["overall"]
+    assert overall["kl_support"] == "topk_leftover_bucket"
+    assert overall["kl_intersection_positions"] == 0
+    bars = gate["error_bars"]["kl"]
+    assert f"{overall['kl_divergence']:.4f}" in section
+    assert f"[{bars['lo']:.4f}, {bars['hi']:.4f}]" in section
+    assert f"{overall['kl_leftover_positions']}/{overall['kl_closed_positions']}/0" in section
+    for domain in gate["domains"]:
+        assert f"{domain['kl_divergence']:.4f}" in section
+        assert f"{domain['kl_divergence_max']:.4f}" in section
+    repack = _run_abba("leftover_kl_verify/forced-kl-repack-agentic-vs-stock.json")["pairs"][
+        "stock_fit__vs__repack_agentic"
+    ]["result"]
+    overall = repack["overall"]
+    assert overall["kl_support"] == "topk_leftover_bucket"
+    assert overall["kl_intersection_positions"] == 0
+    bars = repack["error_bars"]["kl"]
+    assert f"{overall['kl_divergence']:.4f}" in section
+    assert f"[{bars['lo']:.4f}, {bars['hi']:.4f}]" in section
+    assert f"{overall['top1_agreement'] * 100:.2f}%" in section
+    for domain in repack["domains"].values():
+        assert f"{domain['kl_divergence']:.4f}" in section
+    receipt = (RUN_ABBA / "leftover_kl_verify/receipt-qgate-q4km-vs-q2kxl-forced-kl.json").read_text(
+        encoding="utf-8"
+    )
+    assert "." not in "".join(re.findall(r":\s*(-?\d[\d.eE+-]*)", receipt))
+
+
+def test_2026_12_12_abba_section_framing():
+    section = _section_abba()
+    assert "not claimed to be bit-exact" in section
+    assert "numerically equivalent" in section
+    assert "lossless on weight bytes" in section
+    assert "RTX 3060 Laptop GPU (6 GB VRAM), 32 GB RAM, Windows 11" in section

@@ -1,0 +1,207 @@
+{
+  "artifacts": {
+    "binary_sha256": "4c68532fefb5e60e753f01dcffffb582b19c14b983929705cb0dd286e1527feb",
+    "candidate_model_fingerprint_sha256": "548f9c017e4b1ffb4b3472186993bccb503c39d12029806557f99dd5c1ba8c73",
+    "corpus_sha256": "0481eab02699c1de457e15dad7fd49b75014f9066fe1a3ea320bb757c506e282",
+    "kl_binary_sha256": "1bca3b228877e71c19649e8b698ad90fe76e5db2b44993dea84eeac1cae7990c",
+    "ple_sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    "ple_sha256_2": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    "source_model_fingerprint_sha256": "548f9c017e4b1ffb4b3472186993bccb503c39d12029806557f99dd5c1ba8c73"
+  },
+  "command": "quality-gate",
+  "created_at": "2026-12-12T21:20:40Z",
+  "data_classes": [
+    "model_weights",
+    "eval_corpus"
+  ],
+  "destination": "ezai_local_inference",
+  "evidence_refs": [
+    "0481eab02699c1de457e15dad7fd49b75014f9066fe1a3ea320bb757c506e282",
+    "1bca3b228877e71c19649e8b698ad90fe76e5db2b44993dea84eeac1cae7990c",
+    "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    "4c68532fefb5e60e753f01dcffffb582b19c14b983929705cb0dd286e1527feb",
+    "548f9c017e4b1ffb4b3472186993bccb503c39d12029806557f99dd5c1ba8c73"
+  ],
+  "file_bytes": {
+    "binary": 10240,
+    "candidate_model": 23664338272,
+    "kl_binary": 11264,
+    "ple": 11520258240,
+    "source_model": 23664338272
+  },
+  "flags": {
+    "baseline": "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-perlayer-coverage.gguf",
+    "baseline_extra": [],
+    "baseline_ple": [],
+    "batch": 512,
+    "candidate": [
+      "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\repack-qwen4-udq4km-global.gguf"
+    ],
+    "candidate_extra": [],
+    "candidate_ple": [],
+    "candidate_runner": null,
+    "chunks": 0,
+    "cmd": "quality-gate",
+    "ctx": 512,
+    "domains": "coding,math,reasoning,writing,agentic",
+    "dry_run": false,
+    "eval_file": [],
+    "kl_baseline_arg": [
+      "-ngl",
+      "99",
+      "--fit",
+      "off",
+      "-ot",
+      "\\.weight\\.cold$=CPU"
+    ],
+    "kl_candidate_arg": [
+      "-ngl",
+      "99",
+      "--fit",
+      "off",
+      "-ot",
+      "\\.weight\\.cold$=CPU"
+    ],
+    "kl_endpoint": "completion",
+    "kl_logits": null,
+    "kl_max_positions": 128,
+    "kl_mode": "forced",
+    "kl_ready_timeout": "300",
+    "kl_runner": "E:\\TierWise\\llama\\bin\\llama-server.exe",
+    "kl_server_arg": [],
+    "kl_topk": 10,
+    "load_mode": null,
+    "max_delta_nll": "0.05",
+    "max_kl": "0.1",
+    "min_top1": "0.9",
+    "no_builtin": false,
+    "offload": "fit",
+    "output": "E:\\TierWise\\results\\2026-12-12_abba_global_vs_perlayer\\quality-gate-global-vs-perlayercoverage-forced.json",
+    "ple": [
+      "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+    ],
+    "reference_json": null,
+    "runner": "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+    "runner_arg": [],
+    "timeout": "3600",
+    "warn_fraction": "0.5",
+    "work_dir": "E:\\TierWise\\tw-2026-12-12\\qg-global-vs-perlayer"
+  },
+  "hash_methods": {
+    "binary_sha256": "sha256",
+    "candidate_model_fingerprint_sha256": "tierwise.file_fingerprint.v1",
+    "corpus_sha256": "tierwise.corpus_fingerprint.v1",
+    "kl_binary_sha256": "sha256",
+    "ple_sha256": "sha256",
+    "ple_sha256_2": "sha256",
+    "source_model_fingerprint_sha256": "tierwise.file_fingerprint.v1"
+  },
+  "metrics": {
+    "bootstrap_prompts": null,
+    "bootstrap_resamples": null,
+    "bootstrap_seed": null,
+    "candidates": [
+      {
+        "baseline": "repack-qwen4-udq4km-perlayer-coverage",
+        "baseline_ppl_e6": null,
+        "candidate_ppl_e6": null,
+        "delta_nll_e6": null,
+        "delta_nll_se_e6": null,
+        "domains": [
+          {
+            "delta_nll_e6": null,
+            "domain": "coding",
+            "kl_div_e6": null,
+            "kl_div_max_e6": null,
+            "kl_status": "not_measured",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": null
+          },
+          {
+            "delta_nll_e6": null,
+            "domain": "math",
+            "kl_div_e6": null,
+            "kl_div_max_e6": null,
+            "kl_status": "not_measured",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": null
+          },
+          {
+            "delta_nll_e6": null,
+            "domain": "reasoning",
+            "kl_div_e6": null,
+            "kl_div_max_e6": null,
+            "kl_status": "not_measured",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": null
+          },
+          {
+            "delta_nll_e6": null,
+            "domain": "writing",
+            "kl_div_e6": null,
+            "kl_div_max_e6": null,
+            "kl_status": "not_measured",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": null
+          },
+          {
+            "delta_nll_e6": null,
+            "domain": "agentic",
+            "kl_div_e6": null,
+            "kl_div_max_e6": null,
+            "kl_status": "not_measured",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": null
+          }
+        ],
+        "kl_div_e6": null,
+        "kl_div_max_e6": null,
+        "kl_infinite": false,
+        "kl_mode": null,
+        "kl_positions": null,
+        "kl_status": "not_measured",
+        "kl_support": null,
+        "label": "repack-qwen4-udq4km-global",
+        "passed": false,
+        "ppl_change_pct_e3": null,
+        "status": "fail",
+        "top1_bps": null
+      }
+    ],
+    "delta_nll_e6": null,
+    "kl_bootstrap_hi_e6": null,
+    "kl_bootstrap_lo_e6": null,
+    "kl_bootstrap_se_e6": null,
+    "kl_div_e6": null,
+    "kl_div_max_e6": null,
+    "kl_mode": null,
+    "kl_paired_hi_e6": null,
+    "kl_paired_lo_e6": null,
+    "kl_paired_se_e6": null,
+    "kl_positions": null,
+    "kl_support": null,
+    "passed": false,
+    "quality_gate_passed": false,
+    "status": "runtime_error",
+    "top1_bootstrap_hi_bps": null,
+    "top1_bootstrap_lo_bps": null,
+    "top1_bootstrap_se_bps": null,
+    "top1_bps": null,
+    "top1_paired_hi_bps": null,
+    "top1_paired_lo_bps": null,
+    "top1_paired_se_bps": null
+  },
+  "oversight_required": false,
+  "purpose": "model_optimisation_verification",
+  "review_status": "working-draft",
+  "run_id": "tw-quality_gate-20261212T212040Z-169cc780",
+  "schema_version": "tierwise.receipt.v1",
+  "scope": "tierwise.quality_gate",
+  "stage": "quality_gate",
+  "tierwise_version": "0.4.0a1"
+}
