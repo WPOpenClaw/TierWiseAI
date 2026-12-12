@@ -535,6 +535,11 @@ def _records_from_disk(runs_dir: Path) -> list[RunRecord]:
             continue
         results_json = _find_named(child, "RESULTS.json")
         if results_json is None:
+            # A hand-packaged run folder (RESULTS.md plus its own JSON files, no
+            # RESULTS.json) can describe its index row in INDEX.json.
+            index_json = _find_named(child, INDEX_FILE)
+            if index_json is not None:
+                records.append(_record_from_index(child, index_json))
             continue
         try:
             payload = read_json(results_json)
@@ -551,6 +556,43 @@ def _merge_record(runs_dir: Path, fresh: RunRecord) -> list[RunRecord]:
     existing = [record for record in _records_from_disk(runs_dir) if record.run_id != fresh.run_id]
     existing.append(fresh)
     return existing
+
+
+INDEX_FILE = "INDEX.json"
+
+
+def _record_from_index(run_dir: Path, index_json: Path) -> RunRecord:
+    """Build an index row from a run folder's own INDEX.json.
+
+    Required keys: ``date_label``, ``gpu``, ``models``, ``domains``. Optional
+    ``stamp`` sets the newest-first sort key and defaults to the run id.
+    """
+    try:
+        payload = read_json(index_json)
+    except (OSError, json.JSONDecodeError, UnicodeError) as exc:
+        raise PublishError(f"{index_json} could not be read: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise PublishError(f"{index_json} must be a JSON object")
+    fields: dict[str, str] = {}
+    for key in ("date_label", "gpu", "models", "domains"):
+        value = payload.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise PublishError(f"{index_json} needs a non-empty string {key!r}")
+        fields[key] = value
+    stamp = payload.get("stamp", run_dir.name)
+    if not isinstance(stamp, str) or not stamp:
+        raise PublishError(f"{index_json} stamp must be a non-empty string")
+    names = {path.name.lower() for path in run_dir.iterdir() if path.is_file()}
+    return RunRecord(
+        run_id=run_dir.name,
+        stamp=stamp,
+        date_label=fields["date_label"],
+        gpu=fields["gpu"],
+        models=fields["models"],
+        domains=fields["domains"],
+        has_md="results.md" in names,
+        has_json="results.json" in names,
+    )
 
 
 def _record_from_payload(run_id: str, payload: dict, names: set[str]) -> RunRecord:
