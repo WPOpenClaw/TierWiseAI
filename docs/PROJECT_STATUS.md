@@ -1,10 +1,16 @@
 # Project status
 
-This page is the `0.3.0a1` source map at main `b761f3ffe664e04e807587026db842147bd57d72`. The current alpha is `0.4.0a1` ([Alpha (0.4.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.4.0a1)). Later work is in [CHANGELOG.md](../CHANGELOG.md), [ROADMAP.md](../ROADMAP.md), [PHASE2_SPRINT1.md](PHASE2_SPRINT1.md), and [PHASE2_SPRINT2.md](PHASE2_SPRINT2.md).
+TierWiseAI `0.4.0a1` ([Alpha (0.4.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.4.0a1)).
+The package version in `src/tierwiseai/__init__.py` is `0.4.0a1`. Later commits on `main` are listed under **Unreleased** in [CHANGELOG.md](../CHANGELOG.md).
+The current roadmap is [ROADMAP.md](../ROADMAP.md). Phase 2 on the RTX 3060 laptop is [PHASE2_SPRINT1.md](PHASE2_SPRINT1.md) and [PHASE2_SPRINT2.md](PHASE2_SPRINT2.md).
 
-Standalone map of TierWiseAI `0.3.0a1` at main `b761f3ffe664e04e807587026db842147bd57d72`
-(merge of pull request 5). Narrative, simulation tables, and the first-boot
-command list live in [REPORT.md](REPORT.md). This page does not repeat them.
+## 0.4.0a1
+
+The published pre-release is that tag. Patched llama.cpp binaries are still [`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) at tag commit `e7141d3`. That commit contains patches `0001` through `0004`. Patch `0005` (`qwen4exp` hot/cold expert tensors) is in this source tree and is not in that binary release. As of 12 Dec 2026, no later GitHub release has replaced those archives. This page does not add tokens/s.
+
+Commands added after the map below, all opt-in: `tierwise quality-gate`, `tierwise spec-ab`, `tierwise learn`, and `--fast-interactive`. `quality-gate` still scores delta NLL with `llama-perplexity`. `--kl-runner` or `--kl-logits` adds forced-token KL divergence and top-1 agreement. `--receipt` writes a float-free `tierwise.receipt.v1` file. Exit codes are 0 pass, 1 gate failure, 2 CLI error, 3 runtime error. The schema, the top-k KL approximation, and the codes are in [RECEIPTS.md](RECEIPTS.md).
+
+The sections from "Two labels" through the end of this file are the `0.3.0a1` source map at main `b761f3ffe664e04e807587026db842147bd57d72` (merge of pull request 5). They describe that commit. Narrative, simulation tables, and the first-boot command list live in [REPORT.md](REPORT.md). This page does not repeat them.
 
 Two labels are used throughout:
 

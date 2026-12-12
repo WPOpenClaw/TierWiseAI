@@ -44,6 +44,7 @@ from tierwiseai.orchestrate import dry_run
 from tierwiseai.planner import build_plan
 from tierwiseai.probe import probe_live, probe_mock
 from tierwiseai.profile import empty_profile, load_profile, mock_profile, save_profile
+from tierwiseai.receipt import add_receipt_args
 from tierwiseai.pipeline import run_mock
 
 
@@ -164,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
         help="speculative batch size for the cold-expert estimate only. Default 1 does not draft",
     )
     repack.add_argument("--report", type=Path, help="write the repack JSON summary to this path")
+    add_receipt_args(repack)
     repack.set_defaults(func=_cmd_repack)
 
     seed = sub.add_parser("cache-seed", help="write a MoE cache seed file from a profile")
@@ -195,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     task.add_argument("--llama-imatrix", default="llama-imatrix")
     task.add_argument("--name", default="task")
     task.add_argument("-o", "--output", type=Path)
+    add_receipt_args(task)
     task.set_defaults(func=_cmd_profile_task)
 
     prompts_cmd = sub.add_parser("prompts", help="list the AA domain suite and custom prompt files")
@@ -301,6 +304,21 @@ def main(argv: list[str] | None = None) -> int:
     ab.add_argument("--log-dir", type=Path)
     ab.add_argument("--dry-run", action="store_true", help="print the commands and exit without starting anything")
     ab.add_argument("-o", "--output", type=Path)
+    ab.add_argument("--domain", default=None, help="label for this prompt, such as math or coding")
+    ab.add_argument(
+        "--require-text-stable",
+        action="store_true",
+        help=(
+            "fail the gate (exit 1) when an MTP variant's greedy repeats disagree. "
+            "Off by default, so a text_stable false result still exits 0."
+        ),
+    )
+    ab.add_argument(
+        "--require-stable-domains",
+        default="",
+        help="comma list of --domain values that must be text-stable. Requires --domain.",
+    )
+    add_receipt_args(ab)
     ab.set_defaults(func=_cmd_spec_ab)
 
     qg = sub.add_parser(
@@ -342,6 +360,42 @@ def main(argv: list[str] | None = None) -> int:
     qg.add_argument("--timeout", type=float, default=3600.0, help="seconds allowed per llama-perplexity run")
     qg.add_argument("--dry-run", action="store_true", help="print the PowerShell commands and exit")
     qg.add_argument("-o", "--output", type=Path)
+    qg.add_argument(
+        "--kl-runner",
+        default=None,
+        help=(
+            "llama-server used for a second pass: forced-token KL and top-1 agreement. "
+            "llama-perplexity stays --runner. Omit this to keep the delta-NLL-only gate."
+        ),
+    )
+    qg.add_argument(
+        "--kl-logits",
+        type=Path,
+        default=None,
+        help="tierwise.kl_logits/1 file with baseline and candidate distributions, instead of --kl-runner",
+    )
+    qg.add_argument("--kl-topk", type=int, default=10, help="top-k logprobs requested from llama-server (default 10)")
+    qg.add_argument(
+        "--kl-endpoint",
+        choices=["v1", "completion"],
+        default="v1",
+        help="v1 is /v1/completions with echo and max_tokens 0. completion is /completion with n_probs.",
+    )
+    qg.add_argument(
+        "--max-kl",
+        type=float,
+        default=0.10,
+        help="fail when mean forced-token KL is above this many nats (policy default 0.10, not a measurement)",
+    )
+    qg.add_argument(
+        "--min-top1",
+        type=float,
+        default=0.90,
+        help="fail when top-1 token agreement is below this fraction (policy default 0.90, not a measurement)",
+    )
+    qg.add_argument("--kl-server-arg", action="append", default=[], help="extra llama-server argument for the KL pass")
+    qg.add_argument("--kl-ready-timeout", type=float, default=300.0, help="seconds to wait for the KL server")
+    add_receipt_args(qg)
     qg.set_defaults(func=_cmd_quality_gate)
 
     bench = sub.add_parser("bench", help="write baseline, contiguous, and tuned commands")
@@ -352,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
     bench.add_argument("--llama-bench-json", type=Path, help="optional measured llama-bench JSON to attach")
     bench.add_argument("-o", "--output", type=Path, default=Path("bench.json"))
     _add_plan_flags(bench)
+    add_receipt_args(bench)
     bench.set_defaults(func=_cmd_bench)
 
     run = sub.add_parser("run", help="probe, plan, print the llama-server command, dry-run supervision")
@@ -731,6 +786,135 @@ def _apply_calibrated_args(plan: dict, hardware: dict, model, args: argparse.Nam
     return apply_calibrated_profile(plan, entry)
 
 
+def _file_text(path: Path | None) -> str:
+    if path is None:
+        return ""
+    file = Path(path)
+    try:
+        if file.is_file() and file.stat().st_size <= 256_000:
+            return file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return ""
+
+
+def _emit_repack_receipt(args: argparse.Namespace, report: dict) -> None:
+    from tierwiseai.receipt import emit_receipt, hash_model_file, public_flags, put_artifact, repack_metrics, sha256_file
+
+    if not args.receipt:
+        return
+    artifacts: dict[str, str] = {}
+    methods: dict[str, str] = {}
+    sizes: dict[str, int] = {}
+    for role, path in (("source_model", args.model), ("output_model", args.output)):
+        hashed = hash_model_file(path, args.receipt_hash)
+        if hashed:
+            put_artifact(artifacts, methods, sizes, role, hashed[0], hashed[1], hashed[2])
+    profile = Path(args.profile)
+    if profile.is_file():
+        put_artifact(artifacts, methods, sizes, "profile", sha256_file(profile), "sha256", profile.stat().st_size)
+    if args.draft_model and Path(args.draft_model).is_file():
+        hashed = hash_model_file(args.draft_model, args.receipt_hash)
+        if hashed:
+            put_artifact(artifacts, methods, sizes, "draft_model", hashed[0], hashed[1], hashed[2])
+    emit_receipt(
+        args,
+        stage="repack",
+        command="repack",
+        data_classes=["model_weights", "routing_profile"],
+        artifacts=artifacts,
+        flags=public_flags(args),
+        metrics=repack_metrics(report),
+        hash_methods=methods,
+        file_bytes=sizes,
+        sensitive=[_file_text(args.profile)],
+    )
+
+
+def _emit_profile_receipt(
+    args: argparse.Namespace,
+    *,
+    status: str,
+    written: bool,
+    name: str,
+    n_layers: int | None,
+    output: Path | None,
+    source_path: Path | None,
+    sensitive: str,
+) -> None:
+    from tierwiseai.receipt import emit_receipt, hash_model_file, profile_metrics, public_flags, put_artifact, sha256_file
+
+    if not args.receipt:
+        return
+    artifacts: dict[str, str] = {}
+    methods: dict[str, str] = {}
+    sizes: dict[str, int] = {}
+    if source_path and Path(source_path).is_file():
+        put_artifact(
+            artifacts, methods, sizes, "corpus", sha256_file(source_path), "sha256", Path(source_path).stat().st_size
+        )
+    if output and Path(output).is_file():
+        put_artifact(artifacts, methods, sizes, "profile", sha256_file(output), "sha256", Path(output).stat().st_size)
+    if getattr(args, "model", None):
+        hashed = hash_model_file(args.model, args.receipt_hash)
+        if hashed:
+            put_artifact(artifacts, methods, sizes, "source_model", hashed[0], hashed[1], hashed[2])
+    if not artifacts:
+        from tierwiseai.receipt import sha256_bytes
+
+        put_artifact(artifacts, methods, sizes, "flags", sha256_bytes(b"tierwise.profile.no-input.v1"), "sha256")
+    emit_receipt(
+        args,
+        stage="profile",
+        command="profile",
+        data_classes=["routing_profile", "eval_corpus"],
+        artifacts=artifacts,
+        flags=public_flags(args),
+        metrics=profile_metrics(status=status, written=written, name=name, n_layers=n_layers),
+        hash_methods=methods,
+        file_bytes=sizes,
+        sensitive=[sensitive],
+    )
+
+
+def _emit_bench_receipt(args: argparse.Namespace, rows: list[dict], model, *, mock: bool) -> None:
+    from tierwiseai.receipt import (
+        MOCK_MODEL_METHOD,
+        bench_metrics,
+        emit_receipt,
+        hash_model_file,
+        mock_model_digest,
+        public_flags,
+        put_artifact,
+        sha256_file,
+    )
+
+    if not args.receipt:
+        return
+    artifacts: dict[str, str] = {}
+    methods: dict[str, str] = {}
+    sizes: dict[str, int] = {}
+    if mock:
+        put_artifact(artifacts, methods, sizes, "source_model", mock_model_digest(model), MOCK_MODEL_METHOD)
+    else:
+        hashed = hash_model_file(args.model, args.receipt_hash)
+        if hashed:
+            put_artifact(artifacts, methods, sizes, "source_model", hashed[0], hashed[1], hashed[2])
+    if getattr(args, "profile", None) and Path(args.profile).is_file():
+        put_artifact(artifacts, methods, sizes, "profile", sha256_file(args.profile), "sha256", Path(args.profile).stat().st_size)
+    emit_receipt(
+        args,
+        stage="bench",
+        command="bench",
+        data_classes=["model_weights", "cost_model"],
+        artifacts=artifacts,
+        flags=public_flags(args),
+        metrics=bench_metrics(rows),
+        hash_methods=methods,
+        file_bytes=sizes,
+    )
+
+
 def _cmd_repack(args: argparse.Namespace) -> int:
     from tierwiseai.repack import _DRAFT_EXCLUSIVE, repack_gguf
 
@@ -758,6 +942,7 @@ def _cmd_repack(args: argparse.Namespace) -> int:
     if args.report:
         args.report.write_text(text + "\n", encoding="utf-8")
     print(text)
+    _emit_repack_receipt(args, report)
     return 0
 
 
@@ -799,12 +984,33 @@ def _cmd_profile_task(args: argparse.Namespace) -> int:
             "Use --output-format gguf so per-expert .counts tensors are stored. "
             "The legacy .dat format does not keep a separate count array."
         )
+        _emit_profile_receipt(
+            args,
+            status="printed_command",
+            written=False,
+            name=args.name,
+            n_layers=None,
+            output=None,
+            source_path=prompts,
+            sensitive=_file_text(prompts),
+        )
         return 0
     if args.output:
         save_profile(args.output, profile)
         print(f"wrote {args.output}")
     else:
         print(json_summary(profile.to_dict()))
+    source = args.imatrix or args.trace
+    _emit_profile_receipt(
+        args,
+        status="ok",
+        written=bool(args.output),
+        name=profile.name,
+        n_layers=len(profile.layers),
+        output=args.output,
+        source_path=source,
+        sensitive=_file_text(source) if source else "",
+    )
     return 0
 
 
@@ -915,9 +1121,11 @@ def _ps_quote(arg: str) -> str:
 
 def _cmd_spec_ab(args: argparse.Namespace) -> int:
     from tierwiseai import spec_ab
-
     if args.repeats < 1 or args.n_predict < 1:
         raise UserFacingError("--repeats and --n-predict must be at least 1")
+    required_domains = [part.strip() for part in str(args.require_stable_domains).split(",") if part.strip()]
+    if required_domains and not args.domain:
+        raise UserFacingError("--require-stable-domains requires --domain")
     try:
         draft_ns = spec_ab.parse_int_list(args.draft_n)
     except ValueError as exc:
@@ -958,6 +1166,7 @@ def _cmd_spec_ab(args: argparse.Namespace) -> int:
         for variant in variants:
             print(f"# {variant.name}")
             print(" ".join(_ps_quote(a) for a in variant.argv))
+        _emit_spec_ab_receipt(args, result=None, prompt="", dry_run=True)
         return 0
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
     result = spec_ab.run_ab(
@@ -972,11 +1181,71 @@ def _cmd_spec_ab(args: argparse.Namespace) -> int:
         log_dir=args.log_dir,
     )
     result["warnings"] = warnings
+    result["domain"] = args.domain
+    result["stability"] = spec_ab.evaluate_stability(
+        result["rows"],
+        require=bool(args.require_text_stable),
+        domain=args.domain,
+        required_domains=required_domains,
+    )
     print(spec_ab.format_summary(result["summary"]))
+    stability = result["stability"]
+    if stability["unstable_variants"]:
+        names = ", ".join(stability["unstable_variants"])
+        if stability["required"]:
+            print(f"MTP stability: FAIL ({names})")
+        else:
+            print(
+                f"MTP stability: text_stable false on {names} "
+                "(exit 0; pass --require-text-stable to fail the gate)"
+            )
+    elif any(int(row.get("draft_n") or 0) > 0 for row in result["rows"]):
+        print("MTP stability: text_stable true on MTP variants")
     if args.output:
         dump_json(args.output, result)
         print(f"wrote {args.output}")
-    return 0 if all(r.get("status") == "ok" for r in result["rows"]) else 1
+    code = spec_ab.exit_code(result)
+    _emit_spec_ab_receipt(args, result=result, prompt=prompt, dry_run=False)
+    return code
+
+
+def _emit_spec_ab_receipt(args: argparse.Namespace, *, result: dict | None, prompt: str, dry_run: bool) -> None:
+    from tierwiseai.receipt import emit_receipt, hash_binary, hash_model_file, public_flags, put_artifact, sha256_file, spec_ab_metrics
+
+    if not args.receipt:
+        return
+    artifacts: dict[str, str] = {}
+    methods: dict[str, str] = {}
+    sizes: dict[str, int] = {}
+    prompt_path = Path(args.prompt_file)
+    if prompt_path.is_file():
+        put_artifact(artifacts, methods, sizes, "corpus", sha256_file(prompt_path), "sha256", prompt_path.stat().st_size)
+    hashed = hash_model_file(args.model, args.receipt_hash)
+    if hashed:
+        digest, method_name, size = hashed
+        put_artifact(artifacts, methods, sizes, "source_model", digest, method_name, size)
+    if args.ple:
+        ple = Path(args.ple)
+        if ple.is_file():
+            put_artifact(artifacts, methods, sizes, "ple", sha256_file(ple), "sha256", ple.stat().st_size)
+    binary = hash_binary(args.runner)
+    if binary:
+        put_artifact(artifacts, methods, sizes, "binary", binary[0], "sha256", binary[1])
+    texts = [prompt] if prompt else []
+    if result:
+        texts.extend(str(row.get("text") or "") for row in result.get("rows") or [])
+    emit_receipt(
+        args,
+        stage="spec_ab",
+        command="spec-ab",
+        data_classes=["model_weights", "eval_corpus"],
+        artifacts=artifacts,
+        flags=public_flags(args),
+        metrics=spec_ab_metrics(result or {}, dry_run=dry_run),
+        hash_methods=methods,
+        file_bytes=sizes,
+        sensitive=texts,
+    )
 
 
 def _cmd_quality_gate(args: argparse.Namespace) -> int:
@@ -988,6 +1257,17 @@ def _cmd_quality_gate(args: argparse.Namespace) -> int:
         raise UserFacingError("--ctx must be at least 64, --batch at least 1 and --chunks at least 0")
     if args.max_delta_nll <= 0 or not 0 < args.warn_fraction <= 1:
         raise UserFacingError("--max-delta-nll must be above 0 and --warn-fraction in (0, 1]")
+    if args.max_kl <= 0 or not 0 < args.min_top1 <= 1:
+        raise UserFacingError("--max-kl must be above 0 and --min-top1 in (0, 1]")
+    if args.kl_topk < 1:
+        raise UserFacingError("--kl-topk must be at least 1")
+    if bool(args.kl_runner) and bool(args.kl_logits):
+        raise UserFacingError("pass only one of --kl-runner and --kl-logits")
+    if args.kl_runner and args.reference_json:
+        raise UserFacingError(
+            "--kl-runner scores both GGUFs and needs --baseline. "
+            "Use --kl-logits with --reference-json when the baseline distributions are already saved."
+        )
     qg.check_runner(args.runner)
     domains = [] if args.no_builtin else qg.parse_domains(args.domains)
     sets = qg.build_eval_sets(domains, args.eval_file, builtin=not args.no_builtin)
@@ -1012,8 +1292,18 @@ def _cmd_quality_gate(args: argparse.Namespace) -> int:
             lines = qg.dry_run_lines(args.runner, ([baseline] if baseline else []) + candidates, sets, work_dir, **settings)
         except ValueError as exc:
             raise UserFacingError(str(exc)) from exc
+        if args.kl_runner:
+            from tierwiseai.logprobs import build_kl_server_argv
+
+            for spec in ([baseline] if baseline else []) + candidates:
+                kl_argv = build_kl_server_argv(
+                    args.kl_runner, spec.path, ple=spec.ple, ctx=args.ctx, extra=args.kl_server_arg
+                )
+                lines.append(f"# kl {spec.label}")
+                lines.append("# " + qg.ps_command(kl_argv))
         for line in lines:
             print(line)
+        _emit_quality_receipt(args, sets=sets, result=None, dry_run=True, baseline=baseline, candidates=candidates)
         return 0
     qg.check_runner_exists(args.runner)
     reference = qg.load_reference(args.reference_json) if args.reference_json else None
@@ -1033,11 +1323,17 @@ def _cmd_quality_gate(args: argparse.Namespace) -> int:
             timeout_s=args.timeout,
             max_delta_nll=args.max_delta_nll,
             warn_fraction=args.warn_fraction,
+            max_kl=args.max_kl,
+            min_top1=args.min_top1,
             on_progress=_save,
             **settings,
         )
     except ValueError as exc:
         raise UserFacingError(str(exc)) from exc
+    from tierwiseai.exit_codes import EXIT_RUNTIME
+
+    if candidates and (args.kl_runner or args.kl_logits) and qg.exit_code(result) != EXIT_RUNTIME:
+        _attach_quality_kl(args, result, sets, baseline, candidates, work_dir)
     for model in result["models"]:
         overall = model.get("overall", {})
         bad = [name for name, d in model["domains"].items() if d.get("status") != "ok"]
@@ -1051,7 +1347,106 @@ def _cmd_quality_gate(args: argparse.Namespace) -> int:
     if args.output:
         dump_json(args.output, result)
         print(f"wrote {args.output}")
+    _emit_quality_receipt(args, sets=sets, result=result, dry_run=False, baseline=baseline, candidates=candidates)
     return qg.exit_code(result)
+
+
+def _attach_quality_kl(args: argparse.Namespace, result: dict, sets, baseline, candidates, work_dir: Path) -> None:
+    from tierwiseai import quality_gate as qg
+    from tierwiseai.logprobs import collect_from_server, load_kl_logits
+
+    kl_by: dict[str, dict] = {}
+    if args.kl_logits:
+        loaded = load_kl_logits(args.kl_logits)
+        for label, pack in loaded.items():
+            kl_by[label] = {"status": "ok", "domains": pack["domains"]}
+    else:
+        for spec in ([baseline] if baseline else []) + list(candidates):
+            safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in spec.label)
+            collected = collect_from_server(
+                args.kl_runner,
+                spec.path,
+                [(item.name, item.text) for item in sets],
+                ple=spec.ple,
+                ctx=args.ctx,
+                endpoint=args.kl_endpoint,
+                topk=args.kl_topk,
+                extra=args.kl_server_arg,
+                ready_timeout_s=args.kl_ready_timeout,
+                request_timeout_s=args.timeout,
+                log_dir=work_dir / f"kl-{safe}",
+            )
+            kl_by[spec.label] = collected
+            if collected.get("status") != "ok":
+                print(
+                    f"warning: KL logprobs for {spec.label} were not scored ({collected.get('error') or 'empty response'})",
+                    file=sys.stderr,
+                )
+    qg.apply_kl(
+        result,
+        kl_by,
+        max_kl=args.max_kl,
+        min_top1=args.min_top1,
+        warn_fraction=args.warn_fraction,
+    )
+
+
+def _emit_quality_receipt(args, *, sets, result, dry_run: bool, baseline, candidates) -> None:
+    from tierwiseai import quality_gate as qg
+    from tierwiseai.receipt import (
+        CORPUS_FINGERPRINT_METHOD,
+        emit_receipt,
+        hash_binary,
+        hash_model_file,
+        public_flags,
+        put_artifact,
+        quality_gate_metrics,
+        sha256_file,
+    )
+
+    if not getattr(args, "receipt", None):
+        return
+    artifacts: dict[str, str] = {}
+    methods: dict[str, str] = {}
+    sizes: dict[str, int] = {}
+    fingerprint = (
+        result.get("corpus_fingerprint")
+        if result
+        else qg.corpus_fingerprint(sets, ctx=args.ctx, chunks=args.chunks)
+    )
+    if fingerprint:
+        put_artifact(artifacts, methods, sizes, "corpus", fingerprint, CORPUS_FINGERPRINT_METHOD)
+    specs = ([baseline] if baseline else []) + list(candidates)
+    for index, spec in enumerate(specs):
+        if spec is None:
+            continue
+        role = "source_model" if index == 0 and baseline is not None else "candidate_model"
+        hashed = hash_model_file(spec.path, args.receipt_hash)
+        if hashed:
+            put_artifact(artifacts, methods, sizes, role, hashed[0], hashed[1], hashed[2])
+        for ple in spec.ple:
+            ple_path = Path(ple)
+            if ple_path.is_file():
+                put_artifact(artifacts, methods, sizes, "ple", sha256_file(ple_path), "sha256", ple_path.stat().st_size)
+    binary = hash_binary(args.runner)
+    if binary:
+        put_artifact(artifacts, methods, sizes, "binary", binary[0], "sha256", binary[1])
+    if args.kl_runner:
+        kl_binary = hash_binary(args.kl_runner)
+        if kl_binary:
+            put_artifact(artifacts, methods, sizes, "kl_binary", kl_binary[0], "sha256", kl_binary[1])
+    emit_receipt(
+        args,
+        stage="quality_gate",
+        command="quality-gate",
+        data_classes=["model_weights", "eval_corpus"],
+        artifacts=artifacts,
+        flags=public_flags(args),
+        metrics=quality_gate_metrics(result or {}, dry_run=dry_run),
+        hash_methods=methods,
+        file_bytes=sizes,
+        sensitive=[item.text for item in sets],
+    )
 
 
 def _serve_mtp_blocks(plan: dict, args: argparse.Namespace) -> list[int]:
@@ -1119,6 +1514,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     for row in rows:
         print(f"{row['name']}: estimated_expert_us_per_token={row['estimated_expert_us_per_token']:.1f} (estimate)")
     print(f"wrote {args.output} and {Path(args.output).with_suffix('.csv')}")
+    _emit_bench_receipt(args, rows, model, mock=bool(args.mock))
     return 0
 
 

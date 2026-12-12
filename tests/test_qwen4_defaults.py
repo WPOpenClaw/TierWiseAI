@@ -99,7 +99,7 @@ def test_mtp_drafts_are_capped_at_two_with_a_crash_warning():
     assert any("crash" in warning.lower() for warning in high["warnings"])
     one = build_plan(probe_mock(), base, mock_profile(), calibration=None, spec_draft_n_max=1)
     assert one["spec_draft_n_max"] == 1
-    assert any("33673" in warning for warning in one["warnings"])
+    assert any("33673" in warning and "depth >= 2" in warning for warning in one["warnings"])
     assert "--spec-type draft-mtp" in one["command"]
     off = build_plan(probe_mock(), base, mock_profile(), calibration=None)
     assert off["spec_draft_n_max"] is None

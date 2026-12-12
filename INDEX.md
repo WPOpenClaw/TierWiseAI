@@ -24,7 +24,10 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/planner.py`](src/tierwiseai/planner.py) — `build_plan`, `build_argv`, `demote_coldest`, `choose_auto_kv`.
 - [`src/tierwiseai/probe.py`](src/tierwiseai/probe.py) — `probe_live`, `probe_mock`, `assemble`, `fingerprint`, `parse_nvidia_smi_csv`, `laptop_3060_snapshot`.
 - [`src/tierwiseai/publish.py`](src/tierwiseai/publish.py) — `publish_run`, `gpu_slug`, `select_artifacts`, `render_runs_index`. Copies a finished bench into `benchmarks/runs` and skips weights, traces, and credentials.
-- [`src/tierwiseai/quality_gate.py`](src/tierwiseai/quality_gate.py) — `tierwise quality-gate`: five-domain `llama-perplexity` delta-NLL. The built-in corpus is a smoke test.
+- [`src/tierwiseai/quality_gate.py`](src/tierwiseai/quality_gate.py) — `tierwise quality-gate`: five-domain `llama-perplexity` delta-NLL, plus opt-in forced-token KL and top-1 agreement. The built-in corpus is a smoke test.
+- [`src/tierwiseai/logprobs.py`](src/tierwiseai/logprobs.py) — KL and top-1 from full distributions or top-k llama-server logprobs.
+- [`src/tierwiseai/receipt.py`](src/tierwiseai/receipt.py) — float-free `tierwise.receipt.v1` receipts. See [docs/RECEIPTS.md](docs/RECEIPTS.md).
+- [`src/tierwiseai/exit_codes.py`](src/tierwiseai/exit_codes.py) — process exit codes 0, 1, 2, and 3.
 - [`src/tierwiseai/profile.py`](src/tierwiseai/profile.py) — `Profile`, `empty_profile`, `load_profile`, `save_profile`, `mock_profile`.
 - [`src/tierwiseai/prompt_packs.py`](src/tierwiseai/prompt_packs.py) — `PROMPT_PACKS`, `resolve_prompt_name`, custom prompt folders.
 - [`src/tierwiseai/repack.py`](src/tierwiseai/repack.py) — `repack_gguf`, `measure_draft_vram_mib`, `pack_hot_under_budget`, `write_cache_seed`, `expert_order`.
@@ -71,8 +74,8 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - `learn ingest|recommend|status` — learning mode: tuning/repacking on or off per domain from bench rows (`cli._cmd_learn_ingest`, `_cmd_learn_recommend`, `_cmd_learn_status`).
 - `plan` — llama-server argv; optional `--heatmap` / `--domain`; opt-in `--fast-interactive` (`cli._cmd_plan`).
 - `serve` — dry-run supervision of one server; the same `--fast-interactive` preset (`cli._cmd_serve`).
-- `spec-ab` — llama-server A/B for `draft-mtp` and `--load-mode` (`cli._cmd_spec_ab`).
-- `quality-gate` — delta-NLL smoke gate for a baseline GGUF and a candidate GGUF (`cli._cmd_quality_gate`).
+- `spec-ab` — llama-server A/B for `draft-mtp` and `--load-mode` (`cli._cmd_spec_ab`). `--require-text-stable` fails the gate when MTP repeats disagree.
+- `quality-gate` — delta-NLL smoke gate, with opt-in KL and top-1 (`cli._cmd_quality_gate`).
 - `bench` — three cost-model commands (`cli._cmd_bench`).
 - `run` — mock probe, plan, and dry-run (`cli._cmd_run`).
 - `heatmap build` — traces to one domain map (`cli._cmd_heatmap_build`).
@@ -131,8 +134,9 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`docs/WINDOWS_LAPTOP_TEST.md`](docs/WINDOWS_LAPTOP_TEST.md) — Windows install and what the laptop bench can prove.
 - [`docs/LEARNING_MODE.md`](docs/LEARNING_MODE.md) — `tierwise learn` on/off from bench rows.
 - [`docs/PHASE2_SPRINT1.md`](docs/PHASE2_SPRINT1.md) — cold-load and MTP A/B. The raw `spec-ab` JSON is on the Hugging Face dataset below, not in git.
-- [`docs/PHASE2_SPRINT2.md`](docs/PHASE2_SPRINT2.md) — `UD-Q2_K_XL` quality gate and speed A/B. The raw JSON is on that same dataset, not in git.
-- [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — `0.3.0a1` source map. The current alpha is `0.4.0a1`.
+- [`docs/PHASE2_SPRINT2.md`](docs/PHASE2_SPRINT2.md) — `UD-Q2_K_XL` quality gate and speed A/B. The raw JSON is on that same dataset, not in git. That table is delta NLL only.
+- [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — `0.4.0a1` status page. Later sections keep the `0.3.0a1` source map.
+- [`docs/RECEIPTS.md`](docs/RECEIPTS.md) — `tierwise.receipt.v1`, KL / top-1 semantics, and exit codes.
 - [`docs/REPORT.md`](docs/REPORT.md) — full design write-up.
 - [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) — sourced technical whitepaper.
 - [`ROADMAP.md`](ROADMAP.md) — public roadmap. Measured laptop numbers, the 12 Dec 2026 Qwen4 ecosystem note, the next-sprint bench, the planned learn-to-repack loop (ahead of NVMe prefix snapshots), the unbenchmarked EPYC target, research, and a watch/skip list are separate labels.

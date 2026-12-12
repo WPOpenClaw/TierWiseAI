@@ -66,8 +66,8 @@ def clamp_spec_drafts(n: int | None, warnings: list[str]) -> int | None:
     if clamped >= 1:
         warnings.append(
             f"--spec-draft-n-max {clamped} is opt-in. llama.cpp issue 33673 is open: "
-            "MTP drafts have crashed at 1 draft and on HIP, not only at 2 or more. "
-            "The default remains off."
+            "a crash was reported at MTP draft depth >= 2 on single-slot CUDA, HIP, and Blackwell, "
+            "not at depth 1. The default remains off."
         )
     return clamped
 
