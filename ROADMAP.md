@@ -5,18 +5,29 @@ It is a planner and a wrapper around [llama.cpp](https://github.com/ggml-org/lla
 It is not a fork. The patch series is pinned to llama.cpp `b13104`
 (`60caf033b86575d49e4f8455c4f793d60fab9217`).
 
-The measured bench is
+## Positioning
+
+TierWiseAI places **stock GGUF weights** bit-exactly. `tierwise repack` reorders experts into a hot prefix and a `.weight.cold` tail. The values are the publisher's values. With drafting off, the patched loader is specified to produce the same outputs as the stock file. A logit-level repack-versus-stock comparison is not in the published runs. Sprint 2 scored the stock files and treats the repack as the same model because only the order changes. `tierwise quality-gate` is the verification layer on a quant or a fine-tune before that placement is trusted.
+
+The placement stacks with a quant and with a fine-tune. A lossy custom pack and an engine that holds the model in 32 GB of VRAM are different products. The [12 Dec 2026 note](#ecosystem-note-12-dec-2026) is why that line is drawn there. Opt-in MTP is a different path from the bit-exact claim: Sprint 1 records `text_stable: false` on some prompts, and that caveat stays.
+
+The measured bench for section 2 is
 [`benchmarks/runs/2026-12-10_1604_rtx3060-laptop-6gb/`](benchmarks/runs/2026-12-10_1604_rtx3060-laptop-6gb/).
 The interactive view of that run is
 [`docs/benchmark-report.html`](docs/benchmark-report.html).
+Qwen4 work after that date is
+[`benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/`](benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/),
+[`docs/PHASE2_SPRINT1.md`](docs/PHASE2_SPRINT1.md), and
+[`docs/PHASE2_SPRINT2.md`](docs/PHASE2_SPRINT2.md).
 Status of the tree is [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 The sourced write-up is [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md).
+[`docs/REPORT.md`](docs/REPORT.md) section 8.4 is the 0.3.0 list. It is not this page.
 
 ## How to read a number
 
 | Label | Meaning |
 | --- | --- |
-| **Measured** | A cell in that run's `RESULTS.json`, `RESULTS.md`, or `gpu-telemetry.csv`. |
+| **Measured** | A cell in a published `benchmarks/runs/` folder: `RESULTS.json`, `RESULTS.md`, or `gpu-telemetry.csv`. Section 2 cites the 10 Dec folder. Section 3 cites the 11 Dec 0042 folder and does not copy its cells. |
 | **Arithmetic** | A ratio or difference of those cells. Not a new run. |
 | **In source** | Implemented in this tree and covered by tests. Not timed on a GPU in the run above. |
 | **In progress** | The next hardware check. The code may already exist. The run does not. |
@@ -48,7 +59,7 @@ An explicit CPU placement of the cold experts (`baseline-moe`, tuned, or a hot/c
 | **L1** | Fastest GPU VRAM | Attention, KV, router, shared tensors, hottest experts | **Measured stand-in:** RTX 3060 Laptop, 6,144 MiB, `CUDA0`. **Planned frontend:** RTX 4080 Super, 16 GB, `sm_89`. |
 | **L2** | Secondary GPUs | Experts executed in that GPU's VRAM. Weights are not copied back over PCIe to L1. | **Planned.** 2× Radeon AI PRO R9700 (32 GB, `gfx1201`), expanding to 4×. No R9700 has been timed. |
 | **L3** | CPU and system RAM | Cold experts executed where the bytes already sit. The GPU does not stream those weights over PCIe. | **Measured on the laptop** as `--n-cpu-moe`, `-ot ...=CPU`, and `.weight.cold`. The laptop has 32 GB RAM. The planned host is 256 GB. |
-| **L4** | NVMe | Cold tables and PLE shards (`--lazy-mode`, llama.cpp `--ple` / `--shard`) | **Design.** NVMe is not an `-ot` device. No PLE shard was timed in the laptop run. |
+| **L4** | NVMe | Cold tables and PLE shards (`--lazy-mode`, llama.cpp `--ple` / `--shard`) | **Design.** NVMe is not an `-ot` device. The 0042 run passes `--ple` and maps the shard. It does not time that read. Direct I/O is unmeasured. |
 | **L0 / Aux** | NPU | Low-power draft, route, or embed | **Research.** Not in this tree. |
 
 An L2 GPU pays for itself when its own backend multiplies the experts it holds.
@@ -131,7 +142,11 @@ The card total is not free budget. Attention, KV, and scratch stay resident. The
 
 ## 3. Phase 2 — in progress
 
-No tokens/s in this section. The 10 Dec run did not exercise these paths.
+The 10 Dec run in section 2 did not exercise these paths. Later laptop work did, and it lives in other files. This section does not copy those cells.
+
+**Measured since section 2.** [`benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/`](benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/) times `Qwen4-35B-A3B-UD-Q4_K_M` on the same 6 GB RTX 3060 laptop, seven domains including `science`, with `repacked` at `--vram-budget-mib 5400`. [`docs/PHASE2_SPRINT1.md`](docs/PHASE2_SPRINT1.md) is the MTP and load-mode A/B on that quant. [`docs/PHASE2_SPRINT2.md`](docs/PHASE2_SPRINT2.md) is the `UD-Q2_K_XL` quality gate and speed A/B. The sprint-2 JSON files are not in this repository. The numbers there are Stu's report of those files. The caveats in both sprint notes stay in force: the smoke corpus is not a benchmark, `mtp2` was not text-stable on math and coding, and the `UD-Q2_K_XL` repack reused the `UD-Q4_K_M` agentic profile.
+
+None of that is the next-sprint comparison against mainline `--moe-cache-mib` + `-cmoe`. No tokens/s for that comparison are in this file.
 
 ### VRAM-budget validation on the RTX 3060
 
@@ -139,32 +154,70 @@ No tokens/s in this section. The 10 Dec run did not exercise these paths.
 Non-expert GPU tensors and `--vram-reserve-mib` (default 768 MiB, for KV and CUDA graph scratch) are reserved first.
 Lookup tables are excluded. `bench.ps1 -RepackVramBudgetMiB` selects this packer instead of `-RepackHotCoverage`.
 
-**In progress:** run that budget on the same 6 GiB laptop, including `science`, and publish a new `benchmarks/runs/` folder. Until that folder exists, the 0.80/0.75 ladder above is the measurement.
+**Measured** for one budget on Qwen4: the 0042 folder above, `5400` MiB, seven domains including `science`. The 0.80/0.75 ladder in section 2 is still the Qwen3 measurement. The 0042 rows are short generations. A context-aware reserve, where KV growth changes how many experts fit, is the next sprint. It is not this run.
 
 ### `Qwen4-35B-A3B` (`qwen4exp`) end to end
 
 Patch `0005` teaches `qwen4exp` to load a hot prefix and `.weight.cold` companions. The shared `build_moe_ffn` split from Patch `0003` runs them. `REPACK_ARCHITECTURES` includes `qwen4exp`. A unit test builds a synthetic 256-expert file. That is **in source**.
 
-A publisher GGUF has not been opened by `tierwise inspect` and has not been timed.
-The whitepaper's reading of llama.cpp issue [33673](https://github.com/ggml-org/llama.cpp/issues/33673) describes one reported PLE shard, `per_layer_token_embd.weight` with shape `[128, 160003584]` (20.48 billion values). **Upstream report, arithmetic on a reported shape.** Not a file hashed here.
+A publisher GGUF has been timed. The 0042 folder is Unsloth `Qwen4-35B-A3B-UD-Q4_K_M`, architecture `qwen4exp`, repacked under Patch `0005`, with the PLE sibling passed as `--ple`. Sprint 2 then scored `UD-Q2_K_XL` against that `UD-Q4_K_M`. Those files are the measurements. They are not a hash of every tensor in this write-up.
+
+The whitepaper's reading of llama.cpp issue [33673](https://github.com/ggml-org/llama.cpp/issues/33673) describes one reported PLE shard, `per_layer_token_embd.weight` with shape `[128, 160003584]` (20.48 billion values). **Upstream report, arithmetic on a reported shape.** Not a file hashed here. The 12 Dec note rounds that table to about 20.5B values, mmap'd from SSD. The shape arithmetic above is unchanged.
 
 `bench.ps1` forwards llama.cpp `--ple` (alias `--shard`) when a numbered sibling shard sits beside the source.
 The planner pins `per_layer_token_embd`, `ple_*`, and `engram_*` to CPU, and emits `--lazy-mode on` when the table exceeds half of RAM (`--lazy-mode on` requires mmap).
-**In progress:** a Windows CUDA build that includes Patch `0005`, then one real `qwen4exp` file through inspect, repack, and the seven-pack bench, with the PLE shard on the NVMe tier.
+**In progress:** a timing that isolates the PLE shard on the NVMe tier. The 0042 notes say the shard is mapped, not read into the shard-1 load. L4 in section 1 stays **Design**. Direct I/O versus `mmap` is a medium-term measurement, before any direct-I/O NVMe tier.
 
 ### Hybrid CPU-cold and speculative drafting
 
-Three pieces, none of them in the laptop tok/s table:
+Three pieces. The section 2 tok/s table includes none of them. Sprint 1 timed the third, on `llama-server`, with the in-file MTP experts kept on CPU.
 
-- **Draft VRAM reservation.** `tierwise repack` accepts `--draft-model` or `--draft-vram-mib` and subtracts that reservation before the hot pack. That code is **in source**. The planner's MTP switch is `--spec-draft-n-max`, capped at 2, default off.
+- **Draft VRAM reservation.** `tierwise repack` accepts `--draft-model` or `--draft-vram-mib` and subtracts that reservation before the hot pack. That code is **in source**. The planner's MTP switch is `--spec-draft-n-max`, capped at 2, default off. The Sprint 1 and Sprint 2 speed tables used in-file MTP, not a separate `--draft-model`.
 - **CPU-cold compute.** The cost-model already bills an expert read from host bandwidth. A measured model of cold-expert CPU time, separate from that estimate, is still open. The laptop evidence for "run it on the CPU" is the host-fallback column and the decode means in section 2, not a CPU-kernel profile.
-- **Batched verification.** llama.cpp MTP is `--spec-type draft-mtp` and `--spec-draft-n-max`. The laptop bench did not pass them. Issue 33673 reports crashes at draft depth ≥ 1 on some CUDA and HIP builds. That report is **unverified** here. The planner warns and stays off until a run on this hardware survives.
+- **Batched verification.** llama.cpp MTP is `--spec-type draft-mtp` and `--spec-draft-n-max`. The section 2 bench did not pass them. [`docs/PHASE2_SPRINT1.md`](docs/PHASE2_SPRINT1.md) section 4 did. That write-up records zero crashes on those runs, and `text_stable: false` on math and coding. Issue 33673 reports crashes at draft depth ≥ 1 on some CUDA and HIP builds. That report was not observed in the sprint. It stays an **upstream report**. The planner still warns, and the default stays off.
 
-The aim is to reserve a slice of L1 for a draft model, keep cold experts on L3, and verify several drafted tokens per CPU read. That sentence is the work item. It is not a measured speedup.
+Reserving a separate draft model in L1, and a measured model of cold-expert CPU time, are still open. A speedup quoted from Sprint 1 is that sprint's table. It is not a result of the separate-draft reservation. Whether in-file MTP starves the expert cache on a 6 GB card is the next sprint, across VRAM budgets. Sprint 1 kept the MTP experts on CPU for one budget. That is one point, not the sweep.
+
+## Ecosystem note — 12 Dec 2026
+
+**Upstream report.** Read on 12 Dec 2026. Nothing in this section was rerun on the laptop. No new tokens/s.
+
+Qwen4-35B-A3B keeps about 3B parameters active. The PLE / n-gram table is about 20.5B values and is mmap'd from SSD. Only 10 of 40 layers carry a KV cache. The whitepaper's shape arithmetic in section 3 (20.48 billion values) is the same table. That arithmetic is unchanged. The shape is why a long context on a small card is an expert-placement problem and a KV-size problem at once.
+
+Mainline llama.cpp now ships a three-tier runtime MoE cache: `--moe-cache-mib`, `-cmoe`, a direct-I/O NVMe fallback, and `scripts/moe-cache-tune.py`. The patch pin in this repository stays `b13104`. A mainline build `>= b13146` is the comparison binary in the next sprint. It is not a new pin.
+
+Strata, Basalt, and Basalt-Ada combine a calibrated expert-rank profile with a learned one, and they share one VRAM budget between experts and the KV cache. They were not run here. [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) already records an earlier reading of Strata and Basalt. This note does not copy those tokens/s.
+
+Most published speed claims for this model rest on one of three setups:
+
+| Setup | What it changes | What this repo can say |
+| --- | --- | --- |
+| Lossy quants | GSQ-RCO `IQ3_XXS` / `IQ2_S`, and NVFP4 `.basalt` packs. The `.basalt` docs note last-bit drift when a pack is split across VRAM and RAM. | **Upstream report.** `GSQ-RCO IQ3_XXS` is a quant in the next sprint. No number for it is stored here. |
+| All-in-VRAM 32 GB, plus a drafter | Perence, and similar stacks that keep the weights on a 32 GB card. | **Upstream report.** The measured machine in this repo is a 6 GB RTX 3060 laptop. |
+| Different weights | [`ukisai/Swift-Qwen4-35B-A3B`](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B). The publisher reports a 54.2% cut in median thinking tokens. | **Upstream report.** Not passed through `tierwise quality-gate`. The 54.2% figure is not a TierWiseAI result. |
+
+Independent evidence for the section 1 bottleneck is llama.cpp PR [34075](https://github.com/ggml-org/llama.cpp/pull/34075), CUDA sparse flash attention for a `q4_0` KV cache. On an all-GPU 24 GB RTX 3090 the report is **+20% at 32K** and about **2× at 128K**. On a 10 GB RTX 3080 with 22 expert layers on CPU the same change is **+4%**. CPU expert offload dominates. Moving 5 of those expert layers off the CPU gave **+27%**. **Upstream report.** Not reproduced here. PR [33682](https://github.com/ggml-org/llama.cpp/pull/33682) is the `q8_0` kernel the same axis has to name. The next sprint records the exact build, including whether either PR is in it.
 
 ## Next up — planned, not shipped
 
-**Planned (next up).** This is the software work after the hardware checks in section 3. The two subsections below are not a flag, a schema, or a file in the tree. No tokens/s.
+**Planned (next up).** No tokens/s in this section. The next sprint is first. `--learn`, the shareable profile, and the NVMe work stay specified below, in that order. `--learn` is ahead of NVMe prefix snapshots. Those items are not a flag, a schema, or a measurement in this tree.
+
+### Next sprint
+
+The machine is the same 6 GB RTX 3060 laptop. The patch pin stays `b13104`. The mainline side of the comparison is a separate binary.
+
+1. **Like-for-like head-to-head.** TierWise repack, against mainline llama.cpp `>= b13146` with `--moe-cache-mib` and `-cmoe`, against stock `--fit`. Strata is optional, on the same prompts. Same context. Same quants: `UD-Q4_K_M`, `UD-Q2_K_XL`, and `GSQ-RCO IQ3_XXS`. Each cell with MTP and without MTP. The 0042 folder and the Sprint 2 `UD-Q2_K_XL` table are short-context rows on `b13104`. They are not this comparison. `GSQ-RCO IQ3_XXS` has no number in this repository.
+2. **Profile-seeded adaptive cache.** Seed llama.cpp's runtime MoE cache (`--moe-cache-seed`) from `MCT1` profiles, and measure warm-up and live hit rate against a static hot/cold repack alone. The patched binary already advertises `--moe-cache-seed`. Section 2 records that the timed rows are not a re-seed test. This item is that test. It is not a claim that the seed wins.
+3. **Context-aware VRAM budget, and a context-length axis.** `--vram-budget-mib` today reserves a fixed `--vram-reserve-mib` (default 768 MiB) for KV and CUDA scratch. It does not take a context length. The work is to make that reserve follow KV growth, so the expert pack and the KV cache share one budget. The bench axis is 2K, 32K, 64K, and 100K, with F16, `q8_0`, and `q4_0` KV. Record the exact llama.cpp build, and whether PR [33682](https://github.com/ggml-org/llama.cpp/pull/33682) and PR [34075](https://github.com/ggml-org/llama.cpp/pull/34075) are in it. The current planner still keeps `q4_0` KV off for CUDA context at or above 4096, and it treats `q8_0` as about the same speed as F16 on CUDA after PR 33682. That policy stays until this axis exists.
+4. **Runtime telemetry.** The bench already logs 1 Hz `nvidia-smi` (power, temperature, tok/W). It does not log, per request, live hit rate (`hit%`), PCIe share (`pcie%`), the CPU/GPU time split, or time-to-answer. Those four sit beside tok/s. Live hit rate is compared with the in-sample coverage of the profile the pack used. No such column is in `RESULTS.json`.
+5. **`tierwise quality-gate`.** The gate today is delta NLL on a smoke corpus, with a paired standard error. The corpus caveat in Sprint 2 stays: it is a smoke test, not a benchmark. Sprint 2 records KL divergence and top-1 agreement as not implemented (`--kl-divergence` needs a saved logits file for the baseline). Adding both is the verification layer on top of delta NLL. The same item captures a fresh `MCT1` profile per quant. Sprint 2 reused the `UD-Q4_K_M` profile on `UD-Q2_K_XL` and already says a fresh heatmap is the better input when routing shifts.
+6. **MTP versus the expert cache.** Sweep VRAM budgets with in-file MTP on and off. On a 6 GB card the MTP block can take the VRAM the expert cache would have used. Sprint 1 kept `blk.40` experts on CPU for one budget (566.4 MiB on `UD-Q4_K_M`). That setting is not this sweep.
+
+### Medium term
+
+**Planned (next up).** Item 7 is the two subsections that used to be this whole heading. The text is unchanged. They sit behind the next sprint, and ahead of an NVMe prefix snapshot. A prefix snapshot of the cold tail is not the next file format.
+
+7. **`--learn` before NVMe prefix snapshots.** Adaptive session profiling, then save and restore of that profile, comes before any NVMe prefix snapshot. A `tierwise probe` budget sweep, in the sense of `basalt-probe`, is part of this item. It is not a command. It would walk VRAM budgets and print the placement each budget produces. It does not add tokens/s.
 
 These commands already exist, and they are not this loop:
 
@@ -201,6 +254,9 @@ Two uses, both planned:
 
 A profile applies only when the fingerprint matches the GGUF: same architecture, layer count, and expert count. A mismatch is a refusal. Nothing in this subsection is implemented.
 
+8. **Direct I/O versus `mmap`, before a direct-I/O tier.** Measure SSD direct I/O against `mmap` on the consumer NVMe drives this project actually uses. DRAM-less NVMe can collapse under direct I/O. That measurement is not in this repository. L4 stays **Design** until it exists. Mainline's direct-I/O NVMe fallback, named in the 12 Dec note, is not adopted on the strength of the upstream flag alone.
+9. **Stacking.** Run [`ukisai/Swift-Qwen4-35B-A3B`](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B) through `tierwise quality-gate` and then `tierwise repack`: fewer tokens, on a bit-exact placement of those weights. The publisher's 54.2% figure stays an upstream report until the gate has a number of its own. The same item records OS knobs on the laptop: PCIe ASPM off, large pages, and hybrid iGPU offload. None of those knobs has a tokens/s here. DFlash2-style drafters stay a separate research track in section 5. They are not this experiment.
+
 ## 4. Phase 3 — heterogeneous multi-GPU rig
 
 **Planned (unbenchmarked target).** Nothing in this section has a tokens/s, a watt, or a probe from the machine.
@@ -223,12 +279,31 @@ Bring-up, in order, before any large-model number is quoted:
 
 ## 5. Phase 4 — ecosystem and research
 
-**Research.** None of this is implemented or measured in this repository.
+**Research.** None of this is implemented or measured in this repository. The 12 Dec note narrows it. Lossy custom packs, pruned models, and an engine rewrite are in [Watch and skip](#watch-and-skip). DFlash2-style drafters stay here, as their own track, behind the next sprint and behind the Swift-Qwen4 stacking experiment.
 
-- **Agentic / runtime integration.** Hermes Agent as a local client of the multi-tier llama.cpp server stays **research**. The narrower loop, learn from that harness's own sessions and then repack, is the **planned (next up)** item above. `agentic` is already a prompt pack and a taxonomy label, not an agent runtime.
+- **Agentic / runtime integration.** Hermes Agent as a local client of the multi-tier llama.cpp server stays **research**. The narrower loop, learn from that harness's own sessions and then repack, is item 7 under [Next up](#next-up-planned-not-shipped). It is behind the next sprint and ahead of NVMe prefix snapshots. `agentic` is already a prompt pack and a taxonomy label, not an agent runtime.
 - **NPU low-power tier (L0 / Aux).** A research target is to park a small draft (on the order of 0.5B–1.5B), the router gate, or an embedding on a desktop or laptop NPU in a low single-digit to about 10 W band, and leave GPU VRAM and CPU bandwidth for MoE experts. Those sizes and watts are the target band. They are not a measurement.
-- **Other quants and backends.** Fast-unpack trellis quants (FITQ-style integer-math unpack) and a second engine such as TensorFold, where the license allows. llama.cpp remains the engine this repo patches.
+- **Other quants and backends.** Fast-unpack trellis quants (FITQ-style integer-math unpack) and a second engine such as TensorFold, where the license allows. llama.cpp remains the engine this repo patches. A Rust engine, or a custom pack format, is on the skip list.
+- **DFlash2-style drafters.** [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) stays a research track of its own. It is not the in-file MTP path in section 3, and it is not the Swift-Qwen4 stacking experiment.
 - **Bounded-softmax routing.** BRT / `btorch` (`bmax`) as a way to concentrate expert selection. Not in the planner. The Gini figures in section 2 are activation statistics of the current Qwen3 router, not a bounded-softmax experiment.
+
+## Watch and skip
+
+**Upstream report** for the watch list. **Research** only in the sense that someone should keep reading. None of it is a task in the next sprint.
+
+| Watch | Why it is on the list |
+| --- | --- |
+| vLLM [#57023](https://github.com/vllm-project/vllm/pull/57023) | Hierarchical PLE / engram storage. Relevant if L4 ever holds the n-gram table for more than one process. Not a planner change. |
+| MFlashKV | Another KV-tier design. Named here so a later bench can tell it apart from llama.cpp PR 34075. No code, and no number, in this repository. |
+| llama.cpp PR [34075](https://github.com/ggml-org/llama.cpp/pull/34075) | `q4_0` KV sparse flash attention. The context-length axis records whether the build includes it. The +20% / ~2× / +4% / +27% figures stay upstream until that axis exists. |
+
+Skip:
+
+| Skip | Why it is skipped |
+| --- | --- |
+| Pruned models, including Apprentice-19B | A different weight set. Bit-exact placement of stock GGUF does not apply. |
+| Lossy KV-quant streaming | The verification layer is the point of the quality gate. A stream that drops KV bits without KL and top-1 agreement is out of scope. |
+| Engine rewrites | A Rust engine, or a custom pack format, replaces the stock GGUF path. llama.cpp stays the engine this repo patches. |
 
 ## 6. Prior work
 
@@ -240,8 +315,12 @@ TierWiseAI builds on these projects. Their benchmark numbers are not TierWiseAI 
 | [TensorFold](https://github.com/ashhart/TensorFold) (`ashhart`) | Multi-backend engine. A research candidate beside llama.cpp, not a dependency. |
 | [FITQ](https://github.com/Morrowmake/fitq) (`Morrowmake`) | Trellis quant format and converter. Not loaded by `tierwise repack`. |
 | [aktor-lab/Qwen4-TensorFold-FITQ](https://github.com/aktor-lab/Qwen4-TensorFold-FITQ) | Public Qwen4 FITQ recipes for TensorFold. Not run here. |
-| [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) | Public draft checkpoint for Qwen4-35B-A3B. Not the draft path in section 3. |
-| [Unsloth](https://github.com/unslothai/unsloth) | Dynamic GGUF quants. A Qwen4 file from Unsloth is one of the files section 3 still has to inspect. |
-| [Alibaba Qwen](https://github.com/QwenLM/Qwen3) | `Qwen3` and `Qwen4` model families. The laptop file is their `Qwen3-30B-A3B` Q4_K_M GGUF. |
+| [RadixArk DFlash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) | Public draft checkpoint for Qwen4-35B-A3B. A separate research track in section 5. Not the draft path in section 3. |
+| [Unsloth](https://github.com/unslothai/unsloth) | Dynamic GGUF quants. The laptop has timed Unsloth `Qwen4-35B-A3B` `UD-Q4_K_M` (0042) and, in Sprint 2, `UD-Q2_K_XL`. |
+| [Alibaba Qwen](https://github.com/QwenLM/Qwen3) | `Qwen3` and `Qwen4` model families. The section 2 laptop file is their `Qwen3-30B-A3B` Q4_K_M GGUF. |
+| [Strata](https://github.com/Niko1221/Strata) | Optional engine in the next-sprint head-to-head. Not a dependency. Not timed here. |
+| [Basalt](https://github.com/jesdga95/basalt), including Basalt-Ada | Third-party engines in the 12 Dec note. Calibrated and learned expert-rank profiles, one VRAM budget for experts and KV. Not run here. |
+| [ukisai/Swift-Qwen4-35B-A3B](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B) | Distilled weights named in the 12 Dec note. The 54.2% thinking-token figure is the publisher's. Not run through `tierwise quality-gate`. |
+| Perence | Drafter path cited with all-in-VRAM 32 GB speed claims. Not a dependency. Not run here. |
 | [Artificial Analysis](https://artificialanalysis.ai/) | Domain taxonomy reference only. No score from that site is copied here. |
 | BRT / `btorch` | Bounded-softmax routing (`bmax`). Research only. No source from that project is in this tree. |
