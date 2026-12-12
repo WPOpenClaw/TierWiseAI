@@ -42,6 +42,14 @@ Windows CUDA workflow compiles it.
 Prebuilt archives are produced by `.github/workflows/build-patched-llama.yml`.
 See [REPRODUCIBILITY.md](../../REPRODUCIBILITY.md).
 
+The published archives are the GitHub release
+[`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104):
+`tierwise-llama-b13104-win-cuda-x64.zip`, `tierwise-llama-b13104-linux-x64.tar.gz`,
+and `SHA256SUMS.txt`. The tag commit is `e7141d3`. That commit contains `0001`
+through `0004` and not `0005`. `0005` is in this tree. The published release
+notes do not list `0005`. As of 12 Dec 2026, no later release has replaced
+those archives.
+
 ## Series
 
 1. `0001` prints `pci=` from `--list-devices` and adds `--moe-cache-seed`.

@@ -12,6 +12,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/cli.py`](src/tierwiseai/cli.py) — `main`, `console`; subcommands listed below.
 - [`src/tierwiseai/concentration.py`](src/tierwiseai/concentration.py) — `gini`, `normalized_entropy`, `classify_layer`, `layer_report`.
 - [`src/tierwiseai/errors.py`](src/tierwiseai/errors.py) — `UserFacingError`.
+- [`src/tierwiseai/fast_interactive.py`](src/tierwiseai/fast_interactive.py) — `--fast-interactive`: `--load-mode mmap`, opt-in `draft-mtp` n=2, MTP experts on CPU.
 - [`src/tierwiseai/gguf_model.py`](src/tierwiseai/gguf_model.py) — `read_gguf`, `synthetic_moe`, `mock_model`, `kv_bytes`.
 - [`src/tierwiseai/heatmap.py`](src/tierwiseai/heatmap.py) — `load_heatmap`, `build_heatmap`, `merge_heatmaps`, `heatmap_from_layer_counts`, `import_routing_capture`, `place_experts`, `write_heatmap_seed`, `tiers_from_hardware`.
 - [`src/tierwiseai/imatrix.py`](src/tierwiseai/imatrix.py) — `imatrix_command`, `profile_from_imatrix`, `profile_from_trace`.
@@ -23,9 +24,11 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/planner.py`](src/tierwiseai/planner.py) — `build_plan`, `build_argv`, `demote_coldest`, `choose_auto_kv`.
 - [`src/tierwiseai/probe.py`](src/tierwiseai/probe.py) — `probe_live`, `probe_mock`, `assemble`, `fingerprint`, `parse_nvidia_smi_csv`, `laptop_3060_snapshot`.
 - [`src/tierwiseai/publish.py`](src/tierwiseai/publish.py) — `publish_run`, `gpu_slug`, `select_artifacts`, `render_runs_index`. Copies a finished bench into `benchmarks/runs` and skips weights, traces, and credentials.
+- [`src/tierwiseai/quality_gate.py`](src/tierwiseai/quality_gate.py) — `tierwise quality-gate`: five-domain `llama-perplexity` delta-NLL. The built-in corpus is a smoke test.
 - [`src/tierwiseai/profile.py`](src/tierwiseai/profile.py) — `Profile`, `empty_profile`, `load_profile`, `save_profile`, `mock_profile`.
 - [`src/tierwiseai/prompt_packs.py`](src/tierwiseai/prompt_packs.py) — `PROMPT_PACKS`, `resolve_prompt_name`, custom prompt folders.
 - [`src/tierwiseai/repack.py`](src/tierwiseai/repack.py) — `repack_gguf`, `measure_draft_vram_mib`, `pack_hot_under_budget`, `write_cache_seed`, `expert_order`.
+- [`src/tierwiseai/spec_ab.py`](src/tierwiseai/spec_ab.py) — `tierwise spec-ab`: llama-server A/B for `draft-mtp` and load modes.
 - [`src/tierwiseai/specs.py`](src/tierwiseai/specs.py) — `load_specs`, `match_gpu`, `match_hardware`, `match_memory`.
 - [`src/tierwiseai/telemetry.py`](src/tierwiseai/telemetry.py) — `parse_nvidia_smi`, `parse_amd_smi`, `summarize_window`, `annotate_rows`. 1 Hz power, thermals, fan, SM clock, tok/W, and J/token.
 - [`src/tierwiseai/textio.py`](src/tierwiseai/textio.py) — `decode_tool_output`, `read_text`, `read_json` (UTF-16 and UTF-8 BOM).
@@ -33,6 +36,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/units.py`](src/tierwiseai/units.py) — `MIB`, `GIB`, `pcie_peak_gbps`, `margin_mib`.
 - [`src/tierwiseai/windows_bench.py`](src/tierwiseai/windows_bench.py) — `bench_commands`, `parse_llama_timings`, `heatmap_capture_plan`, `build_results`, `render_summary`.
 - [`src/tierwiseai/data/specs.yaml`](src/tierwiseai/data/specs.yaml) — published peaks the matcher uses; every row has a source.
+- [`src/tierwiseai/data/qg_corpus_*.txt`](src/tierwiseai/data/) — smoke corpus for `quality-gate`. [`scripts/make_quality_corpus.py`](scripts/make_quality_corpus.py) rebuilds it.
 - [`src/tierwiseai/data/`](src/tierwiseai/data/) — mock `nvidia-smi`, `amd-smi`, `dmidecode`, `lscpu`, and `--list-devices` fixtures.
 
 ## Prompt packs
@@ -65,8 +69,10 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - `profile task` — imatrix command, imatrix import, or MCT1 import (`cli._cmd_profile_task`).
 - `profile learn` — EMA window and idle replan proposal (`cli._cmd_learn`). A live `--learn` export into `repack`, and a portable routing profile, are planned in [`ROADMAP.md`](ROADMAP.md#next-up-planned-not-shipped). They are not this command.
 - `learn ingest|recommend|status` — learning mode: tuning/repacking on or off per domain from bench rows (`cli._cmd_learn_ingest`, `_cmd_learn_recommend`, `_cmd_learn_status`).
-- `plan` — llama-server argv; optional `--heatmap` / `--domain` (`cli._cmd_plan`).
-- `serve` — dry-run supervision of one server (`cli._cmd_serve`).
+- `plan` — llama-server argv; optional `--heatmap` / `--domain`; opt-in `--fast-interactive` (`cli._cmd_plan`).
+- `serve` — dry-run supervision of one server; the same `--fast-interactive` preset (`cli._cmd_serve`).
+- `spec-ab` — llama-server A/B for `draft-mtp` and `--load-mode` (`cli._cmd_spec_ab`).
+- `quality-gate` — delta-NLL smoke gate for a baseline GGUF and a candidate GGUF (`cli._cmd_quality_gate`).
 - `bench` — three cost-model commands (`cli._cmd_bench`).
 - `run` — mock probe, plan, and dry-run (`cli._cmd_run`).
 - `heatmap build` — traces to one domain map (`cli._cmd_heatmap_build`).
@@ -123,7 +129,10 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`docs/HEATMAPS.md`](docs/HEATMAPS.md) — heatmap JSON, traces, tier packing, cache seed. The learn-export and shareable profile at the end are planned.
 - [`docs/discrepancies.md`](docs/discrepancies.md) — where the design follows llama.cpp. The patch pin is `patches/llama.cpp/UPSTREAM_REF`.
 - [`docs/WINDOWS_LAPTOP_TEST.md`](docs/WINDOWS_LAPTOP_TEST.md) — Windows install and what the laptop bench can prove.
-- [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — what is verified in source.
+- [`docs/LEARNING_MODE.md`](docs/LEARNING_MODE.md) — `tierwise learn` on/off from bench rows.
+- [`docs/PHASE2_SPRINT1.md`](docs/PHASE2_SPRINT1.md) — cold-load and MTP A/B. The raw `spec-ab` JSON is on the Hugging Face dataset below, not in git.
+- [`docs/PHASE2_SPRINT2.md`](docs/PHASE2_SPRINT2.md) — `UD-Q2_K_XL` quality gate and speed A/B. The raw JSON is on that same dataset, not in git.
+- [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — `0.3.0a1` source map. The current alpha is `0.4.0a1`.
 - [`docs/REPORT.md`](docs/REPORT.md) — full design write-up.
 - [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) — sourced technical whitepaper.
 - [`ROADMAP.md`](ROADMAP.md) — public roadmap. Measured laptop numbers, the 12 Dec 2026 Qwen4 ecosystem note, the next-sprint bench, the planned learn-to-repack loop (ahead of NVMe prefix snapshots), the unbenchmarked EPYC target, research, and a watch/skip list are separate labels.
@@ -132,8 +141,17 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`docs/results/2026-12-09-laptop-3060-3way.md`](docs/results/2026-12-09-laptop-3060-3way.md) — pre-fix 512-token 3-way paste.
 - [`docs/results/2026-12-09-laptop-3060-3way-fixed.md`](docs/results/2026-12-09-laptop-3060-3way-fixed.md) — verified post-fix laptop numbers.
 - [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) — how those laptop numbers were produced, and how to build the patched llama.cpp binaries.
-- [`CHANGELOG.md`](CHANGELOG.md) — release notes.
+- [`CHANGELOG.md`](CHANGELOG.md) — release notes. `0.4.0a1` is the published alpha. Later `main` commits are under Unreleased.
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — ideas and licenses, no copied GPL.
+
+## Hosted copies
+
+- [ezaihelp](https://huggingface.co/ezaihelp) — Hugging Face org.
+- [ezaihelp/tierwise-planner](https://huggingface.co/spaces/ezaihelp/tierwise-planner) — interactive VRAM/tier planner Space.
+- [ezaihelp/tierwise-qwen4-profiles](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles) — routing profiles, selected bench runs, and the six Sprint 1 and Sprint 2 JSON receipts in `results/`.
+- [Alpha (0.4.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.4.0a1) — current GitHub pre-release.
+- [llama-patched-b13104](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) — patched llama.cpp binaries. Tag commit `e7141d3` has patches `0001`–`0004`, not `0005`.
+- [`.github/ISSUE_TEMPLATE/benchmark-submission.yml`](.github/ISSUE_TEMPLATE/benchmark-submission.yml) — community benchmark submission. `benchmarks/runs/` still has only the RTX 3060 Laptop.
 
 ## Simulation and tests
 

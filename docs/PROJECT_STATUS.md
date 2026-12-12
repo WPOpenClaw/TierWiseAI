@@ -1,5 +1,7 @@
 # Project status
 
+This page is the `0.3.0a1` source map at main `b761f3ffe664e04e807587026db842147bd57d72`. The current alpha is `0.4.0a1` ([Alpha (0.4.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.4.0a1)). Later work is in [CHANGELOG.md](../CHANGELOG.md), [ROADMAP.md](../ROADMAP.md), [PHASE2_SPRINT1.md](PHASE2_SPRINT1.md), and [PHASE2_SPRINT2.md](PHASE2_SPRINT2.md).
+
 Standalone map of TierWiseAI `0.3.0a1` at main `b761f3ffe664e04e807587026db842147bd57d72`
 (merge of pull request 5). Narrative, simulation tables, and the first-boot
 command list live in [REPORT.md](REPORT.md). This page does not repeat them.

@@ -3,10 +3,14 @@
 ## Unreleased
 
 - `ROADMAP.md` records the 12 Dec 2026 Qwen4 low-RAM ecosystem note as an upstream report. The next sprint is a like-for-like bench on the 6 GB RTX 3060 (`UD-Q4_K_M`, `UD-Q2_K_XL`, `GSQ-RCO IQ3_XXS`, with and without MTP), a profile-seeded `--moe-cache-seed` check, a context-length axis (2K / 32K / 64K / 100K, F16 / `q8_0` / `q4_0` KV), per-request hit and PCIe telemetry, KL divergence and top-1 agreement on `tierwise quality-gate`, and an MTP versus expert-cache VRAM sweep. `--learn` and the shareable routing profile stay planned and move ahead of NVMe prefix snapshots. Direct I/O versus `mmap`, Swift-Qwen4 stacking, and DFlash2 stay behind that. Pruned models, lossy KV-quant streaming, and engine rewrites are listed as skip. Phase 2 now points at the 11 Dec 0042 run and the two sprint notes. No new benchmark numbers.
+- `.github/ISSUE_TEMPLATE/benchmark-submission.yml` is the community benchmark submission form (pull request 63). It asks for the GPU, VRAM, system RAM, OS, `tierwise --version`, the llama.cpp build, the model and quant, the commands that were run, pasted `tierwise spec-ab` and `tierwise quality-gate` JSON, and a confirmation that the paste may be added under the MIT license to the public [`ezaihelp/tierwise-qwen4-profiles`](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles) dataset. No measurements were added.
+- README, INDEX, ROADMAP, `docs/PROJECT_STATUS.md`, `patches/llama.cpp/README.md`, and the Phase 2 sprint notes link the public Hugging Face org [ezaihelp](https://huggingface.co/ezaihelp), the planner Space [ezaihelp/tierwise-planner](https://huggingface.co/spaces/ezaihelp/tierwise-planner), and the dataset [ezaihelp/tierwise-qwen4-profiles](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles). The six Sprint 1 and Sprint 2 JSON receipts (`quality-gate-q2kxl.json`, `spec-ab.json`, `spec-ab-q2kxl.json`, `spec-ab-coding.json`, `spec-ab-writing.json`, `spec-ab-math.json`) are in that dataset's `results/` directory and are listed in its `MANIFEST.sha256`. They are not committed in git. The [`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) release is unchanged: tag commit `e7141d3` contains patches `0001` through `0004` and not `0005`. No new benchmark numbers.
 
 ## 0.4.0a1
 
 Phase 2 on the RTX 3060 Laptop (6 GB VRAM, 32 GB RAM, Windows 11, llama.cpp `b13104`).
+Published as the GitHub pre-release [Alpha (0.4.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.4.0a1).
+Patched llama.cpp binaries stay on [llama-patched-b13104](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) (tag commit `e7141d3`; patches `0001`–`0004` in that commit, not `0005`).
 Measured on Qwen4-35B-A3B `UD-Q4_K_M` unless stated. Defaults are unchanged; the new
 commands and presets are opt-in.
 

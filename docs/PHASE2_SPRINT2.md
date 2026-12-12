@@ -76,14 +76,14 @@ The Q4_K_M profile is reused for the new quant's repack; a fresh heatmap on the 
 ## 4. How to read the gate
 
 - ΔNLL = candidate NLL minus baseline NLL, in nats per token. Positive is worse. Verdict: fail above `--max-delta-nll` (default 0.05), warn above half of that. Overall is downgraded to warn when any single domain fails.
-- Each domain is scored in its own llama-perplexity run. The second half of every `--ctx` window (default 512) is scored, about 255 tokens per chunk. The built-in corpus (`src/tierwiseai/data/qg_corpus_*.txt`, rebuilt by `scripts/make_quality_corpus.py`) gives about 1,000 to 1,300 scored tokens per domain. Read ΔNLL with its paired standard error; wide ones are marked noisy. For a firmer number pass WikiText-2 with `--eval-file wiki.test.raw`.
+- Each domain is scored in its own llama-perplexity run. The second half of every `--ctx` window (default 512) is scored, about 255 tokens per chunk. The built-in corpus (`src/tierwiseai/data/qg_corpus_*.txt`, rebuilt by `scripts/make_quality_corpus.py`) was expected to give about 1,000 to 1,300 scored tokens per domain. The measured run in section 5 scored 1,020 (writing) to 1,785 (math). Read ΔNLL with its paired standard error; wide ones are marked noisy. For a firmer number pass WikiText-2 with `--eval-file wiki.test.raw`.
 - The corpus is a smoke test, not a benchmark: coding is this repo's Python, math and reasoning are seeded worked solutions with computed answers, writing is repo prose, agentic is seeded tool-call transcripts.
 - Not implemented: KL divergence and top-1 agreement (`--kl-divergence` needs a saved logits file for the baseline).
 - Run time per model has not been measured.
 
 ## 5. Measured results (RTX 3060 6 GB laptop, 11 Dec 2026)
 
-Stu ran the section 3 commands on the RTX 3060 Laptop 6 GB VRAM, 32 GB RAM, Windows 11, llama.cpp b13104 with CUDA 13.5. Two result files: `quality-gate-q2kxl.json` (`tierwise quality-gate`) and `spec-ab-q2kxl.json` (`tierwise spec-ab`). The raw JSONs are not in this repository; the numbers below come from those files as reported by Stu.
+The section 3 commands were run on the RTX 3060 Laptop 6 GB VRAM, 32 GB RAM, Windows 11, llama.cpp b13104 with CUDA 13.5. Two result files back the tables below: `quality-gate-q2kxl.json` (`tierwise quality-gate`) and `spec-ab-q2kxl.json` (`tierwise spec-ab`). Those files, together with the four Sprint 1 `spec-ab` receipts, are not committed in git. They are published under `results/` on [`ezaihelp/tierwise-qwen4-profiles`](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles), and that dataset's `MANIFEST.sha256` lists their hashes. The numbers below are the figures in those files.
 
 ### 5.1 Quality gate: UD-Q4_K_M baseline vs UD-Q2_K_XL candidate
 
