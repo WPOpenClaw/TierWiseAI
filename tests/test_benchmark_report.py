@@ -211,3 +211,69 @@ def test_power_panel_is_the_telemetry_log():
         assert row["gen"] == source["gen_tokens_per_second"]
         assert row["tokPerWatt"] == source["gen_tokens_per_second"] / row["avgPowerW"]
     assert len(payload["telemetry"]["samples"]) == len(samples)
+
+
+RUN_1212 = ROOT / "benchmarks/runs/2026-12-12_rtx3060_head2head_strata"
+
+
+def _section_1212() -> str:
+    html = _html()
+    start = html.index('id="h2h-2026-12-12"')
+    end = html.index('id="qwen4-0042"')
+    return html[start:end]
+
+
+def test_2026_12_12_section_matches_committed_run_files():
+    section = _section_1212()
+    head = json.loads((RUN_1212 / "head2head-2026-12-12-q4km.json").read_text(encoding="utf-8"))
+    assert len(head["rows"]) == 5
+    for row in head["rows"]:
+        assert f"{row['gen_tok_s_mean']:.2f}" in section
+        assert f"{row['prompt_tok_s_mean']:.1f}" in section
+        assert f"{row['vram_used_mib_after_warmup']:,}" in section
+        assert f"{row['ready_s']:.1f}" in section
+    strata = json.loads((RUN_1212 / "strata-2026-12-12-qwen4.json").read_text(encoding="utf-8"))
+    for row in strata["rows"]:
+        assert f"{row['gen_tok_s_mean']:.2f}" in section
+        assert f"{row['prompt_tok_s_mean']:.1f}" in section
+        assert f"{row['ready_s']:.1f}" in section
+    tierwise = head["rows"][0]
+    assert tierwise["config"] == "tierwise-repack-b13104patched"
+    gain = tierwise["gen_tok_s_mean"] / strata["rows"][0]["gen_tok_s_mean"] - 1
+    assert f"+{gain * 100:.1f}%" in section
+    assert f"{strata['rows'][0]['ready_s'] / tierwise['ready_s']:.1f}x sooner" in _html()
+
+
+def test_2026_12_12_forced_kl_numbers_match_run_files():
+    section = _section_1212()
+    gate = json.loads(
+        (RUN_1212 / "quality-gate-2026-12-12-q2kxl-forced-kl.json").read_text(encoding="utf-8")
+    )
+    overall = gate["comparisons"][0]["overall"]
+    assert overall["kl_mode"] == "forced"
+    assert f"{overall['kl_divergence']:.4f}" in section
+    assert f"{overall['top1_agreement'] * 100:.1f}%" in section
+    assert f"{overall['delta_nll']:.4f}" in section
+    for domain in gate["comparisons"][0]["domains"]:
+        assert f"{domain['kl_divergence']:.4f}" in section
+        assert f"{domain['kl_divergence_max']:.4f}" in section
+    forced = json.loads(
+        (RUN_1212 / "forced-kl-2026-12-12-q4km-repack-vs-stock.json").read_text(encoding="utf-8")
+    )["result"]
+    assert f"{forced['overall']['kl_divergence']:.4f}" in section
+    assert f"{forced['overall']['top1_agreement'] * 100:.1f}%" in section
+    for domain in forced["domains"].values():
+        assert f"{domain['kl_divergence']:.4f}" in section
+    floor = json.loads(
+        (RUN_1212 / "greedy-logit-check-2026-12-12-q4km-stock-cmoe-repeat-floor.json").read_text(
+            encoding="utf-8"
+        )
+    )["overall"]
+    assert floor["kl_divergence"] == 0 and floor["top1_agreement"] == 1
+
+
+def test_2026_12_12_section_does_not_claim_bit_exact_outputs():
+    section = _section_1212()
+    assert "not claimed to be bit-exact" in section
+    assert "numerically equivalent" in section
+    assert "lossless on weights" in section
