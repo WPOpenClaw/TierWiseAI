@@ -1,0 +1,14 @@
+User: Our Android app (Kotlin 1.9, coroutines 1.8) occasionally crashes with JobCancellationException and also drops results when the user rotates the screen. Review the ViewModel and fix it.
+
+class SearchViewModel(private val repo: Repo) : ViewModel() {
+    val results = MutableLiveData<List<Item>>()
+    fun search(q: String) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try { results.postValue(repo.query(q)) }
+            catch (e: Exception) { Log.e("search", "failed", e) }
+        }
+    }
+}
+FATAL EXCEPTION: DefaultDispatcher-worker-2  kotlinx.coroutines.JobCancellationException: StandaloneCoroutine was cancelled
+
+Replace GlobalScope with viewModelScope, rethrow CancellationException, debounce input with a MutableStateFlow and flatMapLatest, expose StateFlow with stateIn(WhileSubscribed(5000)), and write a runTest unit test with a StandardTestDispatcher and Turbine.

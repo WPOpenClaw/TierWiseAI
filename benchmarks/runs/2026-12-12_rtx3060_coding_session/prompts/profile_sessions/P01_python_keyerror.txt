@@ -1,0 +1,18 @@
+User: My nightly ETL job crashed after the schema change. Here is the traceback and the function. Find the bug and give me a minimal fix plus a regression test.
+
+Traceback (most recent call last):
+  File "etl/run.py", line 88, in main
+    out = build_report(orders, customers)
+  File "etl/report.py", line 41, in build_report
+    merged = orders.merge(customers, on="customer_id", how="left")
+  File "pandas/core/frame.py", line 10090, in merge
+    return merge(self, right, how=how, on=on)
+KeyError: 'customer_id'
+
+def build_report(orders, customers):
+    customers = customers.rename(columns={"cust_id": "customer_id"})
+    merged = orders.merge(customers, on="customer_id", how="left")
+    totals = merged.groupby("region")["amount"].sum().reset_index()
+    return totals.sort_values("amount", ascending=False)
+
+The upstream export now emits "CustomerID" in orders but customers still uses "cust_id". Normalise column names once at the boundary, validate required columns with a clear error, and keep the function pure.

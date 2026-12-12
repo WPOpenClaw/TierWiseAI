@@ -1,0 +1,12 @@
+User: Spring Boot 3.2 app returns HTTP 500 on GET /api/invoices/42. Stack trace and entity mappings are below. Diagnose it and suggest the safest fix.
+
+java.lang.NullPointerException: Cannot invoke "com.acme.Customer.getName()" because the return value of "com.acme.Invoice.getCustomer()" is null
+    at com.acme.web.InvoiceMapper.toDto(InvoiceMapper.java:34)
+    at com.acme.web.InvoiceController.get(InvoiceController.java:58)
+Caused by: org.hibernate.LazyInitializationException: could not initialize proxy [com.acme.Customer#7] - no Session
+
+@Entity class Invoice { @ManyToOne(fetch = FetchType.LAZY) private Customer customer; }
+@Transactional(readOnly = true) public Invoice find(long id) { return repo.findById(id).orElseThrow(); }
+spring.jpa.open-in-view=false
+
+Compare a fetch join in a repository query, an EntityGraph, and mapping to a DTO projection inside the transaction. Show the corrected repository interface, mapper using a record, and a @DataJpaTest that fails before the fix.

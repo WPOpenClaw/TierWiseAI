@@ -1,0 +1,16 @@
+User: Add thorough pytest tests for this token bucket rate limiter. Use a fake clock, no sleeping, and parametrize the edge cases.
+
+class TokenBucket:
+    def __init__(self, capacity: int, refill_per_sec: float, clock=time.monotonic):
+        self.capacity, self.rate, self.clock = capacity, refill_per_sec, clock
+        self.tokens, self.last = float(capacity), clock()
+    def allow(self, cost: int = 1) -> bool:
+        now = self.clock()
+        self.tokens = min(self.capacity, self.tokens + (now - self.last) * self.rate)
+        self.last = now
+        if cost > self.tokens:
+            return False
+        self.tokens -= cost
+        return True
+
+Cover: burst up to capacity, refill after partial seconds, cost larger than capacity, zero rate, clock going backwards, and thread safety with a lock if you think one is needed. Show the fixture, the parametrized cases, and one hypothesis property test that tokens never exceed capacity.

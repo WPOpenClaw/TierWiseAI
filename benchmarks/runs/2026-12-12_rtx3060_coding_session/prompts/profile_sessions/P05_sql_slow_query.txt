@@ -1,0 +1,16 @@
+User: This Postgres 15 query takes 40 seconds on 80M rows. EXPLAIN ANALYZE output is attached. Help me speed it up and keep results identical.
+
+SELECT u.id, u.email, SUM(e.amount) AS spend,
+       RANK() OVER (PARTITION BY u.country ORDER BY SUM(e.amount) DESC) AS country_rank
+FROM users u
+JOIN events e ON e.user_id = u.id
+WHERE e.created_at >= now() - interval '30 days' AND e.kind IN ('purchase','refund')
+GROUP BY u.id, u.email, u.country;
+
+Seq Scan on events e  (cost=0.00..2845120.00 rows=9100000) (actual time=0.04..31220.5 rows=9040113 loops=1)
+  Filter: ((created_at >= (now() - '30 days'::interval)) AND (kind = ANY ('{purchase,refund}')))
+  Rows Removed by Filter: 71322004
+Hash Join (actual time=1210.1..36422.8 rows=9040113)
+Sort Method: external merge  Disk: 612344kB
+
+Suggest a composite or partial index, whether to pre-aggregate in a CTE before joining users, a BRIN option for created_at, and the exact CREATE INDEX CONCURRENTLY statements. Explain how to confirm the plan changed and how to keep refund amounts negative.

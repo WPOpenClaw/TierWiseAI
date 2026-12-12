@@ -1,0 +1,19 @@
+User: GitHub Actions has started failing on main after this change. Review the workflow diff and the Dockerfile, then fix the pipeline and make the build faster and reproducible.
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+-      - uses: actions/cache@v3
+-        with: { path: ~/.npm, key: npm-${{ hashFiles('package-lock.json') }} }
++      - run: npm install
++      - run: ./scripts/deploy.sh ${{ github.event.head_commit.message }}
+
+FROM node:latest
+COPY . /app
+RUN cd /app && npm install && npm run build
+CMD node /app/dist/server.js
+
+#!/bin/bash
+cd $1
+rm -rf $2/*
+for f in $(ls *.tgz); do tar xf $f -C $2; done
+
+List the shell injection risk, quoting bugs (set -euo pipefail, "$var", find -print0), pin the base image by digest, use npm ci with a BuildKit cache mount, a multi-stage build running as a non-root user, and restore caching. Give the full corrected files.

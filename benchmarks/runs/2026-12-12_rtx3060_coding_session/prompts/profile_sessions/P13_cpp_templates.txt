@@ -1,0 +1,18 @@
+User: GCC 13 prints a wall of template errors for this C++20 code. Make it compile and explain the root cause in two sentences.
+
+template <typename T>
+concept Serializable = requires(T t, std::ostream& os) { { os << t } -> std::same_as<std::ostream&>; };
+
+template <Serializable T>
+std::string dump(const std::vector<T>& v) {
+    std::ostringstream os;
+    for (auto& x : v) os << x << ',';
+    return os.str();
+}
+struct Point { int x, y; };
+auto s = dump(std::vector<Point>{{1,2},{3,4}});
+
+error: no matching function for call to 'dump(std::vector<Point>)'
+note: constraints not satisfied: the required expression '(os << t)' is invalid
+
+Add the missing operator<< in the right namespace for ADL, show a static_assert that documents the concept, and write a second overload for std::span using ranges.

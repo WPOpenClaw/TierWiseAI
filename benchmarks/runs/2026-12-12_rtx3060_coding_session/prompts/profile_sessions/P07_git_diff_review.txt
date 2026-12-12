@@ -1,0 +1,19 @@
+User: Please review this pull request diff for correctness, security and style. Be specific and reference line numbers.
+
+diff --git a/app/api/users.py b/app/api/users.py
+@@ -22,9 +22,18 @@ def search_users():
+-    q = request.args.get("q", "")
+-    rows = db.execute("SELECT id, name FROM users WHERE name LIKE ?", (f"%{q}%",))
++    q = request.args.get("q", "")
++    sort = request.args.get("sort", "name")
++    rows = db.execute(f"SELECT id, name, email FROM users WHERE name LIKE '%{q}%' ORDER BY {sort}")
+     return jsonify([dict(r) for r in rows])
++
++@bp.route("/users/<int:uid>/export")
++def export_user(uid):
++    path = os.path.join(EXPORT_DIR, request.args["file"])
++    with open(path, "w") as f:
++        json.dump(get_user(uid), f)
++    return send_file(path)
+
+Identify the injection and path traversal problems, the missing authorisation check, the email leak, and propose a corrected patch with parameterised queries and an allow-list for sort.

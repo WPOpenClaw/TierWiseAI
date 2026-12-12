@@ -1,0 +1,22 @@
+User: Our Go 1.22 API gateway leaks goroutines after upstream timeouts. pprof goroutine profile and the handler are below. Find the leak and the data race, then give a corrected version and a test.
+
+goroutine profile: total 18342
+17981 @ 0x43a1f6 0x4065cf 0x4061ce 0x7b2f45 0x470a21
+#	0x7b2f44	gateway/proxy.(*Client).fetch.func1+0x84	proxy/client.go:96
+
+func (c *Client) fetch(ctx context.Context, url string) ([]byte, error) {
+    ch := make(chan result)
+    go func() {
+        body, err := c.http.Get(url)
+        ch <- result{body, err}
+    }()
+    select {
+    case r := <-ch:
+        return r.body, r.err
+    case <-time.After(2 * time.Second):
+        return nil, errors.New("timeout")
+    }
+}
+// go test -race also reports: WARNING: DATA RACE Write at 0x00c0001b4120 by goroutine 12: gateway/proxy.(*Client).hits++
+
+Use a buffered channel or context cancellation with http.NewRequestWithContext, atomic.Int64 for hits, errgroup for fan-out, and write a goleak test.

@@ -1,0 +1,7 @@
+User: Our billing package has grown messy. Plan and execute a refactor across these files without changing behaviour:
+- billing/invoice.py: 600-line Invoice class mixing totals, tax rules, PDF rendering and email sending.
+- billing/tax.py: global dict TAX_RATES mutated at import time.
+- billing/mailer.py: imports Invoice (circular import) to build subject lines.
+- tests/: 40 tests that patch billing.invoice.smtplib.
+
+Propose the target module layout, extract a frozen dataclass LineItem, a TaxPolicy protocol with injected rates, an InvoiceRenderer and an InvoiceNotifier that depends on an abstract Transport. Order the steps as small commits that each keep the test suite green, list the exact mocks that must be re-pointed, and give the code for the first two commits.

@@ -1,0 +1,19 @@
+User: Production service segfaults under load. Core dump backtrace and the suspicious function are below. What is wrong and how do we fix it without a global lock?
+
+#0  0x00007f3a1c2b4e10 in std::_Hashtable<...>::_M_find_before_node () from libstdc++.so.6
+#1  0x000055d2a8f1b2c4 in Cache::get(std::string const&) at src/cache.cpp:73
+#2  0x000055d2a8f1c9a8 in Worker::handle(Request const&) at src/worker.cpp:152
+#3  0x00007f3a1bd9f6db in start_thread () from libpthread.so.0
+
+std::optional<Value> Cache::get(const std::string& key) {
+    auto it = map_.find(key);
+    if (it == map_.end()) return std::nullopt;
+    touch(it);
+    return it->second.value;
+}
+void Cache::evict() {
+    for (auto it = map_.begin(); it != map_.end(); ++it)
+        if (it->second.expired()) map_.erase(it);
+}
+
+Two bugs please: the erase inside the range loop invalidates the iterator, and get and evict race on unordered_map from different threads. Propose a sharded std::shared_mutex design, show the corrected C++17 code, and a ThreadSanitizer command line to verify.

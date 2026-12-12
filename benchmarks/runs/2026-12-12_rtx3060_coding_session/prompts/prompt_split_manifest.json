@@ -1,0 +1,77 @@
+{
+ "schema": "coding_session_study.prompt_split/1",
+ "profile": {
+  "file": "coding_profile_prompts.txt",
+  "sessions": [
+   "P01_python_keyerror.txt",
+   "P02_ts_react_stale_closure.txt",
+   "P03_rust_borrowck.txt",
+   "P04_cpp_segfault.txt",
+   "P05_sql_slow_query.txt",
+   "P06_powershell_logs.txt",
+   "P07_git_diff_review.txt",
+   "P08_pytest_ratelimiter.txt",
+   "P09_agentic_tool_turn.txt",
+   "P10_python_refactor_multi.txt",
+   "P11_ts_express_zod.txt",
+   "P12_rust_tokio_channel.txt",
+   "P13_cpp_templates.txt",
+   "P14_django_n_plus_one.txt",
+   "P15_ts_generics.txt",
+   "P16_alembic_migration.txt",
+   "P17_rust_trait_serde.txt"
+  ],
+  "chars": 14975,
+  "sha256": "45a06ac6b331ad8096492794aa7ce683afbd0f2f4b6772476d0c4a1d5825a4fd"
+ },
+ "eval": {
+  "file": "coding_eval_prompts.txt",
+  "sessions": [
+   "E1_go_goroutine_leak.txt",
+   "E2_java_spring_npe.txt",
+   "E3_csharp_async_deadlock.txt",
+   "E4_ci_bash_docker.txt",
+   "E5_node_stream_jest.txt",
+   "E6_agentic_go_turn.txt",
+   "E7_kotlin_coroutines.txt",
+   "E8_terraform_review.txt",
+   "E9_python_asyncio_taskgroup.txt"
+  ],
+  "chars": 8154,
+  "sha256": "699d9658b8303fb60476e39005b926a0103898a37cb6d699189917209e5bbe06",
+  "per_session_sha256": {
+   "E1_go_goroutine_leak.txt": "92b4d5496faa567918170a3a59131c33802afbcd995708b534494a8abb03fa76",
+   "E2_java_spring_npe.txt": "b591a231bc400afcf3dd52f59500184fae8af76645596ed418c25a11eed928df",
+   "E3_csharp_async_deadlock.txt": "c6234d45c0179188c00fd0c280c888d069ec21df69f0991c6a8039c98a86671a",
+   "E4_ci_bash_docker.txt": "560ab5db5f08662423d1da584dffe7e64cb224d1374c808749a8b09bcf7f3461",
+   "E5_node_stream_jest.txt": "1bee26e4b754b81e0f4198b59e65d793c1c41dec1ea5c20043dabbaa6fb66635",
+   "E6_agentic_go_turn.txt": "8335b47d56c48cf57db155e16162f63f3bdc502a24fc8854bd3f81ec5dd51a15",
+   "E7_kotlin_coroutines.txt": "c7c1d33fd831f3e3eac259da207e1d1b67e22842b9b0fdf0abdbaabcb91901dc",
+   "E8_terraform_review.txt": "a6fa54c041d3f9b9c1159869921afb68799e0b28aba090cb99e198d8f8194d7c",
+   "E9_python_asyncio_taskgroup.txt": "dcb0a0ed52a061c454fbd1eda52e75a50cb33a7f9ca7d904c7d0eb8f496b815f"
+  }
+ },
+ "leak_check": {
+  "shared_8gram_shingles_profile_vs_eval": 0,
+  "shared_nontrivial_lines_profile_vs_eval": 0,
+  "shared_session_files": [],
+  "shared_8gram_with_repo_prompts": {
+   "agentic.txt": {
+    "vs_profile": 0,
+    "vs_eval": 0
+   },
+   "coding.txt": {
+    "vs_profile": 0,
+    "vs_eval": 0
+   },
+   "code.txt": {
+    "vs_profile": 0,
+    "vs_eval": 0
+   },
+   "agentic_tools.txt": {
+    "vs_profile": 0,
+    "vs_eval": 0
+   }
+  }
+ }
+}

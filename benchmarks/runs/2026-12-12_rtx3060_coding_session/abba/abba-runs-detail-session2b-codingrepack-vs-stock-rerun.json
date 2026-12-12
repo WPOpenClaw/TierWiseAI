@@ -1,0 +1,508 @@
+{
+ "schema": "tierwise.abba_runs_detail/1",
+ "tag": "session2b-codingrepack-vs-stock-rerun",
+ "config_a": "coding-repack",
+ "config_b": "stock-q4km-fit-on",
+ "ctx": 4096,
+ "n_predict": 256,
+ "eval_sessions": [
+  "E1_go_goroutine_leak",
+  "E2_java_spring_npe",
+  "E3_csharp_async_deadlock",
+  "E4_ci_bash_docker",
+  "E5_node_stream_jest",
+  "E6_agentic_go_turn",
+  "E7_kotlin_coroutines",
+  "E8_terraform_review",
+  "E9_python_asyncio_taskgroup"
+ ],
+ "sampling": "temperature 0, seed 0, ignore_eos, cache_prompt false, one 8-token warm-up excluded",
+ "session_wall_time_s": 470.74547934532166,
+ "server": "E:\\TierWise\\llama\\bin\\llama-server.exe",
+ "runs": [
+  {
+   "run_index": 0,
+   "label": "A",
+   "config_name": "coding-repack",
+   "state": "cold",
+   "argv": [
+    "E:\\TierWise\\llama\\bin\\llama-server.exe",
+    "-m",
+    "E:\\TierWise\\results\\repack-2026-12-12-q4km-coding.gguf",
+    "--ple",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "-c",
+    "4096",
+    "--parallel",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "60327",
+    "-ngl",
+    "99",
+    "--fit",
+    "off",
+    "-ot",
+    "\\.weight\\.cold$=CPU"
+   ],
+   "samples": [
+    {
+     "prompt": "E1_go_goroutine_leak",
+     "prompt_n": 328,
+     "prompt_tok_s": 78.48934806221047,
+     "gen_n": 256,
+     "gen_tok_s": 27.485002619697994,
+     "wall_s": 13.494369506835938,
+     "text_sha256": "5a7f98a4f405c814afa674067c2de36ee1b582c34658d328afe6139f674c291a"
+    },
+    {
+     "prompt": "E2_java_spring_npe",
+     "prompt_n": 234,
+     "prompt_tok_s": 107.80325077477826,
+     "gen_n": 256,
+     "gen_tok_s": 29.13152081961248,
+     "wall_s": 10.953555822372437,
+     "text_sha256": "c293447309b9183b0c31e2ba52d0b303cdf0ea30419b264b5a114885dce3c1f5"
+    },
+    {
+     "prompt": "E3_csharp_async_deadlock",
+     "prompt_n": 181,
+     "prompt_tok_s": 99.14711569537185,
+     "gen_n": 256,
+     "gen_tok_s": 29.60857120530456,
+     "wall_s": 10.484045267105103,
+     "text_sha256": "4e823a6604b52d37c7afc840edf2d96361d0e56af8a2f6e12bcd45c14080d16d"
+    },
+    {
+     "prompt": "E4_ci_bash_docker",
+     "prompt_n": 248,
+     "prompt_tok_s": 115.00105263060271,
+     "gen_n": 256,
+     "gen_tok_s": 29.365085397123053,
+     "wall_s": 10.86746096611023,
+     "text_sha256": "97252c8536716535751602fdc6c57e80b8e63ea221407c0521309ab2b7dd71e8"
+    },
+    {
+     "prompt": "E5_node_stream_jest",
+     "prompt_n": 205,
+     "prompt_tok_s": 102.43679649656163,
+     "gen_n": 256,
+     "gen_tok_s": 30.13123037038963,
+     "wall_s": 10.494059801101685,
+     "text_sha256": "f292eeae09a0b42d7ac30153ded25ee68392c8de578e0cb7967d8fc0c5594326"
+    },
+    {
+     "prompt": "E6_agentic_go_turn",
+     "prompt_n": 268,
+     "prompt_tok_s": 126.6470615755178,
+     "gen_n": 256,
+     "gen_tok_s": 28.361152472669858,
+     "wall_s": 11.138551712036133,
+     "text_sha256": "e917043546af71ebf9ab0980715d838d1c6204c2b77439524c4da02627818b96"
+    },
+    {
+     "prompt": "E7_kotlin_coroutines",
+     "prompt_n": 207,
+     "prompt_tok_s": 103.7674086119931,
+     "gen_n": 256,
+     "gen_tok_s": 29.37989074367531,
+     "wall_s": 10.729913711547852,
+     "text_sha256": "a537279b84b549576d8d5faec2f70fcab749853972a990a8bfb62c27f491a4a1"
+    },
+    {
+     "prompt": "E8_terraform_review",
+     "prompt_n": 232,
+     "prompt_tok_s": 117.76799197959366,
+     "gen_n": 256,
+     "gen_tok_s": 29.160496743916063,
+     "wall_s": 10.78220820426941,
+     "text_sha256": "75d78dd97a1b3f6dc9a3c8c3ebef027ada1baac225e2dd7a9404b003515f8db9"
+    },
+    {
+     "prompt": "E9_python_asyncio_taskgroup",
+     "prompt_n": 202,
+     "prompt_tok_s": 105.96154330365012,
+     "gen_n": 256,
+     "gen_tok_s": 28.4719283534628,
+     "wall_s": 10.902048587799072,
+     "text_sha256": "def9abc42167b35b6c4d2553d803548da12186ea3d4d90c104fb4f33ffa0b756"
+    }
+   ],
+   "ready_s": 5.7,
+   "status": "ok",
+   "power_draw_w_mean": 78.74236559139784,
+   "power_draw_w_max": 90.3,
+   "vram_peak_mib": 5017.0,
+   "power_limit_w": null,
+   "enforced_power_limit_w": 95.0,
+   "sm_clock_mhz_mean": 1961.741935483871,
+   "temp_c_min": 53.0,
+   "temp_c_max": 81.0,
+   "gen_tokens_per_second": 29.010542080650193,
+   "prompt_tokens_per_second": 106.33572990336441,
+   "latency_s": 11.094023731019762
+  },
+  {
+   "run_index": 1,
+   "label": "B",
+   "config_name": "stock-q4km-fit-on",
+   "state": "cold",
+   "argv": [
+    "E:\\TierWise\\llama\\bin\\llama-server.exe",
+    "-m",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "--ple",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "-c",
+    "4096",
+    "--parallel",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "49669",
+    "--fit",
+    "on"
+   ],
+   "samples": [
+    {
+     "prompt": "E1_go_goroutine_leak",
+     "prompt_n": 328,
+     "prompt_tok_s": 69.75900390948173,
+     "gen_n": 256,
+     "gen_tok_s": 28.6527832133793,
+     "wall_s": 13.634276866912842,
+     "text_sha256": "08b357ef75e1c2a20d5e958333190d04ccbdd3cf7f54a4df4e19a6fa25f63301"
+    },
+    {
+     "prompt": "E2_java_spring_npe",
+     "prompt_n": 234,
+     "prompt_tok_s": 98.53855531529179,
+     "gen_n": 256,
+     "gen_tok_s": 29.971238189422223,
+     "wall_s": 10.928540706634521,
+     "text_sha256": "caca2a8b06a4a304ac851928e687c3418d1b929fe6dbe42263c6c605e23f6511"
+    },
+    {
+     "prompt": "E3_csharp_async_deadlock",
+     "prompt_n": 181,
+     "prompt_tok_s": 90.16907947831459,
+     "gen_n": 256,
+     "gen_tok_s": 30.185287951074738,
+     "wall_s": 10.490756273269653,
+     "text_sha256": "4d4c39fb47ea89cc1d560bacb63fa04cdf41e55e528c8ec8a294fca138babf8c"
+    },
+    {
+     "prompt": "E4_ci_bash_docker",
+     "prompt_n": 248,
+     "prompt_tok_s": 112.46140374505543,
+     "gen_n": 256,
+     "gen_tok_s": 30.075109933372424,
+     "wall_s": 10.724721431732178,
+     "text_sha256": "fea0343c36d6700b489e460942486f4e95833b549fdf37a8fea1291b6e540e4e"
+    },
+    {
+     "prompt": "E5_node_stream_jest",
+     "prompt_n": 205,
+     "prompt_tok_s": 96.41342074816814,
+     "gen_n": 256,
+     "gen_tok_s": 30.42271104294303,
+     "wall_s": 10.549610137939453,
+     "text_sha256": "41b9f9f4d110d89355cdac00d4ac5940e433f10bf5e3d10fd3a3ab3c0190cc7e"
+    },
+    {
+     "prompt": "E6_agentic_go_turn",
+     "prompt_n": 268,
+     "prompt_tok_s": 118.23428564874004,
+     "gen_n": 256,
+     "gen_tok_s": 30.499849474272303,
+     "wall_s": 10.663183450698853,
+     "text_sha256": "9fdfc2c4821b6320a755995bbcb34045eb728bc81ddab321a86105a3eff2fe24"
+    },
+    {
+     "prompt": "E7_kotlin_coroutines",
+     "prompt_n": 207,
+     "prompt_tok_s": 96.1490672843741,
+     "gen_n": 256,
+     "gen_tok_s": 30.411568703848207,
+     "wall_s": 10.589550018310547,
+     "text_sha256": "db5c8aa08838b0db1a50b9c47567b98826fed58bbbb424ab8c9e65f9942ea1e4"
+    },
+    {
+     "prompt": "E8_terraform_review",
+     "prompt_n": 232,
+     "prompt_tok_s": 110.90772716125457,
+     "gen_n": 256,
+     "gen_tok_s": 30.31911042065447,
+     "wall_s": 10.553537130355835,
+     "text_sha256": "b212021e3a0c83c746b66d2ed7b87b77f7a8c96c78ba64b1a9d6c5d17a880360"
+    },
+    {
+     "prompt": "E9_python_asyncio_taskgroup",
+     "prompt_n": 202,
+     "prompt_tok_s": 97.65658048231715,
+     "gen_n": 256,
+     "gen_tok_s": 30.17577209742207,
+     "wall_s": 10.575516939163208,
+     "text_sha256": "d25653c92739cdb7bbcb5569f634feae538bfd2be384b57b56e33c5408e4ca1d"
+    }
+   ],
+   "ready_s": 14.6,
+   "status": "ok",
+   "power_draw_w_mean": 71.23728260869565,
+   "power_draw_w_max": 81.74,
+   "vram_peak_mib": 4247.0,
+   "power_limit_w": null,
+   "enforced_power_limit_w": 95.0,
+   "sm_clock_mhz_mean": 1930.6521739130435,
+   "temp_c_min": 65.0,
+   "temp_c_max": 80.0,
+   "gen_tokens_per_second": 30.079270114043197,
+   "prompt_tokens_per_second": 98.92101375255528,
+   "latency_s": 10.967743661668566
+  },
+  {
+   "run_index": 2,
+   "label": "B",
+   "config_name": "stock-q4km-fit-on",
+   "state": "warm",
+   "argv": [
+    "E:\\TierWise\\llama\\bin\\llama-server.exe",
+    "-m",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "--ple",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "-c",
+    "4096",
+    "--parallel",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "63039",
+    "--fit",
+    "on"
+   ],
+   "samples": [
+    {
+     "prompt": "E1_go_goroutine_leak",
+     "prompt_n": 328,
+     "prompt_tok_s": 71.09260006229273,
+     "gen_n": 256,
+     "gen_tok_s": 29.662296499197605,
+     "wall_s": 13.232306480407715,
+     "text_sha256": "08b357ef75e1c2a20d5e958333190d04ccbdd3cf7f54a4df4e19a6fa25f63301"
+    },
+    {
+     "prompt": "E2_java_spring_npe",
+     "prompt_n": 234,
+     "prompt_tok_s": 99.99380380275582,
+     "gen_n": 256,
+     "gen_tok_s": 29.98527899185494,
+     "wall_s": 10.890546798706055,
+     "text_sha256": "caca2a8b06a4a304ac851928e687c3418d1b929fe6dbe42263c6c605e23f6511"
+    },
+    {
+     "prompt": "E3_csharp_async_deadlock",
+     "prompt_n": 181,
+     "prompt_tok_s": 90.21231293405332,
+     "gen_n": 256,
+     "gen_tok_s": 30.491742118781477,
+     "wall_s": 10.405038595199585,
+     "text_sha256": "4d4c39fb47ea89cc1d560bacb63fa04cdf41e55e528c8ec8a294fca138babf8c"
+    },
+    {
+     "prompt": "E4_ci_bash_docker",
+     "prompt_n": 248,
+     "prompt_tok_s": 113.74910158849703,
+     "gen_n": 256,
+     "gen_tok_s": 30.333576557070067,
+     "wall_s": 10.614322423934937,
+     "text_sha256": "fea0343c36d6700b489e460942486f4e95833b549fdf37a8fea1291b6e540e4e"
+    },
+    {
+     "prompt": "E5_node_stream_jest",
+     "prompt_n": 205,
+     "prompt_tok_s": 95.94377788219789,
+     "gen_n": 256,
+     "gen_tok_s": 30.729137355990307,
+     "wall_s": 10.48637080192566,
+     "text_sha256": "41b9f9f4d110d89355cdac00d4ac5940e433f10bf5e3d10fd3a3ab3c0190cc7e"
+    },
+    {
+     "prompt": "E6_agentic_go_turn",
+     "prompt_n": 268,
+     "prompt_tok_s": 118.08055649427638,
+     "gen_n": 256,
+     "gen_tok_s": 30.485596093826775,
+     "wall_s": 10.66740345954895,
+     "text_sha256": "9fdfc2c4821b6320a755995bbcb34045eb728bc81ddab321a86105a3eff2fe24"
+    },
+    {
+     "prompt": "E7_kotlin_coroutines",
+     "prompt_n": 207,
+     "prompt_tok_s": 96.41997747405743,
+     "gen_n": 256,
+     "gen_tok_s": 30.256274202053056,
+     "wall_s": 10.62389087677002,
+     "text_sha256": "db5c8aa08838b0db1a50b9c47567b98826fed58bbbb424ab8c9e65f9942ea1e4"
+    },
+    {
+     "prompt": "E8_terraform_review",
+     "prompt_n": 232,
+     "prompt_tok_s": 110.09259641525219,
+     "gen_n": 256,
+     "gen_tok_s": 30.52710250031335,
+     "wall_s": 10.496715545654297,
+     "text_sha256": "b212021e3a0c83c746b66d2ed7b87b77f7a8c96c78ba64b1a9d6c5d17a880360"
+    },
+    {
+     "prompt": "E9_python_asyncio_taskgroup",
+     "prompt_n": 202,
+     "prompt_tok_s": 99.31541198196197,
+     "gen_n": 256,
+     "gen_tok_s": 30.091794132949797,
+     "wall_s": 10.563668966293335,
+     "text_sha256": "d25653c92739cdb7bbcb5569f634feae538bfd2be384b57b56e33c5408e4ca1d"
+    }
+   ],
+   "ready_s": 9.5,
+   "status": "ok",
+   "power_draw_w_mean": 72.15516483516484,
+   "power_draw_w_max": 81.58,
+   "vram_peak_mib": 4247.0,
+   "power_limit_w": null,
+   "enforced_power_limit_w": 95.0,
+   "sm_clock_mhz_mean": 1940.8351648351647,
+   "temp_c_min": 68.0,
+   "temp_c_max": 79.0,
+   "gen_tokens_per_second": 30.28475538355971,
+   "prompt_tokens_per_second": 99.43334873726053,
+   "latency_s": 10.886695994271172
+  },
+  {
+   "run_index": 3,
+   "label": "A",
+   "config_name": "coding-repack",
+   "state": "warm",
+   "argv": [
+    "E:\\TierWise\\llama\\bin\\llama-server.exe",
+    "-m",
+    "E:\\TierWise\\results\\repack-2026-12-12-q4km-coding.gguf",
+    "--ple",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "-c",
+    "4096",
+    "--parallel",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "63128",
+    "-ngl",
+    "99",
+    "--fit",
+    "off",
+    "-ot",
+    "\\.weight\\.cold$=CPU"
+   ],
+   "samples": [
+    {
+     "prompt": "E1_go_goroutine_leak",
+     "prompt_n": 328,
+     "prompt_tok_s": 75.28404233074805,
+     "gen_n": 256,
+     "gen_tok_s": 26.791812800245598,
+     "wall_s": 13.907017230987549,
+     "text_sha256": "5a7f98a4f405c814afa674067c2de36ee1b582c34658d328afe6139f674c291a"
+    },
+    {
+     "prompt": "E2_java_spring_npe",
+     "prompt_n": 234,
+     "prompt_tok_s": 104.14052027535821,
+     "gen_n": 256,
+     "gen_tok_s": 28.77082895189337,
+     "wall_s": 11.162274837493896,
+     "text_sha256": "c293447309b9183b0c31e2ba52d0b303cdf0ea30419b264b5a114885dce3c1f5"
+    },
+    {
+     "prompt": "E3_csharp_async_deadlock",
+     "prompt_n": 181,
+     "prompt_tok_s": 98.15426596877718,
+     "gen_n": 256,
+     "gen_tok_s": 29.151979213609923,
+     "wall_s": 10.645099878311157,
+     "text_sha256": "4e823a6604b52d37c7afc840edf2d96361d0e56af8a2f6e12bcd45c14080d16d"
+    },
+    {
+     "prompt": "E4_ci_bash_docker",
+     "prompt_n": 248,
+     "prompt_tok_s": 120.40816425615671,
+     "gen_n": 256,
+     "gen_tok_s": 29.450104189849,
+     "wall_s": 10.780462265014648,
+     "text_sha256": "97252c8536716535751602fdc6c57e80b8e63ea221407c0521309ab2b7dd71e8"
+    },
+    {
+     "prompt": "E5_node_stream_jest",
+     "prompt_n": 205,
+     "prompt_tok_s": 101.50549986507195,
+     "gen_n": 256,
+     "gen_tok_s": 28.891877530163683,
+     "wall_s": 10.898304462432861,
+     "text_sha256": "f292eeae09a0b42d7ac30153ded25ee68392c8de578e0cb7967d8fc0c5594326"
+    },
+    {
+     "prompt": "E6_agentic_go_turn",
+     "prompt_n": 268,
+     "prompt_tok_s": 125.96370459255205,
+     "gen_n": 256,
+     "gen_tok_s": 28.53841035010922,
+     "wall_s": 11.099799633026123,
+     "text_sha256": "e917043546af71ebf9ab0980715d838d1c6204c2b77439524c4da02627818b96"
+    },
+    {
+     "prompt": "E7_kotlin_coroutines",
+     "prompt_n": 207,
+     "prompt_tok_s": 102.71433802842061,
+     "gen_n": 256,
+     "gen_tok_s": 29.01484695407826,
+     "wall_s": 10.839763402938843,
+     "text_sha256": "a537279b84b549576d8d5faec2f70fcab749853972a990a8bfb62c27f491a4a1"
+    },
+    {
+     "prompt": "E8_terraform_review",
+     "prompt_n": 232,
+     "prompt_tok_s": 117.31421246514076,
+     "gen_n": 256,
+     "gen_tok_s": 28.763257746875883,
+     "wall_s": 10.878507614135742,
+     "text_sha256": "75d78dd97a1b3f6dc9a3c8c3ebef027ada1baac225e2dd7a9404b003515f8db9"
+    },
+    {
+     "prompt": "E9_python_asyncio_taskgroup",
+     "prompt_n": 202,
+     "prompt_tok_s": 105.41411046146331,
+     "gen_n": 256,
+     "gen_tok_s": 28.460466236009587,
+     "wall_s": 10.9162118434906,
+     "text_sha256": "def9abc42167b35b6c4d2553d803548da12186ea3d4d90c104fb4f33ffa0b756"
+    }
+   ],
+   "ready_s": 9.9,
+   "status": "ok",
+   "power_draw_w_mean": 80.88372340425532,
+   "power_draw_w_max": 90.37,
+   "vram_peak_mib": 5017.0,
+   "power_limit_w": null,
+   "enforced_power_limit_w": 95.0,
+   "sm_clock_mhz_mean": 1945.5106382978724,
+   "temp_c_min": 68.0,
+   "temp_c_max": 84.0,
+   "gen_tokens_per_second": 28.64817599698161,
+   "prompt_tokens_per_second": 105.6554286937432,
+   "latency_s": 11.23638235198127
+  }
+ ]
+}

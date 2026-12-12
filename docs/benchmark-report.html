@@ -206,6 +206,31 @@
 </head>
 <body>
 <div class="wrap" id="qwen4-wrap">
+<section class="section" id="coding-session-2026-12-12" aria-labelledby="coding-session-heading">
+  <div class="section-head"><h2 id="coding-session-heading">Qwen4-35B-A3B UD-Q4_K_M: coding-session domain profiling (2026-12-12)</h2></div>
+  <p class="prose">RTX 3060 Laptop GPU (6 GB VRAM), 32 GB RAM, Windows 11. Run <span style="font-family:var(--mono)">benchmarks/runs/2026-12-12_rtx3060_coding_session</span>, main at e85510b. Model: <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf">UD-Q4_K_M shard 1</a> and <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf">shard 2 (PLE)</a> from <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF">unsloth/Qwen4-35B-A3B-GGUF</a>, local SHA-256 equal to the Hugging Face LFS SHA-256. Full reproducibility bundle with the .mct1 routing traces: <a href="https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles/tree/main/runs/2026-12-12_rtx3060_coding_session">ezaihelp/tierwise-qwen4-profiles</a>. Every number is copied from the committed JSON and CSV files.</p>
+  <div class="metrics">
+    <article class="metric"><div class="value">44.27%</div><div class="label">Coding repack, held-out coding hit rate</div><div class="detail">Out-of-sample, 95% CI [40.42%, 48.06%]; profile-derived 45.70%</div></article>
+    <article class="metric"><div class="value">30.19%</div><div class="label">General agentic repack, held-out coding hit rate</div><div class="detail">Out-of-sample, 95% CI [26.43%, 33.96%]; profile-derived 79.93%</div></article>
+    <article class="metric"><div class="value">-0.81 tok/s</div><div class="label">ABBA 1: agentic minus coding repack</div><div class="detail">-2.88%, about twice the -0.42 tok/s A/A floor</div></article>
+    <article class="metric"><div class="value">+1.35 tok/s</div><div class="label">ABBA 2b: stock minus coding repack</div><div class="detail">+4.69%: stock --fit on decodes faster; repack prefills 6.8 tok/s faster</div></article>
+  </div>
+  <h3>Capture method and prompt split</h3>
+  <p class="prose">LLAMA_MOE_CACHE_TRACE (MCT1) records decode-step routing only, not prompt prefill, so the older -n 16 profiles hold 17 decode tokens per layer. This run traces 160 decoded tokens per session: 17 profiling sessions (3,895 prompt tokens, 2,744 traced tokens per layer) and 9 disjoint held-out eval sessions (2,096 prompt tokens, 1,449 per layer), with 0 shared 8-word shingles.</p>
+  <div class="table-wrap"><table aria-label="Hot experts at 5,400 MiB, coding vs agentic repack">
+    <thead><tr><th>Repack</th><th class="num">Hot experts</th><th class="num">Per layer</th><th class="num">Profile-derived coverage</th><th class="num">Held-out coding hit rate</th></tr></thead>
+    <tbody><tr><td>Coding (this run)</td><td class="num">1,020</td><td class="num">14–42</td><td class="num">45.70%</td><td class="num">44.27%</td></tr><tr><td>General agentic</td><td class="num">1,019</td><td class="num">18–35</td><td class="num">79.93%</td><td class="num">30.19%</td></tr></tbody>
+  </table></div>
+  <p class="caption">335 shared hot experts, Jaccard 0.197. Coding minus agentic +14.07 points, session bootstrap 95% CI [+7.10, +21.56]; uniform placement 9.99%; a 160-token general agentic control profile reaches 33.05%. Profile-derived coverage is in-sample; the held-out hit rate is out-of-sample.</p>
+  <h3>ABBA speed sessions (9 held-out eval sessions, 256 tokens, ctx 4096)</h3>
+  <div class="table-wrap"><table aria-label="ABBA sessions, coding repack">
+    <thead><tr><th>Session</th><th class="num">A decode tok/s</th><th class="num">B decode tok/s</th><th class="num">Mean B−A decode</th><th class="num">Mean B−A latency</th><th class="num">GPU temp</th></tr></thead>
+    <tbody><tr><td>1: A coding repack vs B agentic repack</td><td class="num">28.05</td><td class="num">27.24</td><td class="num">-0.81 (-2.9%)</td><td class="num">+0.283 s</td><td class="num">44–84 °C</td></tr><tr><td>2b: A coding repack vs B stock UD-Q4_K_M --fit on</td><td class="num">28.83</td><td class="num">30.18</td><td class="num">+1.35 (+4.7%)</td><td class="num">-0.238 s</td><td class="num">47–84 °C</td></tr></tbody>
+  </table></div>
+  <p class="caption">Order A, B, B, A. Enforced power limit 95 W in every run and never above it; power.limit is [N/A] on this laptop. A first session 2 was disturbed in its last run and was rerun as 2b.</p>
+  <h3>Forced-token KL with topk_leftover_bucket, coding repack vs stock</h3>
+  <p class="prose">Mean KL 0.0168, 95% CI [0.0108, 0.0228], max 0.3449; top-1 92.03%, 95% CI [89.22%, 95.31%]; positions 426/214/0 (leftover/closed/intersection). The receipt is float-free tierwise.receipt.v1 and validates. The repack is lossless on weights (zero re-quantization) and its outputs are numerically equivalent within GPU/CPU placement noise; they are not claimed to be bit-exact.</p>
+</section>
 <section class="section" id="abba-kl-2026-12-12" style="margin-top:0; padding-top:0; border-top:0" aria-labelledby="abba-kl-heading">
   <div class="section-head"><h2 id="abba-kl-heading">Qwen4-35B-A3B: ABBA global vs per-layer placement and live leftover-bucket forced-token KL (2026-12-12)</h2></div>
   <p class="prose">RTX 3060 Laptop GPU (6 GB VRAM), 32 GB RAM, Windows 11. Run <span style="font-family:var(--mono)">benchmarks/runs/2026-12-12_rtx3060_abba_leftover_kl</span>. ABBA sessions on main at bbef245 (PR #72); forced-token KL re-check on main at e85510b (PR #73). Each ABBA run: agentic and coding prompts, 2 repeats, 256 generated tokens, ctx 4096, temperature 0, one 8-token warm-up excluded. Every number is copied from the committed JSON, receipt and CSV files.</p>

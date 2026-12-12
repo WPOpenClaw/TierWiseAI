@@ -32,6 +32,10 @@ Hosted benchmark pages:
   the combined Qwen4-35B-A3B and Qwen3-30B-A3B 7-domain page, including the clean
   Qwen4 repacked re-run `2026-12-11_0042_rtx3060-laptop-6gb`, and the 2026-12-12 ABBA global vs per-layer sessions and live
   leftover-bucket forced-token KL run [`2026-12-12_rtx3060_abba_leftover_kl`](benchmarks/runs/2026-12-12_rtx3060_abba_leftover_kl/RESULTS.md).
+  The 2026-12-12 coding-session domain profiling study [`2026-12-12_rtx3060_coding_session`](benchmarks/runs/2026-12-12_rtx3060_coding_session/RESULTS.md)
+  (held-out coding hit rate 44.27% coding repack vs 30.19% general agentic repack; model [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF)
+  [UD-Q4_K_M shard 1](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf) and [shard 2](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf); reproducibility bundle with `.mct1` traces on
+  [Hugging Face](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles/tree/main/runs/2026-12-12_rtx3060_coding_session)) is on the same page.
 - [The interactive 5-domain report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/):
   the hosted page from the earlier bench.
 

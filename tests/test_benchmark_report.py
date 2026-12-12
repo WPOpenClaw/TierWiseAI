@@ -353,3 +353,52 @@ def test_2026_12_12_abba_section_framing():
     assert "numerically equivalent" in section
     assert "lossless on weight bytes" in section
     assert "RTX 3060 Laptop GPU (6 GB VRAM), 32 GB RAM, Windows 11" in section
+
+
+RUN_CODING = ROOT / "benchmarks/runs/2026-12-12_rtx3060_coding_session"
+
+
+def _section_coding() -> str:
+    html = _html()
+    start = html.index('id="coding-session-2026-12-12"')
+    end = html.index("</section>", start)
+    return html[start:end]
+
+
+def test_2026_12_12_coding_session_matches_committed_run_files():
+    section = _section_coding()
+    for name in (
+        "abba/abba-session1-codingrepack-vs-agenticrepack.json",
+        "abba/abba-session2b-codingrepack-vs-stock-rerun.json",
+    ):
+        session = json.loads((RUN_CODING / name).read_text(encoding="utf-8"))
+        assert session["schema"] == "tierwiseai.abba.v1"
+        assert session["order"] == ["A", "B", "B", "A"]
+        deltas = session["deltas"]
+        assert deltas["enforced_power_limit_w"] == 95.0
+        assert f"{deltas['gen_tok_s_mean']:+.2f}" in section
+        assert f"{deltas['latency_s_mean']:+.3f} s" in section
+        a = mean(run["gen_tokens_per_second"] for run in session["runs"] if run["config"] == "A")
+        b = mean(run["gen_tokens_per_second"] for run in session["runs"] if run["config"] == "B")
+        assert f"{a:.2f}" in section and f"{b:.2f}" in section
+    hit = json.loads((RUN_CODING / "analysis/expert_overlap_and_hitrate.json").read_text(encoding="utf-8"))
+    oos = hit["out_of_sample_on_coding_eval_prompts"]
+    assert f"{oos['coding_repack_hit_rate'] * 100:.2f}%" in section
+    assert f"{oos['agentic_repack_hit_rate'] * 100:.2f}%" in section
+    ins = hit["in_sample_profile_derived_coverage"]
+    assert f"{ins['coding_repack_on_coding_profile'] * 100:.2f}%" in section
+    assert f"{ins['agentic_repack_on_agentic_profile'] * 100:.2f}%" in section
+    assert hit["overlap"]["shared_hot_experts"] == 335
+    gate = json.loads(
+        (RUN_CODING / "kl/quality-gate-coding-repack-vs-stock-forced-kl.json").read_text(encoding="utf-8")
+    )["comparisons"][0]
+    overall = gate["overall"]
+    assert overall["kl_support"] == "topk_leftover_bucket"
+    assert overall["kl_intersection_positions"] == 0
+    bars = gate["error_bars"]["kl"]
+    assert f"{overall['kl_divergence']:.4f}" in section
+    assert f"[{bars['lo']:.4f}, {bars['hi']:.4f}]" in section
+    assert f"{overall['kl_leftover_positions']}/{overall['kl_closed_positions']}/0" in section
+    assert "not claimed to be bit-exact" in section
+    assert "huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" in section
+    assert "ezaihelp/tierwise-qwen4-profiles" in section

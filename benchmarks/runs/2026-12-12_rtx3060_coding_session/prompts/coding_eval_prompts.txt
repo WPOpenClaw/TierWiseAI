@@ -1,0 +1,139 @@
+User: Our Go 1.22 API gateway leaks goroutines after upstream timeouts. pprof goroutine profile and the handler are below. Find the leak and the data race, then give a corrected version and a test.
+
+goroutine profile: total 18342
+17981 @ 0x43a1f6 0x4065cf 0x4061ce 0x7b2f45 0x470a21
+#	0x7b2f44	gateway/proxy.(*Client).fetch.func1+0x84	proxy/client.go:96
+
+func (c *Client) fetch(ctx context.Context, url string) ([]byte, error) {
+    ch := make(chan result)
+    go func() {
+        body, err := c.http.Get(url)
+        ch <- result{body, err}
+    }()
+    select {
+    case r := <-ch:
+        return r.body, r.err
+    case <-time.After(2 * time.Second):
+        return nil, errors.New("timeout")
+    }
+}
+// go test -race also reports: WARNING: DATA RACE Write at 0x00c0001b4120 by goroutine 12: gateway/proxy.(*Client).hits++
+
+Use a buffered channel or context cancellation with http.NewRequestWithContext, atomic.Int64 for hits, errgroup for fan-out, and write a goleak test.
+
+User: Spring Boot 3.2 app returns HTTP 500 on GET /api/invoices/42. Stack trace and entity mappings are below. Diagnose it and suggest the safest fix.
+
+java.lang.NullPointerException: Cannot invoke "com.acme.Customer.getName()" because the return value of "com.acme.Invoice.getCustomer()" is null
+    at com.acme.web.InvoiceMapper.toDto(InvoiceMapper.java:34)
+    at com.acme.web.InvoiceController.get(InvoiceController.java:58)
+Caused by: org.hibernate.LazyInitializationException: could not initialize proxy [com.acme.Customer#7] - no Session
+
+@Entity class Invoice { @ManyToOne(fetch = FetchType.LAZY) private Customer customer; }
+@Transactional(readOnly = true) public Invoice find(long id) { return repo.findById(id).orElseThrow(); }
+spring.jpa.open-in-view=false
+
+Compare a fetch join in a repository query, an EntityGraph, and mapping to a DTO projection inside the transaction. Show the corrected repository interface, mapper using a record, and a @DataJpaTest that fails before the fix.
+
+User: Our ASP.NET Framework 4.8 endpoint hangs under load and sometimes times out. I think it is an async deadlock. Review this C# and give a safe migration path.
+
+public ActionResult Report(int id) {
+    var data = _service.LoadAsync(id).Result;
+    return View(data);
+}
+public async Task<ReportData> LoadAsync(int id) {
+    var rows = await _repo.QueryAsync(id);
+    return Map(rows);
+}
+// Thread dump shows many threads blocked in Task.Wait on the AspNetSynchronizationContext.
+
+Explain why .Result blocks the captured context, show the async controller action, where ConfigureAwait(false) is appropriate in library code, how to propagate CancellationToken from the request, and write an xUnit test with a custom SynchronizationContext that reproduces the deadlock before the fix and passes afterward.
+
+User: GitHub Actions has started failing on main after this change. Review the workflow diff and the Dockerfile, then fix the pipeline and make the build faster and reproducible.
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+-      - uses: actions/cache@v3
+-        with: { path: ~/.npm, key: npm-${{ hashFiles('package-lock.json') }} }
++      - run: npm install
++      - run: ./scripts/deploy.sh ${{ github.event.head_commit.message }}
+
+FROM node:latest
+COPY . /app
+RUN cd /app && npm install && npm run build
+CMD node /app/dist/server.js
+
+#!/bin/bash
+cd $1
+rm -rf $2/*
+for f in $(ls *.tgz); do tar xf $f -C $2; done
+
+List the shell injection risk, quoting bugs (set -euo pipefail, "$var", find -print0), pin the base image by digest, use npm ci with a BuildKit cache mount, a multi-stage build running as a non-root user, and restore caching. Give the full corrected files.
+
+User: A Node 20 export endpoint intermittently truncates CSV downloads and our Jest test is flaky. Explain the bug and rewrite the stream code.
+
+app.get("/export", (req, res) => {
+  const out = fs.createReadStream(tmpFile);
+  out.pipe(res);
+  out.on("end", () => fs.unlinkSync(tmpFile));
+  db.stream(query).on("data", row => out.push(toCsv(row)));
+});
+
+FAIL test/export.test.js
+  expect(received).toBe(expected)  Expected length: 1048576  Received length: 987136
+  at Object.<anonymous> (test/export.test.js:27:31)
+
+Use stream.pipeline with async iterators, handle backpressure and client aborts, set Content-Disposition and chunked transfer correctly, delete the temp file in a finally block, and make the Jest test deterministic with an in-memory Writable and fake timers.
+
+System: You are a coding agent. Tools: grep_repo(query), edit_file(path, old, new), run_linter(path), run_go_test(pkg). Respond with one JSON tool call, or a final answer starting with DONE.
+User: golangci-lint fails with errcheck and ineffassign on internal/billing. Fix the warnings without changing behaviour, and keep go test green.
+Assistant: {"tool":"run_linter","arguments":{"path":"internal/billing"}}
+Tool result: internal/billing/ledger.go:44:2: Error return value of tx.Rollback is not checked (errcheck)
+internal/billing/ledger.go:71:3: ineffectual assignment to total (ineffassign)
+internal/billing/export.go:19:15: Error return value of w.Write is not checked (errcheck)
+Assistant: {"tool":"grep_repo","arguments":{"query":"tx.Rollback"}}
+Tool result: internal/billing/ledger.go:44: defer tx.Rollback()
+internal/billing/ledger.go:97: _ = tx.Commit()
+User: Continue. Emit the edit_file calls for the three warnings in order, then the go test call, and explain why ignoring the Commit error at line 97 is a real bug.
+
+User: Our Android app (Kotlin 1.9, coroutines 1.8) occasionally crashes with JobCancellationException and also drops results when the user rotates the screen. Review the ViewModel and fix it.
+
+class SearchViewModel(private val repo: Repo) : ViewModel() {
+    val results = MutableLiveData<List<Item>>()
+    fun search(q: String) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try { results.postValue(repo.query(q)) }
+            catch (e: Exception) { Log.e("search", "failed", e) }
+        }
+    }
+}
+FATAL EXCEPTION: DefaultDispatcher-worker-2  kotlinx.coroutines.JobCancellationException: StandaloneCoroutine was cancelled
+
+Replace GlobalScope with viewModelScope, rethrow CancellationException, debounce input with a MutableStateFlow and flatMapLatest, expose StateFlow with stateIn(WhileSubscribed(5000)), and write a runTest unit test with a StandardTestDispatcher and Turbine.
+
+User: Review this Terraform module change for an AWS S3 bucket and IAM role. Point out security, drift and state problems and rewrite the HCL.
+
+resource "aws_s3_bucket" "logs" { bucket = "acme-logs" acl = "public-read" }
+resource "aws_iam_role_policy" "writer" {
+  role = aws_iam_role.app.id
+  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = "s3:*", Resource = "*" }] })
+}
+variable "env" { default = "prod" }
+terraform { backend "local" {} }
+
+Plan output says: Plan: 1 to add, 0 to change, 1 to destroy (aws_s3_bucket.logs must be replaced because bucket name changed).
+
+Give the least-privilege policy using aws_iam_policy_document, block public access, enable versioning, SSE-KMS and lifecycle rules, move state to an S3 backend with DynamoDB locking, avoid replacement with a moved block, and add terraform validate, tflint and checkov to CI.
+
+User: This Python 3.12 asyncio crawler sometimes hangs at shutdown and swallows exceptions. Rework it with structured concurrency.
+
+async def crawl(urls):
+    tasks = [asyncio.create_task(fetch(u)) for u in urls]
+    done = await asyncio.gather(*tasks, return_exceptions=True)
+    return [d for d in done if not isinstance(d, Exception)]
+async def fetch(u):
+    async with aiohttp.ClientSession() as s:
+        async with s.get(u) as r:
+            return await r.text()
+RuntimeWarning: coroutine 'fetch' was never awaited
+Task exception was never retrieved: aiohttp.client_exceptions.ServerDisconnectedError
+
+Use asyncio.TaskGroup with ExceptionGroup handling via except*, one shared ClientSession, asyncio.Semaphore for concurrency limits, asyncio.timeout per request, tenacity-style retry with jitter, graceful SIGINT handling, and a pytest-asyncio test using aioresponses that proves cancellation propagates.

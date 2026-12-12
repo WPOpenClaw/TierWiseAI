@@ -1,0 +1,12 @@
+User: TypeScript 5.4 gives me this error in an Express handler and I do not want to cast to any.
+
+error TS2345: Argument of type '{ body: unknown; }' is not assignable to parameter of type 'CreateOrderInput'.
+  Property 'items' is missing in type '{}' but required in type 'CreateOrderInput'.
+
+app.post("/orders", async (req, res) => {
+  const input: CreateOrderInput = req.body;
+  const order = await service.create(input);
+  res.status(201).json(order);
+});
+
+Design a small validate(schema) middleware using Zod that narrows req.body, infer CreateOrderInput from the schema with z.infer, return RFC 7807 problem+json on failure, and keep the handler fully typed using generics on Request. Include the schema for items (sku, qty positive int, optional note max 200 chars) and a supertest example.

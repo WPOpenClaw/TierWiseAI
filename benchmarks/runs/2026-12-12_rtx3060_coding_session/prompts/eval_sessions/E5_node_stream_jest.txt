@@ -1,0 +1,14 @@
+User: A Node 20 export endpoint intermittently truncates CSV downloads and our Jest test is flaky. Explain the bug and rewrite the stream code.
+
+app.get("/export", (req, res) => {
+  const out = fs.createReadStream(tmpFile);
+  out.pipe(res);
+  out.on("end", () => fs.unlinkSync(tmpFile));
+  db.stream(query).on("data", row => out.push(toCsv(row)));
+});
+
+FAIL test/export.test.js
+  expect(received).toBe(expected)  Expected length: 1048576  Received length: 987136
+  at Object.<anonymous> (test/export.test.js:27:31)
+
+Use stream.pipeline with async iterators, handle backpressure and client aborts, set Content-Disposition and chunked transfer correctly, delete the temp file in a finally block, and make the Jest test deterministic with an in-memory Writable and fake timers.

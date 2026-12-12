@@ -1,0 +1,37 @@
+{
+ "schema": "coding_session_study.model_provenance/1",
+ "verified_at": "2026-12-12 23:47 Europe/London",
+ "upstream_repo": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
+ "base_model": "Qwen/Qwen4-35B-A3B",
+ "license": "apache-2.0",
+ "files": [
+  {
+   "file": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "bytes": 23664328800,
+   "hf_lfs_sha256": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
+   "local_sha256": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
+   "match": true
+  },
+  {
+   "file": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+   "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+   "bytes": 11520258240,
+   "hf_lfs_sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+   "local_sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+   "match": true,
+   "note": "PLE shard; byte-identical to UD-Q2_K_XL shard 2 per HF LFS oid"
+  }
+ ],
+ "other_2026_12_12_files": [
+  {
+   "file": "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf",
+   "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf",
+   "bytes": 16161538144,
+   "hf_lfs_sha256": "f24fad17c2c44302e95b501338790ab60b71da283e91460c4222a420cf01d406",
+   "local_bytes_match": true,
+   "local_sha256": "not re-hashed in this pass"
+  }
+ ],
+ "method": "HF API tree listing (sizes + LFS sha256) vs local Get-FileHash SHA256 on E:\\TierWise\\models"
+}
