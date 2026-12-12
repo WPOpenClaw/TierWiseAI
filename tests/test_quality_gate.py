@@ -32,6 +32,12 @@ FAKE_PERPLEXITY = textwrap.dedent(
     ctx = int(opt("-c", "512"))
     out_type = int(opt("--ppl-output-type", "0"))
     cap = int(opt("--chunks", "-1"))
+    if "dims" in (model or ""):
+        sys.stderr.write(
+            "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; "
+            "expected 512, 2048, 256, got 512, 2048, 27, 1\\n"
+        )
+        sys.exit(1)
     if "crash" in model:
         sys.stderr.write("llama_model_load: error loading model\\n")
         sys.exit(3)
@@ -428,17 +434,26 @@ FAKE_KL_SERVER = textwrap.dedent(
             self._send({"status": "ok"})
         def do_POST(self):
             n = int(self.headers.get("Content-Length", "0"))
-            self.rfile.read(n)
+            raw = self.rfile.read(n)
+            doc = json.loads(raw.decode() or "{}")
+            path = self.path.split("?", 1)[0]
+            if path.endswith("/tokenize"):
+                pieces = ["The", " capital", " of", " France", " is", " Paris"]
+                self._send({"tokens": [{"id": i, "piece": p} for i, p in enumerate(pieces)]})
+                return
+            n_predict = int(doc.get("n_predict") or doc.get("max_tokens") or 1)
             top = {"B": -0.2, "A": -1.2, "C": -2.0} if shift else {"A": -0.1, "B": -2.0, "C": -3.0}
-            self._send({
-                "choices": [{
-                    "logprobs": {
-                        "tokens": ["A", "A", "A", "A"],
-                        "token_logprobs": [-0.1, -0.1, -0.1, -0.1],
-                        "top_logprobs": [dict(top) for _ in range(4)],
-                    }
-                }]
-            })
+            rows = []
+            for _ in range(max(n_predict, 0)):
+                rows.append({
+                    "token": "B" if shift else "A",
+                    "logprob": -0.2 if shift else -0.1,
+                    "top_logprobs": [{"token": tok, "logprob": lp} for tok, lp in top.items()],
+                })
+            if path.endswith("/v1/completions"):
+                self._send({"choices": [{"logprobs": {"content": rows}}]})
+            else:
+                self._send({"completion_probabilities": rows})
 
     HTTPServer(("127.0.0.1", port), H).serve_forever()
     """
@@ -477,8 +492,13 @@ def test_cli_kl_and_top1_fail_the_gate_and_the_receipt_has_no_floats(fake_runner
     assert cmp["overall"]["top1_agreement"] == 0.0
     assert cmp["overall"]["kl_divergence"] > 0
     assert cmp["overall"]["kl_support"] == "topk_intersection_renormalized"
+    assert cmp["kl_mode"] == "forced"
     assert cmp["verdict"] == "fail"
     assert "not the full-vocabulary KL" in cmp["kl_semantics"]
+    assert "not greedy-prefix" in cmp["kl_semantics"]
+    report = qg.format_comparison(cmp)
+    assert "KL mode: forced" in report
+    assert "Not greedy-prefix" in report
     body = receipt.read_text(encoding="utf-8")
     assert qg.corpus_text("math") not in body
     loaded = json.loads(body)
@@ -489,6 +509,9 @@ def test_cli_kl_and_top1_fail_the_gate_and_the_receipt_has_no_floats(fake_runner
     assert loaded["metrics"]["quality_gate_passed"] is False
     assert isinstance(loaded["metrics"]["kl_div_e6"], int) and loaded["metrics"]["kl_div_e6"] > 0
     assert loaded["metrics"]["top1_bps"] == 0
+    assert loaded["metrics"]["kl_mode"] == "forced"
+    assert isinstance(loaded["metrics"]["kl_positions"], int) and loaded["metrics"]["kl_positions"] > 0
+    assert "greedy-prefix" not in body
     assert loaded["metrics"]["candidates"][0]["domains"][0]["domain"] == "math"
 
 
@@ -514,4 +537,134 @@ def test_cli_empty_logprobs_are_a_runtime_failure_not_a_zero_kl(fake_runner, tmp
     assert code == 3
     assert doc["kl_runtime_error"] is True
     assert doc["comparisons"][0]["overall"]["kl_divergence"] is None
+    assert doc["comparisons"][0]["kl_mode"] == "forced"
     assert "not scored" in err or "did not become ready" in err or "exited" in err
+    assert "not a KL of 0" in qg.format_comparison(doc["comparisons"][0])
+
+
+def test_repacked_tensor_dims_names_the_patched_binary(fake_runner, tmp_path, capsys):
+    code, doc = _run(fake_runner, tmp_path, "--baseline", "base.gguf", "--candidate", "dims.gguf", "--domains", "math")
+    err = capsys.readouterr().err
+    assert code == 3
+    message = qg.explain_runner_failure(
+        "check_tensor_dims: tensor 'blk.0.ffn_down_exps.weight' has wrong shape; "
+        "expected 512, 2048, 256, got 512, 2048, 27, 1"
+    )
+    assert message is not None
+    assert "blk.0.ffn_down_exps.weight" in message
+    assert "patched" in message and "llama-perplexity" in message
+    assert qg.explain_runner_failure("llama_model_load: error loading model") is None
+    assert "check_tensor_dims" in err
+    assert "patched" in err
+    assert doc["models"][1]["domains"]["math"]["error"] == message or "check_tensor_dims" in doc["models"][1]["domains"]["math"]["error"]
+
+
+def test_per_side_runner_args_stay_on_their_side(tmp_path, capsys):
+    code = main([
+        "quality-gate",
+        "--dry-run",
+        "--runner",
+        r"E:\ppl\llama-perplexity.exe",
+        "--candidate-runner",
+        r"E:\patched\llama-perplexity.exe",
+        "--baseline",
+        r"E:\m\stock.gguf",
+        "--candidate",
+        r"E:\m\repack.gguf",
+        "--offload",
+        "none",
+        "--domains",
+        "math",
+        "--baseline-extra",
+        "--fit",
+        "--baseline-extra",
+        "on",
+        "--candidate-extra",
+        "-ngl",
+        "--candidate-extra",
+        "99",
+        "--candidate-extra",
+        "--fit",
+        "--candidate-extra",
+        "off",
+        "--candidate-extra",
+        "-ot",
+        "--candidate-extra",
+        r"\.weight\.cold$=CPU",
+        "--kl-runner",
+        r"E:\llama\llama-server.exe",
+        "--kl-baseline-arg",
+        "--fit",
+        "--kl-baseline-arg",
+        "on",
+        "--kl-candidate-arg",
+        "-ngl",
+        "--kl-candidate-arg",
+        "99",
+        "--kl-candidate-arg",
+        "--fit",
+        "--kl-candidate-arg",
+        "off",
+        "--kl-candidate-arg",
+        "-ot",
+        "--kl-candidate-arg",
+        r"\.weight\.cold$=CPU",
+        "--work-dir",
+        str(tmp_path / "w"),
+    ])
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    commands = [line for line in lines if not line.startswith("#")]
+    assert commands[0].startswith(r"E:\ppl\llama-perplexity.exe")
+    assert "--fit on" in commands[0] and "-ngl" not in commands[0]
+    assert commands[1].startswith(r"E:\patched\llama-perplexity.exe")
+    assert "-ngl 99" in commands[1] and "--fit off" in commands[1]
+    assert r"\.weight\.cold$=CPU" in commands[1]
+    kl = [line for line in lines if line.startswith("# ") and "llama-server" in line]
+    assert len(kl) == 2
+    assert "--fit on" in kl[0] and "weight" not in kl[0]
+    assert "-ngl 99" in kl[1] and r"\.weight\.cold$=CPU" in kl[1]
+    assert any("mode=forced" in line for line in lines)
+    assert not (tmp_path / "w").exists()
+
+
+def test_greedy_prefix_is_labeled_and_not_stored_as_forced(fake_runner, tmp_path):
+    kl = tmp_path / "llama-kl-server"
+    kl.write_text("#!" + sys.executable + "\n" + FAKE_KL_SERVER, encoding="utf-8")
+    kl.chmod(kl.stat().st_mode | stat.S_IXUSR)
+    receipt = tmp_path / "receipt.json"
+    code, doc = _run(
+        fake_runner,
+        tmp_path,
+        "--baseline",
+        "base.gguf",
+        "--candidate",
+        "shift.gguf",
+        "--domains",
+        "math",
+        "--kl-runner",
+        str(kl),
+        "--kl-mode",
+        "greedy-prefix",
+        "--kl-max-positions",
+        "4",
+        "--kl-ready-timeout",
+        "30",
+        "--receipt",
+        str(receipt),
+    )
+    assert code == 1
+    cmp = doc["comparisons"][0]
+    assert cmp["kl_mode"] == "greedy-prefix"
+    assert cmp["overall"]["kl_positions"] == 4
+    assert "not teacher-forced" in cmp["kl_semantics"]
+    assert "KL mode: greedy-prefix" in qg.format_comparison(cmp)
+    body = receipt.read_text(encoding="utf-8")
+    loaded = json.loads(body)
+    from test_receipt import _assert_gate_receipt
+
+    _assert_gate_receipt(loaded)
+    assert loaded["metrics"]["kl_mode"] == "greedy-prefix"
+    assert loaded["metrics"]["kl_positions"] == 4
+    assert "teacher-forced" not in body
+    assert qg.corpus_text("math") not in body

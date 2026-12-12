@@ -86,4 +86,4 @@ The MTP block comes from `--mtp-block`, then `mtp_layers` in the plan, then `--m
 tierwise serve --plan plan.json --fast-interactive --mtp-block 40
 ```
 
-Without the flag, `serve`, `plan` and the bench `repacked` command are unchanged. Use the preset for interactive sessions where startup and decode latency matter more than bit-exact repeats. Keep the default for benchmark rows.
+Without the flag, `serve`, `plan` and the bench `repacked` command are unchanged. Use the preset for interactive sessions where startup and decode latency matter more than a repeated greedy text. Keep the default for benchmark rows. The same launch config can repeat; a repack is not bit-identical logits against stock (see the 12 Dec 2026 note in [README.md](../README.md)).

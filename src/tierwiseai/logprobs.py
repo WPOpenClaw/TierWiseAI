@@ -1,9 +1,25 @@
-"""Forced-token KL divergence and top-1 agreement from next-token logprobs.
+"""KL divergence and top-1 agreement from next-token logprobs.
 
 Perplexity scores the forced token's own negative log probability. KL needs the
 next-token distribution. llama-perplexity does not print that distribution.
 This module reads it from llama-server and never invents the missing tail of
 the vocabulary.
+
+llama.cpp b13104 does not return prompt-eval logprobs. ``/completion``
+``completion_probabilities`` has one entry per generated token (its length is
+``n_predict``; ``n_probs`` is the top-k). ``/v1/completions`` puts that same
+list in ``choices[0].logprobs.content``. The ``echo`` field is accepted and
+then ignored, so ``echo: true`` with ``max_tokens: 0`` returns no logprobs.
+An empty list stays ``kl_status: unavailable``. It is never stored as 0.
+
+Two collection modes, and the report names which one ran:
+
+- ``forced``. Teacher-forced corpus prefixes. Each request is ``n_predict: 1``
+  (or ``max_tokens: 1``) on the text up to that token, with
+  ``post_sampling_probs: false`` so the top-k is the pre-sampling softmax.
+- ``greedy-prefix``. One request with ``n_predict: N`` and temperature 0.
+  Positions are paired by generation index along each model's own continuation.
+  That is not teacher-forced KL on the corpus.
 
 Two supports are reported, and only the first is full-vocabulary KL:
 
@@ -13,11 +29,10 @@ Two supports are reported, and only the first is full-vocabulary KL:
   as ``q``. A positive ``p`` and a zero ``q`` is infinite KL (``kl_infinite``),
   not a large finite stand-in.
 
-- ``topk_intersection_renormalized``. llama-server ``/v1/completions``
-  (``echo: true``, ``logprobs: k``, ``max_tokens: 0``) and ``/completion``
-  (``n_probs``, ``completion_probabilities``) return the top-k tokens only.
-  A top-k list that happens to sum to 1 is still top-k: the server may have
-  renormalized the head. For each position, KL is computed after renormalizing
+- ``topk_intersection_renormalized``. llama-server returns the top-k tokens
+  only (``completion_probabilities`` or ``logprobs.content``). A top-k list
+  that happens to sum to 1 is still top-k: the server may have renormalized
+  the head. For each position, KL is computed after renormalizing
   both sides onto the tokens that appear in both responses. Tokens present on
   only one side are dropped. That number is not the full-vocabulary KL.
   ``top1_agreement`` does not use the intersection. It compares each side's own
@@ -50,7 +65,35 @@ PASS, WARN, FAIL = "pass", "warn", "fail"
 
 SUPPORT_FULL = "full_vocab"
 SUPPORT_TOPK = "topk_intersection_renormalized"
+KL_MODE_FORCED = "forced"
+KL_MODE_GREEDY = "greedy-prefix"
+KL_MODE_LOGITS = "logits-file"
+KL_MODES = (KL_MODE_FORCED, KL_MODE_GREEDY)
 _MASS_TOLERANCE = 0.01
+
+MODE_NOTES = {
+    KL_MODE_FORCED: (
+        "kl_mode forced: next-token distributions after teacher-forced corpus prefixes. "
+        "b13104 llama-server returns logprobs for generated tokens only, so each prefix is "
+        "sent with n_predict 1 (or max_tokens 1) and n_probs k, post_sampling_probs false. "
+        "echo and n_predict 0 do not return prompt logprobs. This is not greedy-prefix."
+    ),
+    KL_MODE_GREEDY: (
+        "kl_mode greedy-prefix: next-token distributions along each model's own temperature-0 "
+        "continuation of a shared prompt, paired by generation index. After the models disagree, "
+        "the prefixes differ. This is not teacher-forced KL on the corpus."
+    ),
+    KL_MODE_LOGITS: (
+        "kl_mode logits-file: distributions were read from a tierwise.kl_logits/1 file. "
+        "This is not a llama-server forced or greedy-prefix pass."
+    ),
+}
+
+NO_LOGPROBS_ERROR = (
+    "llama-server returned no usable logprobs. b13104 /completion completion_probabilities "
+    "has one entry per generated token (length n_predict), and /v1/completions echo does not "
+    "fill prompt logprobs. An empty list is unavailable, not a KL of 0."
+)
 
 TOPK_SEMANTICS = (
     "topk_intersection_renormalized: each per-token KL renormalizes the reference "
@@ -389,6 +432,53 @@ def parse_logprob_response(doc: Mapping[str, Any]) -> tuple[str, list[dict[str, 
     return support, positions
 
 
+def _dist_from_prob_row(row: Mapping[str, Any]) -> dict[str, float]:
+    """One generated token from b13104 ``completion_probabilities`` or ``logprobs.content``."""
+    dist: dict[str, float] = {}
+    probs = row.get("probs")
+    if isinstance(probs, list):
+        for item in probs:
+            if isinstance(item, Mapping):
+                _put_logprob(dist, item)
+    nested = row.get("top_logprobs")
+    if not isinstance(nested, list):
+        nested = row.get("top_probs")
+    if isinstance(nested, list):
+        for item in nested:
+            if isinstance(item, Mapping):
+                _put_logprob(dist, item)
+    elif isinstance(nested, Mapping):
+        for token, value in nested.items():
+            ln = as_logprob(value)
+            if ln is not None and str(token):
+                dist[str(token)] = ln
+    content = row.get("content") or row.get("token")
+    chosen = as_logprob(row.get("logprob", row.get("prob")))
+    if chosen is not None and content:
+        dist.setdefault(str(content), chosen)
+    return dist
+
+
+def _put_logprob(dist: dict[str, float], item: Mapping[str, Any]) -> None:
+    ln = as_logprob(item.get("logprob", item.get("prob")))
+    name = _token_name(item)
+    if ln is not None and name:
+        dist[name] = ln
+
+
+def _parse_prob_rows(rows: Any) -> list[dict[str, float]]:
+    if not isinstance(rows, list):
+        return []
+    positions: list[dict[str, float]] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        dist = _dist_from_prob_row(row)
+        if dist:
+            positions.append(dist)
+    return positions
+
+
 def _parse_v1(doc: Mapping[str, Any]) -> list[dict[str, float]]:
     choices = doc.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
@@ -396,6 +486,11 @@ def _parse_v1(doc: Mapping[str, Any]) -> list[dict[str, float]]:
     logprobs = choices[0].get("logprobs")
     if not isinstance(logprobs, Mapping):
         return []
+    # b13104 writes generated-token logprobs as logprobs.content, the same shape
+    # as completion_probabilities. The legacy tokens/top_logprobs dict is older.
+    content = logprobs.get("content")
+    if isinstance(content, list):
+        return _parse_prob_rows(content)
     tops = logprobs.get("top_logprobs") or []
     tokens = logprobs.get("tokens") or []
     chosen = logprobs.get("token_logprobs") or []
@@ -409,6 +504,8 @@ def _parse_v1(doc: Mapping[str, Any]) -> list[dict[str, float]]:
                 ln = as_logprob(value)
                 if ln is not None and str(token):
                     dist[str(token)] = ln
+        elif isinstance(top, list):
+            dist = _dist_from_prob_row({"top_logprobs": top})
         if index < len(tokens) and index < len(chosen):
             ln = as_logprob(chosen[index])
             name = str(tokens[index]) if tokens[index] is not None else ""
@@ -420,39 +517,7 @@ def _parse_v1(doc: Mapping[str, Any]) -> list[dict[str, float]]:
 
 
 def _parse_completion_probabilities(doc: Mapping[str, Any]) -> list[dict[str, float]]:
-    rows = doc.get("completion_probabilities")
-    if not isinstance(rows, list):
-        return []
-    positions: list[dict[str, float]] = []
-    for row in rows:
-        if not isinstance(row, Mapping):
-            continue
-        dist: dict[str, float] = {}
-        probs = row.get("probs")
-        if isinstance(probs, list):
-            for item in probs:
-                if not isinstance(item, Mapping):
-                    continue
-                ln = as_logprob(item.get("logprob", item.get("prob")))
-                name = _token_name(item)
-                if ln is not None and name:
-                    dist[name] = ln
-        nested = row.get("top_logprobs")
-        if isinstance(nested, list):
-            for item in nested:
-                if not isinstance(item, Mapping):
-                    continue
-                ln = as_logprob(item.get("logprob", item.get("prob")))
-                name = _token_name(item)
-                if ln is not None and name:
-                    dist[name] = ln
-        content = row.get("content") or row.get("token")
-        chosen = as_logprob(row.get("logprob"))
-        if chosen is not None and content:
-            dist.setdefault(str(content), chosen)
-        if dist:
-            positions.append(dist)
-    return positions
+    return _parse_prob_rows(doc.get("completion_probabilities"))
 
 
 def _parse_token_list(raw: Any) -> list[dict[str, float]]:
@@ -494,6 +559,8 @@ def load_kl_logits(path: str | Path) -> dict[str, dict[str, Any]]:
     if doc.get("schema") != "tierwise.kl_logits/1":
         raise UserFacingError(f"--kl-logits {path} is not a tierwise.kl_logits/1 file")
     support = "full" if doc.get("support") == "full" else "topk"
+    file_mode = doc.get("mode")
+    kl_mode = file_mode if file_mode in KL_MODES else KL_MODE_LOGITS
     models = doc.get("models")
     if not isinstance(models, Mapping):
         raise UserFacingError(f"--kl-logits {path} has no models object")
@@ -501,7 +568,7 @@ def load_kl_logits(path: str | Path) -> dict[str, dict[str, Any]]:
     for label, domains in models.items():
         if not isinstance(domains, Mapping):
             raise UserFacingError(f"--kl-logits model {label!r} is not an object of domains")
-        parsed: dict[str, Any] = {"support": support, "domains": {}}
+        parsed: dict[str, Any] = {"support": support, "kl_mode": kl_mode, "domains": {}}
         for name, positions in domains.items():
             _support, rows = parse_logprob_response({"support": support, "positions": positions})
             if not rows:
@@ -511,28 +578,68 @@ def load_kl_logits(path: str | Path) -> dict[str, dict[str, Any]]:
     return out
 
 
-def request_body(text: str, *, topk: int, endpoint: str) -> tuple[str, dict[str, Any]]:
-    """The forced-token request. ``max_tokens`` / ``n_predict`` stay 0 so the server is asked for prompt tokens, not a new sample."""
+def piece_text(piece: Any) -> str:
+    """One ``/tokenize`` piece. A byte list is the server's non-UTF-8 form."""
+    if isinstance(piece, str):
+        return piece
+    if isinstance(piece, list) and piece and all(isinstance(item, int) and not isinstance(item, bool) for item in piece):
+        return bytes(int(item) & 0xFF for item in piece).decode("utf-8", "surrogateescape")
+    return ""
+
+
+def parse_tokenize_pieces(doc: Mapping[str, Any]) -> list[str]:
+    """Token pieces from ``POST /tokenize`` with ``with_pieces: true``. Ids alone are not enough to rebuild a prefix."""
+    tokens = doc.get("tokens") if isinstance(doc, Mapping) else None
+    if not isinstance(tokens, list) or not tokens:
+        return []
+    pieces: list[str] = []
+    for item in tokens:
+        if not isinstance(item, Mapping) or "piece" not in item:
+            return []
+        pieces.append(piece_text(item.get("piece")))
+    return pieces
+
+
+def completion_request(
+    prompt: str,
+    *,
+    n_predict: int,
+    topk: int,
+    endpoint: str,
+    greedy: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    """Generated-token logprobs. ``n_predict`` / ``max_tokens`` stay at least 1.
+
+    b13104 returns no prompt logprobs for ``n_predict: 0`` or for ``echo``.
+    ``post_sampling_probs`` stays false so the top-k is the pre-sampling softmax.
+    """
     if topk < 1:
         raise UserFacingError("--kl-topk must be at least 1")
+    if n_predict < 1:
+        raise UserFacingError("n_predict must be at least 1; b13104 returns no logprobs for n_predict 0")
+    if endpoint not in {"v1", "completion"}:
+        raise UserFacingError("--kl-endpoint must be v1 or completion")
+    body: dict[str, Any] = {
+        "prompt": prompt,
+        "temperature": 0,
+        "post_sampling_probs": False,
+        "cache_prompt": True,
+    }
+    if greedy:
+        body["ignore_eos"] = True
     if endpoint == "v1":
-        return "/v1/completions", {
-            "model": "tierwise",
-            "prompt": text,
-            "max_tokens": 0,
-            "echo": True,
-            "logprobs": int(topk),
-            "temperature": 0,
-        }
-    if endpoint == "completion":
-        return "/completion", {
-            "prompt": text,
-            "n_predict": 0,
-            "n_probs": int(topk),
-            "temperature": 0.0,
-            "echo": True,
-        }
-    raise UserFacingError("--kl-endpoint must be v1 or completion")
+        body["model"] = "tierwise"
+        body["max_tokens"] = int(n_predict)
+        body["logprobs"] = int(topk)
+        return "/v1/completions", body
+    body["n_predict"] = int(n_predict)
+    body["n_probs"] = int(topk)
+    return "/completion", body
+
+
+def request_body(text: str, *, topk: int, endpoint: str, n_predict: int = 1) -> tuple[str, dict[str, Any]]:
+    """One teacher-forced prefix. ``n_predict`` defaults to 1 and is never 0."""
+    return completion_request(text, n_predict=n_predict, topk=topk, endpoint=endpoint, greedy=False)
 
 
 def build_kl_server_argv(
@@ -554,12 +661,110 @@ def build_kl_server_argv(
     return argv
 
 
+def forced_prefixes(pieces: Sequence[str], *, ctx: int, max_positions: int) -> list[str]:
+    """Corpus prefixes that fit in ``ctx`` with room for one generated token and a BOS.
+
+    ``max_positions`` 0 keeps every prefix that fits. The first piece is the shortest prefix.
+    """
+    room = max(int(ctx) - 2, 1)
+    limit = min(max(len(pieces) - 1, 0), room)
+    if max_positions > 0:
+        limit = min(limit, int(max_positions))
+    prefixes: list[str] = []
+    for index in range(1, limit + 1):
+        prefix = "".join(pieces[:index])
+        if prefix:
+            prefixes.append(prefix)
+    return prefixes
+
+
+def greedy_count(max_positions: int, ctx: int) -> int:
+    """How many greedy tokens to ask for. 0 means 128, or fewer when ``ctx`` is small."""
+    if max_positions > 0:
+        count = int(max_positions)
+    else:
+        count = 128
+    return max(1, min(count, max(int(ctx) - 2, 1)))
+
+
+def greedy_prompt(pieces: Sequence[str], text: str, *, ctx: int, n_predict: int) -> str:
+    """Shared prompt that leaves room for ``n_predict`` generated tokens."""
+    budget = max(int(ctx) - int(n_predict) - 2, 1)
+    if pieces:
+        return "".join(pieces[: min(len(pieces), budget)])
+    return text[: max(budget * 4, 1)]
+
+
 def _post_json(url: str, payload: dict, timeout: float) -> dict:
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        body = resp.read().decode("utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:240]
+        raise OSError(f"HTTP {exc.code} {url}: {detail}") from exc
     return json.loads(body) if body.strip() else {}
+
+
+def _collect_domain(
+    post,
+    text: str,
+    *,
+    mode: str,
+    endpoint: str,
+    topk: int,
+    ctx: int,
+    max_positions: int,
+) -> tuple[list[dict[str, float]], str | None]:
+    """Return ``(positions, error)``. The text is not included in either value."""
+    if mode == KL_MODE_GREEDY:
+        pieces: list[str] = []
+        try:
+            token_doc = post("/tokenize", {"content": text, "add_special": False, "with_pieces": True, "parse_special": False})
+            pieces = parse_tokenize_pieces(token_doc)
+        except (OSError, ValueError):
+            pieces = []
+        count = greedy_count(max_positions, ctx)
+        prompt = greedy_prompt(pieces, text, ctx=ctx, n_predict=count)
+        if not prompt:
+            return [], "greedy-prefix has an empty prompt"
+        path, body = completion_request(prompt, n_predict=count, topk=topk, endpoint=endpoint, greedy=True)
+        try:
+            doc = post(path, body)
+        except (OSError, ValueError) as exc:
+            return [], str(exc)[:300]
+        _support, positions = parse_logprob_response(doc)
+        if not positions:
+            return [], NO_LOGPROBS_ERROR
+        return positions[:count], None
+
+    try:
+        token_doc = post("/tokenize", {"content": text, "add_special": False, "with_pieces": True, "parse_special": False})
+    except (OSError, ValueError) as exc:
+        return [], (
+            f"forced mode could not tokenize the corpus ({str(exc)[:160]}). "
+            "b13104 has no prompt-logprob endpoint. --kl-mode greedy-prefix scores generated tokens instead."
+        )
+    pieces = parse_tokenize_pieces(token_doc)
+    prefixes = forced_prefixes(pieces, ctx=ctx, max_positions=max_positions)
+    if not prefixes:
+        return [], (
+            "tokenize did not yield a teacher-forced prefix. "
+            "b13104 has no prompt-logprob endpoint. --kl-mode greedy-prefix scores generated tokens instead."
+        )
+    positions: list[dict[str, float]] = []
+    for prefix in prefixes:
+        path, body = completion_request(prefix, n_predict=1, topk=topk, endpoint=endpoint, greedy=False)
+        try:
+            doc = post(path, body)
+        except (OSError, ValueError) as exc:
+            return [], str(exc)[:300]
+        _support, rows = parse_logprob_response(doc)
+        if not rows:
+            return [], NO_LOGPROBS_ERROR
+        positions.append(rows[0])
+    return positions, None
 
 
 def collect_from_server(
@@ -571,29 +776,47 @@ def collect_from_server(
     ctx: int = 512,
     host: str = "127.0.0.1",
     port: int | None = None,
-    endpoint: str = "v1",
+    endpoint: str = "completion",
     topk: int = 10,
     extra: Sequence[str] = (),
     ready_timeout_s: float = 300.0,
     request_timeout_s: float = 900.0,
     log_dir: Path | None = None,
+    mode: str = KL_MODE_FORCED,
+    max_positions: int = 128,
 ) -> dict[str, Any]:
-    """Start llama-server, request forced-token logprobs for each domain text, stop the server.
+    """Start llama-server, collect next-token logprobs, stop the server.
 
     ``domains`` is ``(name, text)``. The text is sent to the server and is not
-    returned. An empty logprob list is ``unavailable``, not a zero KL.
+    returned. ``mode`` is ``forced`` or ``greedy-prefix``. An empty logprob
+    list is ``unavailable``, not a zero KL.
     """
     from tierwiseai.spec_ab import _stop, _wait_ready, free_port
 
+    if mode not in KL_MODES:
+        raise UserFacingError(f"kl mode must be one of {', '.join(KL_MODES)}")
+    if max_positions < 0:
+        raise UserFacingError("--kl-max-positions must be at least 0")
     port = int(port or free_port())
     argv = build_kl_server_argv(runner, model, ple=ple, ctx=ctx, host=host, port=port, extra=extra)
     log_dir = log_dir or Path(tempfile.mkdtemp(prefix="tierwise-kl-"))
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / "kl-server.log"
     base = f"http://{host}:{port}"
-    out: dict[str, Any] = {"status": "ok", "support": "topk", "domains": {}, "log": str(log_path), "argv": argv}
+    out: dict[str, Any] = {
+        "status": "ok",
+        "support": "topk",
+        "kl_mode": mode,
+        "domains": {},
+        "log": str(log_path),
+        "argv": argv,
+    }
     env = dict(os.environ)
     env.setdefault("LLAMA_GPU_NO_HOST_FALLBACK", "1")
+
+    def post(path: str, payload: dict) -> dict:
+        return _post_json(base + path, payload, request_timeout_s)
+
     with log_path.open("wb") as log:
         proc = subprocess.Popen(command_argv(argv), stdout=log, stderr=subprocess.STDOUT, env=env)
         try:
@@ -602,29 +825,19 @@ def collect_from_server(
                 out["error"] = "llama-server did not become ready" if proc.poll() is None else f"llama-server exited {proc.poll()}"
                 return out
             for name, text in domains:
-                path, body = request_body(text, topk=topk, endpoint=endpoint)
-                try:
-                    doc = _post_json(base + path, body, request_timeout_s)
-                except (urllib.error.URLError, OSError, ValueError) as exc:
-                    out["domains"][name] = {"status": "failed", "positions": [], "support": "topk", "error": str(exc)[:300]}
-                    out["status"] = "failed"
-                    continue
-                support, positions = parse_logprob_response(doc)
-                if not positions:
+                positions, error = _collect_domain(
+                    post, text, mode=mode, endpoint=endpoint, topk=topk, ctx=ctx, max_positions=max_positions
+                )
+                if error or not positions:
                     out["domains"][name] = {
                         "status": "unavailable",
                         "positions": [],
                         "support": "topk",
-                        "error": (
-                            f"{endpoint} returned no prompt logprobs. "
-                            "b13104 /completion probabilities are for generated tokens; "
-                            "this pass asks /v1/completions for echoed prompt logprobs "
-                            "(echo true, max_tokens 0) and does not invent a distribution."
-                        ),
+                        "error": error or NO_LOGPROBS_ERROR,
                     }
                     out["status"] = "failed"
                     continue
-                out["domains"][name] = {"status": "ok", "positions": positions, "support": support}
+                out["domains"][name] = {"status": "ok", "positions": positions, "support": "topk"}
             return out
         finally:
             _stop(proc)

@@ -30,7 +30,7 @@ Recommendation:
 
 ## 2. Why llama-perplexity
 
-llama.cpp b13104 llama-server `/completion` returns probabilities for generated tokens only. There is no prompt-logprob option, so it cannot score a fixed text. `llama-perplexity` can, and `--ple` is a common option, so the Qwen4 shard works there too. The TierWise setup installs only llama-cli, llama-server and llama-completion, so `llama-perplexity.exe` is not in `E:\TierWise\llama\bin`. It is in the official b13104 zip. Unpack that zip into its own folder so the patched bin is untouched. A repack only reorders experts, so quality measured on the stock GGUF is the quality of its repack.
+llama.cpp b13104 llama-server `/completion` returns probabilities for generated tokens only. `echo` does not fill prompt logprobs, and `n_predict: 0` returns an empty list, so the server cannot score a fixed text in one request. `llama-perplexity` can, and `--ple` is a common option, so the Qwen4 shard works there too. The TierWise setup installs only llama-cli, llama-server and llama-completion, so `llama-perplexity.exe` is not in `E:\TierWise\llama\bin`. Official b13104 `llama-perplexity` loads a stock GGUF. It rejects a repacked file in `check_tensor_dims` because the hot tensor's expert count is no longer 256. The patched workflow now builds `llama-perplexity` for that shape. The published `llama-patched-b13104` archives do not include it yet. Repack keeps the publisher's quantized bytes and does not re-quantize. It does not make logits bit-identical to the stock file.
 
 ## 3. Commands (Windows PowerShell 5.1, RTX 3060 laptop)
 
@@ -87,7 +87,7 @@ The section 3 commands were run on the RTX 3060 Laptop 6 GB VRAM, 32 GB RAM, Win
 
 ### 5.1 Quality gate: UD-Q4_K_M baseline vs UD-Q2_K_XL candidate
 
-`ctx=512`, `batch=512`, `max_delta_nll=0.05`, 26 chunks, 6,630 scored tokens. Both models scored on the stock GGUFs (a repack only reorders experts).
+`ctx=512`, `batch=512`, `max_delta_nll=0.05`, 26 chunks, 6,630 scored tokens. Both models scored on the stock GGUFs. A repack keeps those quantized bytes in a new order. It is not a separate quant, and its logits are not bit-identical to stock.
 
 | Domain | Scored tokens | UD-Q4_K_M PPL | UD-Q2_K_XL PPL | ΔNLL ± SE | PPL change | Status |
 |---|---:|---:|---:|---:|---:|---|

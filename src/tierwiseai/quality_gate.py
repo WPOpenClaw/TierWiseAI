@@ -2,18 +2,22 @@
 
 Why llama-perplexity and not llama-server
 -----------------------------------------
-Quality needs teacher forcing: score fixed text token by token. llama.cpp b13104
+Delta NLL needs teacher forcing: score fixed text token by token. llama.cpp b13104
 llama-server `/completion` reports `n_probs`/`completion_probabilities` for *generated*
-tokens only (tools/server/README.md). There is no prompt-logprob or echo option, so a
-server could only score a text with one request per token. `llama-perplexity` does it in one
+tokens only (tools/server/README.md). `echo` does not fill prompt logprobs, and
+`n_predict: 0` returns an empty list. `llama-perplexity` scores the text in one
 pass and prints a running mean NLL per chunk (`--ppl-output-type 1`), which is what this
 module parses. `--ple` is a common option (LLAMA_EXAMPLE_COMMON in common/arg.cpp), so the
 Qwen4 PLE shard is passed to llama-perplexity exactly as it is to llama-server.
 
 The Windows setup scripts install only llama-cli, llama-server and llama-completion.
-llama-perplexity.exe ships in the official b13104 zip. docs/PHASE2_SPRINT2.md shows how to
-unpack that zip next to (not over) the patched bin. A repack only permutes experts, so quality
-measured on the stock GGUF is the quality of its repack.
+Official b13104 `llama-perplexity.exe` loads a stock GGUF. A repacked file splits
+each expert tensor into a hot prefix and a `.weight.cold` tail, and an unpatched
+binary stops in `check_tensor_dims`. The patched workflow builds `llama-perplexity`
+with the other tools. The published `llama-patched-b13104` archives do not include
+that binary yet. Repack keeps the publisher's quantized bytes (no re-quantization).
+It does not make logits bit-identical: hot/cold summation order moves them by about
+as much as moving stock experts between GPU and CPU.
 
 Method
 ------
@@ -24,13 +28,15 @@ differencing, and that makes paired baseline/candidate chunk differences availab
 standard error on delta NLL. The corpus is small by design, so read delta NLL together with its
 standard error. WikiText-2 through `--eval-file` is the usual reference text.
 
-Forced-token KL and top-1 agreement are a second, opt-in pass. llama-perplexity
-does not print the next-token distribution. ``--kl-runner`` asks llama-server
-for top-k logprobs on the same texts, and ``--kl-logits`` reads a saved
-distribution file. The approximation is recorded on the result as
-``kl_support`` (see ``tierwiseai.logprobs``). It is not filled in with a
-full-vocabulary KL the server did not return. Without either flag the KL
-fields are null and the delta-NLL verdict is unchanged.
+KL and top-1 agreement are a second, opt-in pass. llama-perplexity does not
+print the next-token distribution. ``--kl-runner`` asks llama-server for top-k
+logprobs. ``--kl-mode forced`` teacher-forces corpus prefixes (``n_predict`` 1).
+``--kl-mode greedy-prefix`` scores each model's own greedy continuation. The
+report and the receipt name the mode. ``--kl-logits`` reads a saved
+distribution file and is labeled ``logits-file`` unless the file sets ``mode``.
+The approximation is recorded as ``kl_support`` (see ``tierwiseai.logprobs``).
+A missing distribution is ``kl_status: unavailable``, not a KL of 0. Without
+either flag the KL fields are null and the delta-NLL verdict is unchanged.
 """
 
 from __future__ import annotations
@@ -237,6 +243,9 @@ def check_runner_exists(runner: str | Sequence[str]) -> None:
 
 # --------------------------------------------------------------------------- parsing
 
+_TENSOR_DIMS = re.compile(
+    r"check_tensor_dims:\s*tensor '([^']+)' has wrong shape;\s*expected ([0-9, ]+),\s*got ([0-9, ]+)"
+)
 _FINAL = re.compile(r"Final estimate:\s*PPL\s*=\s*([0-9.eE+-]+)\s*\+/-\s*([0-9.eE+-]+)")
 _ROW_T1 = re.compile(r"^\s*(\d+)\s+([0-9]+\.[0-9]+)\s+(-?[0-9]+\.[0-9]+)\s+([0-9]+\.[0-9]+|nan|inf)\s*$", re.M)
 _ROW_T0 = re.compile(r"\[(\d+)\]\s*([0-9]+\.[0-9]+)\s*,")
@@ -300,6 +309,23 @@ def tail_lines(text: str, n: int = 25) -> list[str]:
     return text.splitlines()[-n:]
 
 
+def explain_runner_failure(text: str) -> str | None:
+    """Actionable message when an unpatched llama-perplexity rejects a repacked GGUF."""
+    match = _TENSOR_DIMS.search(text or "")
+    if not match:
+        return None
+    name, expected, got = match.group(1), match.group(2).strip(), match.group(3).strip()
+    return (
+        f"check_tensor_dims: tensor {name!r} has wrong shape; expected {expected}, got {got}. "
+        "A repacked GGUF keeps the hot experts in the original tensor and the tail in "
+        f"{name}.cold, so the expert count is no longer the stock count. "
+        "Official llama.cpp b13104 llama-perplexity cannot load that shape. "
+        "Use a llama-perplexity built by .github/workflows/build-patched-llama.yml "
+        "(the patched loader accepts .weight.cold). "
+        "The published llama-patched-b13104 archives do not include llama-perplexity yet."
+    )
+
+
 # --------------------------------------------------------------------------- running
 
 
@@ -308,6 +334,8 @@ class ModelSpec:
     label: str
     path: str
     ple: list[str] = field(default_factory=list)
+    runner: str | None = None
+    extra: list[str] = field(default_factory=list)
 
 
 def label_for(path: str) -> str:
@@ -358,6 +386,9 @@ def run_one(
     if row["exit_code"] != 0 or not parsed["has_final"] or not parsed["chunk_nll"]:
         row["status"] = "failed"
         row["log_tail"] = tail_lines(output)
+        explained = explain_runner_failure(output)
+        if explained:
+            row["error"] = explained
         return row
     row["status"] = "ok"
     row.update(parsed)
@@ -420,10 +451,12 @@ def score_model(
     domains: dict[str, dict[str, Any]] = {}
     scored_per_chunk = ctx - 1 - ctx // 2
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", spec.label)
+    model_runner = spec.runner or runner
+    model_extra = [*extra, *spec.extra]
     for s in sets:
         argv = build_perplexity_argv(
-            runner, spec.path, files[s.name], ple=spec.ple, ctx=ctx, batch=batch, chunks=chunks,
-            offload=offload, load_mode=load_mode, extra=extra,
+            model_runner, spec.path, files[s.name], ple=spec.ple, ctx=ctx, batch=batch, chunks=chunks,
+            offload=offload, load_mode=load_mode, extra=model_extra,
         )
         row = run_one(argv, log_path=work_dir / f"{safe}-{s.name}.log", timeout_s=timeout_s)
         domains[s.name] = _domain_entry(row, scored_per_chunk)
@@ -673,17 +706,34 @@ def format_comparison(cmp: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _kl_mode_line(mode: str | None) -> str | None:
+    labels = {
+        "forced": "KL mode: forced (teacher-forced corpus prefixes, n_predict 1). Not greedy-prefix.",
+        "greedy-prefix": "KL mode: greedy-prefix (each model's own temperature-0 continuation). Not teacher-forced corpus KL.",
+        "logits-file": "KL mode: logits-file (tierwise.kl_logits/1). Not a llama-server forced or greedy-prefix pass.",
+    }
+    return labels.get(str(mode or ""))
+
+
 def _format_kl_lines(cmp: dict[str, Any]) -> list[str]:
     overall = cmp.get("overall") or {}
     status = overall.get("kl_status") or "not_measured"
+    mode_line = _kl_mode_line(cmp.get("kl_mode") or overall.get("kl_mode"))
     if status == "not_measured":
         return [
             "KL: not measured (delta NLL only). "
-            "Pass --kl-runner or --kl-logits to score forced-token KL and top-1 agreement."
+            "Pass --kl-runner or --kl-logits to score KL and top-1 agreement. "
+            "--kl-mode forced teacher-forces corpus prefixes. "
+            "--kl-mode greedy-prefix scores each model's own continuation."
         ]
     if status != "ok":
-        return [f"KL: {status}. No distribution was scored, so this is not a KL of 0."]
-    lines = [
+        lines = [line for line in (mode_line,) if line]
+        lines.append(f"KL: {status}. No distribution was scored, so this is not a KL of 0.")
+        return lines
+    lines = []
+    if mode_line:
+        lines.append(mode_line)
+    lines += [
         f"KL support: {overall.get('kl_support')}  "
         f"(fail mean KL > {cmp.get('max_kl', DEFAULT_MAX_KL)}, "
         f"fail top-1 < {cmp.get('min_top1', DEFAULT_MIN_TOP1)})",
@@ -793,9 +843,13 @@ def dry_run_lines(
     **kwargs: Any,
 ) -> list[str]:
     lines: list[str] = []
+    shared_extra = list(kwargs.get("extra") or ())
     for spec in models:
+        call = dict(kwargs)
+        call["extra"] = shared_extra + list(spec.extra)
+        model_runner = spec.runner or runner
         for s in sets:
-            argv = build_perplexity_argv(runner, spec.path, work_dir / f"qg-{s.name}.txt", ple=spec.ple, **kwargs)
+            argv = build_perplexity_argv(model_runner, spec.path, work_dir / f"qg-{s.name}.txt", ple=spec.ple, **call)
             lines += [f"# {spec.label} / {s.name}", ps_command(argv)]
     return lines
 
@@ -829,8 +883,13 @@ def apply_kl(
     max_kl: float = DEFAULT_MAX_KL,
     min_top1: float = DEFAULT_MIN_TOP1,
     warn_fraction: float = DEFAULT_WARN_FRACTION,
+    kl_mode: str | None = None,
 ) -> None:
-    """Score forced-token KL for comparisons already produced by ``run_gate``."""
+    """Score KL for comparisons already produced by ``run_gate``.
+
+    ``kl_mode`` is ``forced``, ``greedy-prefix``, or ``logits-file``. It is
+    written on the comparison so those measurements are not interchangeable.
+    """
     runtime = False
     base_label = result.get("baseline")
     for cmp in result.get("comparisons") or []:
@@ -856,11 +915,25 @@ def apply_kl(
             cmp, logprobs, max_kl=max_kl, min_top1=min_top1, warn_fraction=warn_fraction
         ):
             runtime = True
+        mode = kl_mode or base.get("kl_mode") or cand.get("kl_mode")
+        if mode:
+            from tierwiseai.logprobs import MODE_NOTES
+
+            cmp["kl_mode"] = mode
+            cmp["overall"]["kl_mode"] = mode
+            for row in cmp.get("domains") or []:
+                row["kl_mode"] = mode
+            note = MODE_NOTES.get(str(mode))
+            if note:
+                support = cmp.get("kl_semantics")
+                cmp["kl_semantics"] = f"{note} {support}" if support else note
     result["kl_runtime_error"] = runtime
     settings = result.get("settings")
     if isinstance(settings, dict):
         settings["max_kl"] = max_kl
         settings["min_top1"] = min_top1
+        if kl_mode:
+            settings["kl_mode"] = kl_mode
 
 
 def _pack_support(pack: Mapping[str, Any]) -> str:

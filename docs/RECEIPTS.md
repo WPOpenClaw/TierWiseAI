@@ -107,12 +107,28 @@ Delta NLL is unchanged. KL is off unless `--kl-runner LLAMA_SERVER` or
 `--reference-json` can be paired with `--kl-logits` when both distributions
 are already saved.
 
-`--kl-endpoint v1` (the default) posts to `/v1/completions` with `echo: true`,
-`max_tokens: 0`, `logprobs: K`, and `temperature: 0`. That asks for logprobs of
-the prompt tokens, which are the forced tokens. `--kl-endpoint completion`
-posts to `/completion` with `n_predict: 0`, `n_probs: K`, and `echo: true`.
-llama.cpp b13104 `/completion` probabilities are for generated tokens. An empty
-logprob list is exit 3. It is not stored as a KL of 0.
+`--kl-endpoint completion` (the default) posts to `/completion` with `n_probs: K`
+and `n_predict` at least 1. `--kl-endpoint v1` posts to `/v1/completions` with
+`logprobs: K` and `max_tokens` at least 1. Both read generated-token logprobs.
+b13104 `echo` does not fill prompt logprobs, and `n_predict: 0` returns an
+empty list. `post_sampling_probs` stays false, so the top-k is the pre-sampling
+softmax.
+
+`--kl-mode forced` (the default with `--kl-runner`) sends each corpus prefix
+with `n_predict: 1`. `--kl-mode greedy-prefix` sends one temperature-0
+continuation and pairs positions by generation index. Those are different
+measurements. The quality-gate report prints the mode, and the receipt stores
+it as `kl_mode` (`forced`, `greedy-prefix`, or `logits-file`). A `--kl-logits`
+file may set `"mode"` to `forced` or `greedy-prefix`. Otherwise the receipt
+says `logits-file`. An empty logprob list is exit 3. It is not stored as a KL
+of 0.
+
+`--kl-server-arg` is passed to both servers. `--kl-baseline-arg` and
+`--kl-candidate-arg` are appended for one side, so stock `--fit on` and a
+repacked `-ngl 99 --fit off -ot` can run in one command. `--baseline-extra`,
+`--candidate-extra`, and `--candidate-runner` are the same split for
+`llama-perplexity`. Per-side placement belongs with `--offload none`, because
+`--offload` is still applied to both models.
 
 Two supports:
 

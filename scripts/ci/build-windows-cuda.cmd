@@ -32,7 +32,7 @@ if errorlevel 1 (
 )
 if /I "%~1"=="configure" exit /b 0
 :build
-cmake --build "%LLAMA_SRC%\build" --config Release -j %NUMBER_OF_PROCESSORS% --target llama-cli llama-server llama-completion
+cmake --build "%LLAMA_SRC%\build" --config Release -j %NUMBER_OF_PROCESSORS% --target llama-cli llama-server llama-completion llama-perplexity
 if errorlevel 1 (
     echo cmake --build failed 1>&2
     exit /b 1

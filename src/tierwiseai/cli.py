@@ -52,6 +52,40 @@ def console() -> None:
     sys.exit(main())
 
 
+# Repeatable llama.cpp args. The next token may itself be a flag (--fit, -ngl, -ot).
+_FLAG_VALUED = frozenset(
+    {
+        "--runner-arg",
+        "--baseline-extra",
+        "--candidate-extra",
+        "--kl-server-arg",
+        "--kl-baseline-arg",
+        "--kl-candidate-arg",
+        "--server-arg",
+    }
+)
+
+
+def _attach_flag_values(argv: list[str]) -> list[str]:
+    """Bind ``--baseline-extra --fit`` as one option so argparse keeps the dash."""
+    out: list[str] = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if (
+            token in _FLAG_VALUED
+            and index + 1 < len(argv)
+            and argv[index + 1].startswith("-")
+            and not argv[index + 1].startswith("---")
+        ):
+            out.append(token + "=" + argv[index + 1])
+            index += 2
+            continue
+        out.append(token)
+        index += 1
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="tierwise",
@@ -355,7 +389,24 @@ def main(argv: list[str] | None = None) -> int:
     qg.add_argument("--load-mode", help="passed as --load-mode (auto, none, mmap, mlock, mmap+mlock, dio)")
     qg.add_argument("--max-delta-nll", type=float, default=0.05, help="fail when candidate NLL - baseline NLL is above this many nats per token")
     qg.add_argument("--warn-fraction", type=float, default=0.5, help="warn above this fraction of --max-delta-nll")
-    qg.add_argument("--runner-arg", action="append", default=[], help="extra llama-perplexity argument (repeatable)")
+    qg.add_argument("--runner-arg", action="append", default=[], help="extra llama-perplexity argument for every model (repeatable)")
+    qg.add_argument(
+        "--candidate-runner",
+        default=None,
+        help="llama-perplexity for candidates. Default: --runner. Use this when the candidate is a repacked GGUF and needs the patched binary.",
+    )
+    qg.add_argument(
+        "--baseline-extra",
+        action="append",
+        default=[],
+        help="extra llama-perplexity argument for the baseline only (repeatable). Appended after --runner-arg. Use --offload none when this side's placement differs.",
+    )
+    qg.add_argument(
+        "--candidate-extra",
+        action="append",
+        default=[],
+        help="extra llama-perplexity argument for every candidate (repeatable). Appended after --runner-arg.",
+    )
     qg.add_argument("--work-dir", type=Path, help="where eval texts and per-run logs go (default: a new temp folder)")
     qg.add_argument("--timeout", type=float, default=3600.0, help="seconds allowed per llama-perplexity run")
     qg.add_argument("--dry-run", action="store_true", help="print the PowerShell commands and exit")
@@ -364,7 +415,10 @@ def main(argv: list[str] | None = None) -> int:
         "--kl-runner",
         default=None,
         help=(
-            "llama-server used for a second pass: forced-token KL and top-1 agreement. "
+            "llama-server for a second pass: KL and top-1 agreement. "
+            "b13104 returns logprobs for generated tokens only. "
+            "--kl-mode forced teacher-forces corpus prefixes (n_predict 1). "
+            "--kl-mode greedy-prefix scores each model's own continuation. "
             "llama-perplexity stays --runner. Omit this to keep the delta-NLL-only gate."
         ),
     )
@@ -378,8 +432,28 @@ def main(argv: list[str] | None = None) -> int:
     qg.add_argument(
         "--kl-endpoint",
         choices=["v1", "completion"],
-        default="v1",
-        help="v1 is /v1/completions with echo and max_tokens 0. completion is /completion with n_probs.",
+        default="completion",
+        help=(
+            "completion is /completion with n_probs and n_predict at least 1. "
+            "v1 is /v1/completions with logprobs and max_tokens at least 1. "
+            "b13104 echo and n_predict 0 return no prompt logprobs."
+        ),
+    )
+    qg.add_argument(
+        "--kl-mode",
+        choices=["forced", "greedy-prefix"],
+        default=None,
+        help=(
+            "forced (default with --kl-runner): teacher-forced corpus prefixes. "
+            "greedy-prefix: each model's own temperature-0 continuation. "
+            "The report and the receipt name the mode. Not valid with --kl-logits."
+        ),
+    )
+    qg.add_argument(
+        "--kl-max-positions",
+        type=int,
+        default=128,
+        help="logprob positions per domain. 0 scores every forced prefix that fits in --ctx, or 128 greedy tokens.",
     )
     qg.add_argument(
         "--max-kl",
@@ -393,7 +467,19 @@ def main(argv: list[str] | None = None) -> int:
         default=0.90,
         help="fail when top-1 token agreement is below this fraction (policy default 0.90, not a measurement)",
     )
-    qg.add_argument("--kl-server-arg", action="append", default=[], help="extra llama-server argument for the KL pass")
+    qg.add_argument("--kl-server-arg", action="append", default=[], help="extra llama-server argument for both KL sides (repeatable)")
+    qg.add_argument(
+        "--kl-baseline-arg",
+        action="append",
+        default=[],
+        help="extra llama-server argument for the KL baseline only (repeatable), for example --fit on",
+    )
+    qg.add_argument(
+        "--kl-candidate-arg",
+        action="append",
+        default=[],
+        help="extra llama-server argument for the KL candidate only (repeatable), for example -ngl 99 --fit off -ot",
+    )
     qg.add_argument("--kl-ready-timeout", type=float, default=300.0, help="seconds to wait for the KL server")
     add_receipt_args(qg)
     qg.set_defaults(func=_cmd_quality_gate)
@@ -583,7 +669,9 @@ def main(argv: list[str] | None = None) -> int:
     learn_stat.add_argument("--json", action="store_true")
     learn_stat.set_defaults(func=_cmd_learn_status)
 
-    args = parser.parse_args(argv)
+    if argv is None:
+        argv = sys.argv[1:]
+    args = parser.parse_args(_attach_flag_values(list(argv)))
     try:
         return args.func(args)
     except UserFacingError as exc:
@@ -1261,8 +1349,14 @@ def _cmd_quality_gate(args: argparse.Namespace) -> int:
         raise UserFacingError("--max-kl must be above 0 and --min-top1 in (0, 1]")
     if args.kl_topk < 1:
         raise UserFacingError("--kl-topk must be at least 1")
+    if args.kl_max_positions < 0:
+        raise UserFacingError("--kl-max-positions must be at least 0")
     if bool(args.kl_runner) and bool(args.kl_logits):
         raise UserFacingError("pass only one of --kl-runner and --kl-logits")
+    if args.kl_mode and not args.kl_runner:
+        raise UserFacingError("--kl-mode is the llama-server pass. Pass --kl-runner, or omit --kl-mode with --kl-logits.")
+    if args.candidate_runner:
+        qg.check_runner(args.candidate_runner)
     if args.kl_runner and args.reference_json:
         raise UserFacingError(
             "--kl-runner scores both GGUFs and needs --baseline. "
@@ -1284,7 +1378,17 @@ def _cmd_quality_gate(args: argparse.Namespace) -> int:
         seen[label] = seen.get(label, 0) + 1
         if seen[label] > 1:
             label = f"{label}#{seen[label]}"
-        candidates.append(qg.ModelSpec(label, path, list(args.candidate_ple) or shared))
+        candidates.append(
+            qg.ModelSpec(
+                label,
+                path,
+                list(args.candidate_ple) or shared,
+                runner=args.candidate_runner,
+                extra=list(args.candidate_extra),
+            )
+        )
+    if baseline is not None:
+        baseline.extra = list(args.baseline_extra)
     work_dir = args.work_dir or Path("quality-gate-work")
     settings = dict(ctx=args.ctx, batch=args.batch, chunks=args.chunks, offload=args.offload, load_mode=args.load_mode, extra=args.runner_arg)
     if args.dry_run:
@@ -1293,19 +1397,26 @@ def _cmd_quality_gate(args: argparse.Namespace) -> int:
         except ValueError as exc:
             raise UserFacingError(str(exc)) from exc
         if args.kl_runner:
-            from tierwiseai.logprobs import build_kl_server_argv
+            from tierwiseai.logprobs import KL_MODE_FORCED, build_kl_server_argv
 
+            kl_mode = args.kl_mode or KL_MODE_FORCED
             for spec in ([baseline] if baseline else []) + candidates:
                 kl_argv = build_kl_server_argv(
-                    args.kl_runner, spec.path, ple=spec.ple, ctx=args.ctx, extra=args.kl_server_arg
+                    args.kl_runner,
+                    spec.path,
+                    ple=spec.ple,
+                    ctx=args.ctx,
+                    extra=_kl_server_extra(args, spec, baseline),
                 )
-                lines.append(f"# kl {spec.label}")
+                lines.append(f"# kl {spec.label} mode={kl_mode}")
                 lines.append("# " + qg.ps_command(kl_argv))
         for line in lines:
             print(line)
         _emit_quality_receipt(args, sets=sets, result=None, dry_run=True, baseline=baseline, candidates=candidates)
         return 0
     qg.check_runner_exists(args.runner)
+    if args.candidate_runner:
+        qg.check_runner_exists(args.candidate_runner)
     reference = qg.load_reference(args.reference_json) if args.reference_json else None
 
     def _save(partial: dict) -> None:
@@ -1339,6 +1450,10 @@ def _cmd_quality_gate(args: argparse.Namespace) -> int:
         bad = [name for name, d in model["domains"].items() if d.get("status") != "ok"]
         if bad:
             print(f"warning: {model['label']}: llama-perplexity failed on {', '.join(bad)}; see the logs in {work_dir}", file=sys.stderr)
+            for name in bad:
+                detail = model["domains"][name].get("error")
+                if detail:
+                    print(f"warning: {model['label']}/{name}: {detail}", file=sys.stderr)
         elif overall.get("status") == "ok":
             print(f"{model['label']}: mean NLL {overall['mean_nll']:.4f}, PPL {overall['ppl']:.4f}, {overall['tokens_scored']} tokens scored")
     for cmp in result["comparisons"]:
@@ -1351,15 +1466,23 @@ def _cmd_quality_gate(args: argparse.Namespace) -> int:
     return qg.exit_code(result)
 
 
+def _kl_server_extra(args: argparse.Namespace, spec, baseline) -> list[str]:
+    side = args.kl_baseline_arg if spec is baseline else args.kl_candidate_arg
+    return list(args.kl_server_arg) + list(side)
+
+
 def _attach_quality_kl(args: argparse.Namespace, result: dict, sets, baseline, candidates, work_dir: Path) -> None:
     from tierwiseai import quality_gate as qg
-    from tierwiseai.logprobs import collect_from_server, load_kl_logits
+    from tierwiseai.logprobs import KL_MODE_FORCED, KL_MODE_LOGITS, collect_from_server, load_kl_logits
 
     kl_by: dict[str, dict] = {}
+    kl_mode = args.kl_mode or KL_MODE_FORCED
     if args.kl_logits:
         loaded = load_kl_logits(args.kl_logits)
+        modes = {str(pack.get("kl_mode") or KL_MODE_LOGITS) for pack in loaded.values()}
+        kl_mode = modes.pop() if len(modes) == 1 else KL_MODE_LOGITS
         for label, pack in loaded.items():
-            kl_by[label] = {"status": "ok", "domains": pack["domains"]}
+            kl_by[label] = {"status": "ok", "kl_mode": pack.get("kl_mode") or kl_mode, "domains": pack["domains"]}
     else:
         for spec in ([baseline] if baseline else []) + list(candidates):
             safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in spec.label)
@@ -1371,15 +1494,25 @@ def _attach_quality_kl(args: argparse.Namespace, result: dict, sets, baseline, c
                 ctx=args.ctx,
                 endpoint=args.kl_endpoint,
                 topk=args.kl_topk,
-                extra=args.kl_server_arg,
+                extra=_kl_server_extra(args, spec, baseline),
                 ready_timeout_s=args.kl_ready_timeout,
                 request_timeout_s=args.timeout,
                 log_dir=work_dir / f"kl-{safe}",
+                mode=args.kl_mode or KL_MODE_FORCED,
+                max_positions=args.kl_max_positions,
             )
             kl_by[spec.label] = collected
             if collected.get("status") != "ok":
+                detail = collected.get("error")
+                if not detail:
+                    failed = [
+                        str(row.get("error") or "empty response")
+                        for row in (collected.get("domains") or {}).values()
+                        if row.get("status") != "ok"
+                    ]
+                    detail = failed[0] if failed else "empty response"
                 print(
-                    f"warning: KL logprobs for {spec.label} were not scored ({collected.get('error') or 'empty response'})",
+                    f"warning: KL logprobs for {spec.label} were not scored ({detail})",
                     file=sys.stderr,
                 )
     qg.apply_kl(
@@ -1388,6 +1521,7 @@ def _attach_quality_kl(args: argparse.Namespace, result: dict, sets, baseline, c
         max_kl=args.max_kl,
         min_top1=args.min_top1,
         warn_fraction=args.warn_fraction,
+        kl_mode=kl_mode,
     )
 
 
@@ -1431,6 +1565,10 @@ def _emit_quality_receipt(args, *, sets, result, dry_run: bool, baseline, candid
     binary = hash_binary(args.runner)
     if binary:
         put_artifact(artifacts, methods, sizes, "binary", binary[0], "sha256", binary[1])
+    if args.candidate_runner and args.candidate_runner != args.runner:
+        cand_bin = hash_binary(args.candidate_runner)
+        if cand_bin:
+            put_artifact(artifacts, methods, sizes, "candidate_binary", cand_bin[0], "sha256", cand_bin[1])
     if args.kl_runner:
         kl_binary = hash_binary(args.kl_runner)
         if kl_binary:

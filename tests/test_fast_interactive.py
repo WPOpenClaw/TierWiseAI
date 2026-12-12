@@ -40,7 +40,7 @@ def test_preset_sets_mmap_mtp2_and_cpu_mtp_experts_in_one_ot():
     assert argv[argv.index("--spec-draft-n-max") + 1] == "2"
     assert out["fast_interactive"]["repacked_model"] is True
     assert any("33673" in w for w in out["warnings"])
-    assert any("not bit-stable" in w for w in out["warnings"])
+    assert any("did not repeat the same greedy text" in w for w in out["warnings"])
 
 
 def test_preset_does_not_mutate_input_and_is_idempotent():
