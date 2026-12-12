@@ -30,7 +30,7 @@ The CPU build used to prove this series compiles on the pinned commit:
 cmake -B build-cpu -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
   -DGGML_CUDA=OFF -DGGML_HIP=OFF -DGGML_METAL=OFF -DGGML_VULKAN=OFF \
   -DGGML_BLAS=OFF -DLLAMA_OPENSSL=OFF -DCMAKE_BUILD_TYPE=Release
-cmake --build build-cpu -j --target llama-cli llama-server llama-completion
+cmake --build build-cpu -j --target llama-cli llama-server llama-completion llama-perplexity
 ```
 
 That build was done in the development environment. `llama-cli --help` and
@@ -40,16 +40,23 @@ there. It is still part of the series. `git apply --check` covers it, and the
 Windows CUDA workflow compiles it.
 
 Prebuilt archives are produced by `.github/workflows/build-patched-llama.yml`.
-See [REPRODUCIBILITY.md](../../REPRODUCIBILITY.md).
+The Linux and Windows jobs compile and package `llama-perplexity` next to
+`llama-cli`, `llama-server`, and `llama-completion`. Official b13104
+`llama-perplexity` cannot load a repacked GGUF: `check_tensor_dims` rejects
+`blk.0.ffn_down_exps.weight` when the hot tensor's expert count is no longer
+the stock count (the tail lives in `.weight.cold`). The patched loader accepts
+that split. See [REPRODUCIBILITY.md](../../REPRODUCIBILITY.md).
 
 The published archives are the GitHub release
 [`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104):
 `tierwise-llama-b13104-win-cuda-x64.zip`, `tierwise-llama-b13104-linux-x64.tar.gz`,
 and `SHA256SUMS.txt`. The tag commit is `e7141d3`. That commit contains `0001`
 through `0004` only. `0005` and `0006` are in this tree, pending a fresh binary
-build. The published release notes do not list `0005` or `0006`. As of 12 Dec
-2026, no later release has replaced those archives. This file does not add a
-benchmark number and does not claim a new binary release.
+build. Those archives also predate the `llama-perplexity` package target, so
+they do not contain `llama-perplexity`. The published release notes do not list
+`0005` or `0006`. As of 12 Dec 2026, no later release has replaced those
+archives. This file does not add a benchmark number and does not claim a new
+binary release.
 
 ## Series
 

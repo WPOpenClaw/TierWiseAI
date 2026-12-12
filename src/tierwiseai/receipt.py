@@ -526,6 +526,8 @@ def quality_gate_metrics(result: Mapping[str, Any], *, dry_run: bool = False) ->
                 "top1_bps": bps(overall.get("top1_agreement")),
                 "kl_support": _optional_str(overall.get("kl_support")),
                 "kl_status": _optional_str(overall.get("kl_status")),
+                "kl_mode": _kl_mode(overall.get("kl_mode")),
+                "kl_positions": _kl_positions(overall),
                 "kl_infinite": bool(overall.get("kl_infinite")),
                 "domains": domains,
             }
@@ -553,6 +555,8 @@ def quality_gate_metrics(result: Mapping[str, Any], *, dry_run: bool = False) ->
         "kl_div_max_e6": headline.get("kl_div_max_e6"),
         "top1_bps": headline.get("top1_bps"),
         "kl_support": headline.get("kl_support"),
+        "kl_mode": headline.get("kl_mode"),
+        "kl_positions": headline.get("kl_positions"),
         "candidates": comparisons,
     }
 
@@ -668,3 +672,20 @@ def _optional_str(value: Any) -> str | None:
     if value is None:
         return None
     return str(value)
+
+
+def _kl_mode(value: Any) -> str | None:
+    """Short enum. Prose stays in the quality-gate report, not the receipt."""
+    if value in {"forced", "greedy-prefix", "logits-file"}:
+        return value
+    return None
+
+
+def _kl_positions(overall: Mapping[str, Any]) -> int | None:
+    status = overall.get("kl_status")
+    if status in {None, "not_measured"}:
+        return None
+    value = overall.get("kl_positions")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value

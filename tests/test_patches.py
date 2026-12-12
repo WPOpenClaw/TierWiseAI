@@ -78,6 +78,10 @@ def test_pin_and_series_exist():
     assert "release_tag" in workflow
     assert "llama-patched-*" in workflow
     assert "tierwise-llama-" in workflow
+    assert "llama-perplexity" in workflow
+    linux_build = (ROOT / "scripts" / "ci" / "build-linux-cpu.sh").read_text(encoding="utf-8")
+    assert "llama-perplexity" in linux_build
+    assert "llama-perplexity" in windows_build
     assert "win-cuda-x64" in workflow
     assert "linux-x64" in workflow
     assert "SHA256SUMS.txt" in workflow

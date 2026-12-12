@@ -101,7 +101,7 @@ jobs:
           ref="${{ needs.resolve.outputs.asset_ref }}"
           stage="tierwise-llama-${ref}-linux-x64"
           mkdir -p "$stage"
-          cp llama.cpp/build/bin/llama-cli llama.cpp/build/bin/llama-server llama.cpp/build/bin/llama-completion "$stage/"
+          cp llama.cpp/build/bin/llama-cli llama.cpp/build/bin/llama-server llama.cpp/build/bin/llama-completion llama.cpp/build/bin/llama-perplexity "$stage/"
           cp -a llama.cpp/build/bin/lib*.so* "$stage/"
           printf '%s\n' \
             "TierWiseAI patched llama.cpp" \
@@ -111,6 +111,7 @@ jobs:
             "Patches: pci= on --list-devices, --moe-cache-seed, Qwen3-MoE hot/cold tensors, and the MoE cache reseed route." \
             "GGML_GPU_HOST_FALLBACK is compiled only into the Windows CUDA archive." \
             "Shared libraries use an ORIGIN rpath. Run the binaries from this directory." \
+            "llama-perplexity is included so a repacked hot/cold GGUF can be scored. Official b13104 llama-perplexity cannot load that shape." \
             > "$stage/README.txt"
           tar -czf "tierwise-llama-${ref}-linux-x64.tar.gz" "$stage"
           ./llama.cpp/build/bin/llama-cli --help | grep -F -- '--moe-cache-seed'
@@ -213,7 +214,7 @@ jobs:
           }
           if ($null -eq $cli) { throw "llama-cli.exe was not built" }
           $exeDir = $cli.Directory.FullName
-          foreach ($name in @("llama-cli.exe", "llama-server.exe", "llama-completion.exe")) {
+          foreach ($name in @("llama-cli.exe", "llama-server.exe", "llama-completion.exe", "llama-perplexity.exe")) {
             $found = Join-Path $exeDir $name
             if (-not (Test-Path $found)) { throw "Build did not produce $name" }
             Copy-Item $found $stage -Force
@@ -224,7 +225,7 @@ jobs:
             $_.Name -like "cudart64_*.dll" -or $_.Name -like "cublas64_*.dll" -or $_.Name -like "cublasLt64_*.dll"
           } | ForEach-Object { $names[$_.Name] = $_.FullName }
           foreach ($path in $names.Values) { Copy-Item $path $stage -Force }
-          foreach ($name in @("llama-cli.exe", "llama-server.exe", "llama-completion.exe", "ggml-cuda.dll")) {
+          foreach ($name in @("llama-cli.exe", "llama-server.exe", "llama-completion.exe", "llama-perplexity.exe", "ggml-cuda.dll")) {
             if (-not (Test-Path (Join-Path $stage $name))) { throw "Package is missing $name" }
           }
           if (-not (Get-ChildItem $stage -Filter "cudart64_*.dll")) { throw "Package is missing cudart64 DLL" }
@@ -241,7 +242,8 @@ jobs:
             "upstream commit: ${{ needs.resolve.outputs.commit }}",
             "build: Windows x64, CUDA 12.4, architectures 86-real and 89-real.",
             "86 is the RTX 3060 laptop. 89 is the RTX 4080 Super.",
-            "The zip includes llama-cli.exe, llama-server.exe, llama-completion.exe, ggml and llama DLLs, and cudart/cublas DLLs.",
+            "The zip includes llama-cli.exe, llama-server.exe, llama-completion.exe, llama-perplexity.exe, ggml and llama DLLs, and cudart/cublas DLLs.",
+            "llama-perplexity.exe loads a repacked hot/cold GGUF. Official b13104 llama-perplexity cannot.",
             "CUDA 12.4 runs on drivers that support CUDA 12.4, including 580 and newer."
           ) | Set-Content -Path (Join-Path $stage "README.txt") -Encoding ascii
           $zip = Join-Path $env:GITHUB_WORKSPACE "tierwise-llama-$ref-win-cuda-x64.zip"
@@ -283,6 +285,7 @@ jobs:
             "Linux: x64 CPU build. GGML_GPU_HOST_FALLBACK is in the Windows CUDA binary." \
             "" \
             "Patches: pci= on --list-devices, --moe-cache-seed, GGML_GPU_HOST_FALLBACK, Qwen3-MoE hot/cold tensors, and MoE cache reseed." \
+            "Both archives include llama-perplexity, which loads a repacked hot/cold GGUF. Official b13104 llama-perplexity cannot." \
             "SHA256SUMS.txt covers the archives. No benchmark numbers are included." \
             > notes.md
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then

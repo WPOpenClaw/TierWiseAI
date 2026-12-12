@@ -24,7 +24,7 @@ One line per module, command, script, patch, and doc. Paths are relative to the 
 - [`src/tierwiseai/planner.py`](src/tierwiseai/planner.py) — `build_plan`, `build_argv`, `demote_coldest`, `choose_auto_kv`.
 - [`src/tierwiseai/probe.py`](src/tierwiseai/probe.py) — `probe_live`, `probe_mock`, `assemble`, `fingerprint`, `parse_nvidia_smi_csv`, `laptop_3060_snapshot`.
 - [`src/tierwiseai/publish.py`](src/tierwiseai/publish.py) — `publish_run`, `gpu_slug`, `select_artifacts`, `render_runs_index`. Copies a finished bench into `benchmarks/runs` and skips weights, traces, and credentials.
-- [`src/tierwiseai/quality_gate.py`](src/tierwiseai/quality_gate.py) — `tierwise quality-gate`: five-domain `llama-perplexity` delta-NLL, plus opt-in forced-token KL and top-1 agreement. The built-in corpus is a smoke test.
+- [`src/tierwiseai/quality_gate.py`](src/tierwiseai/quality_gate.py) — `tierwise quality-gate`: five-domain `llama-perplexity` delta-NLL, plus opt-in KL and top-1 (`--kl-mode forced` or `greedy-prefix`). The built-in corpus is a smoke test.
 - [`src/tierwiseai/logprobs.py`](src/tierwiseai/logprobs.py) — KL and top-1 from full distributions or top-k llama-server logprobs.
 - [`src/tierwiseai/receipt.py`](src/tierwiseai/receipt.py) — float-free `tierwise.receipt.v1` receipts. See [docs/RECEIPTS.md](docs/RECEIPTS.md).
 - [`src/tierwiseai/exit_codes.py`](src/tierwiseai/exit_codes.py) — process exit codes 0, 1, 2, and 3.

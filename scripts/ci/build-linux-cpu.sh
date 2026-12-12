@@ -16,4 +16,4 @@ cmake -S "$SRC" -B "$SRC/build" \
     -DLLAMA_BUILD_UI=OFF \
     -DLLAMA_USE_PREBUILT_UI=OFF \
     -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON
-cmake --build "$SRC/build" -j --target llama-cli llama-server llama-completion
+cmake --build "$SRC/build" -j --target llama-cli llama-server llama-completion llama-perplexity

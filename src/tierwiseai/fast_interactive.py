@@ -118,8 +118,8 @@ def apply_fast_interactive(
         )
     if info["spec_draft_n_max"]:
         warnings.append(
-            "MTP drafting is not bit-stable across runs on this GPU (math and coding A/B runs "
-            "reported text_stable false). Keep the default plan when exact repeatability matters."
+            "MTP drafting did not repeat the same greedy text on this GPU (math and coding A/B runs "
+            "reported text_stable false). Keep the default plan when a repeated launch should match."
         )
     out["warnings"] = warnings
     return out

@@ -1,6 +1,8 @@
-"""Forced-token KL and top-1 agreement, including top-k logprob responses."""
+"""KL and top-1 agreement, including b13104 generated-token logprobs."""
 
+import json
 import math
+import textwrap
 
 import pytest
 
@@ -165,10 +167,144 @@ def test_compare_uses_kl_thresholds_without_removing_delta_nll():
     assert absent["overall"]["kl_divergence"] is None
 
 
-def test_request_body_asks_for_echoed_prompt_tokens():
-    path, body = lp.request_body("forced text", topk=5, endpoint="v1")
+def test_kl_logits_mode_is_an_enum_not_prose(tmp_path):
+    path = tmp_path / "kl.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "tierwise.kl_logits/1",
+                "support": "topk",
+                "mode": "greedy-prefix",
+                "models": {"ref": {"math": [[{"token": "A", "logprob": -0.1}, {"token": "B", "logprob": -2.0}]]}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = lp.load_kl_logits(path)
+    assert loaded["ref"]["kl_mode"] == "greedy-prefix"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "tierwise.kl_logits/1",
+                "models": {"ref": {"math": [[{"token": "A", "logprob": -0.1}, {"token": "B", "logprob": -2.0}]]}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert lp.load_kl_logits(path)["ref"]["kl_mode"] == lp.KL_MODE_LOGITS
+
+
+def test_collect_empty_logprobs_stay_unavailable(tmp_path):
+    import stat
+
+    script = tmp_path / "llama-server"
+    script.write_text(
+        "#!" + __import__("sys").executable + "\n"
+        + textwrap.dedent(
+            """
+            import json, sys
+            from http.server import BaseHTTPRequestHandler, HTTPServer
+            argv = sys.argv[1:]
+            port = int(argv[argv.index("--port") + 1])
+
+            class H(BaseHTTPRequestHandler):
+                def log_message(self, *a):
+                    pass
+                def _send(self, doc):
+                    body = json.dumps(doc).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                def do_GET(self):
+                    self._send({"status": "ok"})
+                def do_POST(self):
+                    n = int(self.headers.get("Content-Length", "0"))
+                    self.rfile.read(n)
+                    if self.path.split("?", 1)[0].endswith("/tokenize"):
+                        self._send({"tokens": [{"id": 1, "piece": "Hello"}, {"id": 2, "piece": " world"}]})
+                        return
+                    self._send({"completion_probabilities": [], "choices": [{"logprobs": None}]})
+
+            HTTPServer(("127.0.0.1", port), H).serve_forever()
+            """
+        ),
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    collected = lp.collect_from_server(
+        str(script),
+        "model.gguf",
+        [("math", "Hello world")],
+        endpoint="completion",
+        mode=lp.KL_MODE_FORCED,
+        max_positions=2,
+        ready_timeout_s=10,
+        log_dir=tmp_path / "logs",
+        extra=["--fit", "on"],
+    )
+    assert collected["kl_mode"] == "forced"
+    assert collected["status"] == "failed"
+    assert "--fit" in collected["argv"] and "on" in collected["argv"]
+    row = collected["domains"]["math"]
+    assert row["status"] == "unavailable" and row["positions"] == []
+    assert "not a KL of 0" in row["error"]
+    scored = lp.score_pair([], [], ref_support="topk", cand_support="topk", max_kl=0.1, min_top1=0.9, warn_fraction=0.5)
+    assert scored["kl_divergence"] is None and scored["kl_status"] == "unavailable"
+
+
+def test_request_body_asks_for_one_generated_token_not_echo():
+    from tierwiseai.errors import UserFacingError
+
+    path, body = lp.completion_request("forced text", n_predict=1, topk=5, endpoint="v1")
     assert path == "/v1/completions"
-    assert body["echo"] is True and body["max_tokens"] == 0 and body["logprobs"] == 5
+    assert body["max_tokens"] == 1 and body["logprobs"] == 5
+    assert body["post_sampling_probs"] is False
+    assert "echo" not in body
     path, body = lp.request_body("forced text", topk=5, endpoint="completion")
     assert path == "/completion"
-    assert body["echo"] is True and body["n_predict"] == 0 and body["n_probs"] == 5
+    assert body["n_predict"] == 1 and body["n_probs"] == 5
+    assert body["post_sampling_probs"] is False
+    assert "echo" not in body
+    path, body = lp.completion_request("seed", n_predict=4, topk=3, endpoint="completion", greedy=True)
+    assert body["n_predict"] == 4 and body["ignore_eos"] is True
+    with pytest.raises(UserFacingError, match="n_predict 0"):
+        lp.completion_request("seed", n_predict=0, topk=5, endpoint="completion")
+
+
+def test_b13104_content_and_completion_probabilities_parse_as_topk():
+    row = {
+        "token": "Yes",
+        "logprob": -0.2,
+        "top_logprobs": [
+            {"token": "Yes", "logprob": -0.2, "id": 1},
+            {"token": "No", "logprob": -1.6, "id": 2},
+        ],
+    }
+    support, positions = lp.parse_logprob_response({"completion_probabilities": [row]})
+    assert support == "topk"
+    assert positions == [{"Yes": pytest.approx(-0.2), "No": pytest.approx(-1.6)}]
+    support, positions = lp.parse_logprob_response({"choices": [{"logprobs": {"content": [row, row]}}]})
+    assert support == "topk" and len(positions) == 2
+    # echo accepted, logprobs left null: no distribution to score.
+    support, positions = lp.parse_logprob_response({"choices": [{"text": "The capital", "logprobs": None}]})
+    assert positions == [] and support == "topk"
+    support, positions = lp.parse_logprob_response({"completion_probabilities": []})
+    assert positions == []
+
+
+def test_tokenize_pieces_and_prefix_caps():
+    pieces = lp.parse_tokenize_pieces(
+        {"tokens": [{"id": 1, "piece": "The"}, {"id": 2, "piece": [32, 99]}, {"id": 3, "piece": "at"}]}
+    )
+    assert pieces == ["The", " c", "at"]
+    assert lp.parse_tokenize_pieces({"tokens": [1, 2, 3]}) == []
+    text_pieces = ["a", "b", "c", "d", "e"]
+    assert lp.forced_prefixes(text_pieces, ctx=512, max_positions=2) == ["a", "ab"]
+    assert lp.forced_prefixes(text_pieces, ctx=4, max_positions=0) == ["a", "ab"]
+    assert lp.forced_prefixes(["only"], ctx=512, max_positions=0) == []
+    assert lp.greedy_count(0, 512) == 128
+    assert lp.greedy_count(0, 10) == 8
+    assert lp.greedy_count(4, 512) == 4
+    assert lp.greedy_prompt(text_pieces, "ignored", ctx=8, n_predict=4) == "ab"
