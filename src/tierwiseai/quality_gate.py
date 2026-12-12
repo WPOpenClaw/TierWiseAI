@@ -23,6 +23,14 @@ same number of tokens. The running mean NLL after chunk k gives chunk k's own me
 differencing, and that makes paired baseline/candidate chunk differences available for a
 standard error on delta NLL. The corpus is small by design, so read delta NLL together with its
 standard error. WikiText-2 through `--eval-file` is the usual reference text.
+
+Forced-token KL and top-1 agreement are a second, opt-in pass. llama-perplexity
+does not print the next-token distribution. ``--kl-runner`` asks llama-server
+for top-k logprobs on the same texts, and ``--kl-logits`` reads a saved
+distribution file. The approximation is recorded on the result as
+``kl_support`` (see ``tierwiseai.logprobs``). It is not filled in with a
+full-vocabulary KL the server did not return. Without either flag the KL
+fields are null and the delta-NLL verdict is unchanged.
 """
 
 from __future__ import annotations
@@ -40,14 +48,19 @@ import time
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from tierwiseai.errors import UserFacingError
+from tierwiseai.exit_codes import EXIT_GATE, EXIT_OK, EXIT_RUNTIME
+from tierwiseai.io_util import command_argv
 
 SCHEMA = "tierwise.quality_gate/1"
 DOMAINS = ("coding", "math", "reasoning", "writing", "agentic")
 DEFAULT_MAX_DELTA_NLL = 0.05
 DEFAULT_WARN_FRACTION = 0.5
+# Policy constants for the opt-in KL pass, not a published measurement.
+DEFAULT_MAX_KL = 0.10
+DEFAULT_MIN_TOP1 = 0.90
 OFFLOAD_MODES = ("fit", "cpu-moe", "none")
 # Runners that cannot score a fixed text. Named in the error so the fix is obvious.
 _WRONG_RUNNERS = ("server", "completion", "llama-cli", "bench")
@@ -318,7 +331,7 @@ def run_one(
     row: dict[str, Any] = {"argv": list(argv), "log": str(log_path)}
     try:
         proc = subprocess.run(
-            list(argv),
+            command_argv(argv),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env=full_env,
@@ -439,12 +452,115 @@ def _paired(base: Sequence[float], cand: Sequence[float]) -> tuple[float, float 
     return mean, se
 
 
+def _kl_blank() -> dict[str, Any]:
+    return {
+        "kl_divergence": None,
+        "kl_divergence_max": None,
+        "top1_agreement": None,
+        "kl_status": "not_measured",
+        "kl_support": None,
+        "kl_positions": 0,
+        "kl_infinite": False,
+        "kl_verdict": None,
+    }
+
+
+def _worse(left: str, right: str) -> str:
+    return left if _RANK.get(left, 2) >= _RANK.get(right, 2) else right
+
+
+def _copy_kl(target: dict[str, Any], metrics: Mapping[str, Any]) -> None:
+    for key in (
+        "kl_divergence",
+        "kl_divergence_max",
+        "top1_agreement",
+        "kl_status",
+        "kl_support",
+        "kl_positions",
+        "kl_infinite",
+        "kl_verdict",
+    ):
+        target[key] = metrics.get(key)
+
+
+def attach_kl_comparison(
+    cmp: dict[str, Any],
+    logprobs: dict[str, Any] | None,
+    *,
+    max_kl: float = DEFAULT_MAX_KL,
+    min_top1: float = DEFAULT_MIN_TOP1,
+    warn_fraction: float = DEFAULT_WARN_FRACTION,
+) -> bool:
+    """Add KL fields to one comparison. Returns True when a requested score is missing.
+
+    ``logprobs`` is None when the pass was not requested. Otherwise it carries
+    ``baseline`` and ``candidate`` maps of domain to position distributions
+    (token string to natural log probability), plus ``ref_support`` and
+    ``cand_support`` (``full`` or ``topk``).
+    """
+    rows: list[dict[str, Any]] = cmp["domains"]
+    overall: dict[str, Any] = cmp["overall"]
+    if logprobs is None:
+        for row in rows + [overall]:
+            row.update(_kl_blank())
+        cmp["kl_semantics"] = None
+        return False
+    from tierwiseai.logprobs import score_domains
+
+    names = [row["domain"] for row in rows]
+    scored = score_domains(
+        logprobs.get("baseline") or {},
+        logprobs.get("candidate") or {},
+        ref_support=str(logprobs.get("ref_support") or "topk"),
+        cand_support=str(logprobs.get("cand_support") or "topk"),
+        max_kl=max_kl,
+        min_top1=min_top1,
+        warn_fraction=warn_fraction,
+        domain_names=names,
+    )
+    notes: list[str] = cmp.setdefault("notes", [])
+    for row in rows:
+        metrics = scored["domains"].get(row["domain"]) or _kl_blank()
+        _copy_kl(row, metrics)
+        if "delta_nll" in row and metrics.get("kl_verdict") in (PASS, WARN, FAIL):
+            row["nll_status"] = row["status"]
+            row["status"] = _worse(row["nll_status"], metrics["kl_verdict"])
+        if metrics.get("length_mismatch"):
+            notes.append(
+                f"{row['domain']}: reference and candidate logprob sequences differ in length; "
+                "the shared prefix is paired"
+            )
+    _copy_kl(overall, scored["overall"])
+    if "delta_nll" in overall and scored["overall"].get("kl_verdict") in (PASS, WARN, FAIL):
+        overall["nll_status"] = overall["status"]
+        overall["status"] = _worse(overall["nll_status"], scored["overall"]["kl_verdict"])
+    failing = [row["domain"] for row in rows if row.get("status") == FAIL]
+    if failing and overall.get("status") == PASS:
+        overall["status"] = WARN
+        note = "overall is inside the limit, but these domains are not: " + ", ".join(failing)
+        if note not in notes:
+            notes.append(note)
+    cmp["verdict"] = overall.get("status", FAIL)
+    cmp["worst_status"] = (
+        max((row.get("status", FAIL) for row in rows + [overall]), key=lambda item: _RANK.get(item, 2))
+        if rows
+        else FAIL
+    )
+    cmp["kl_semantics"] = scored["semantics"] if scored["overall"].get("kl_status") == "ok" else None
+    cmp["max_kl"] = max_kl
+    cmp["min_top1"] = min_top1
+    return bool(scored["runtime_error"])
+
+
 def compare(
     baseline: dict[str, Any],
     candidate: dict[str, Any],
     *,
     max_delta_nll: float = DEFAULT_MAX_DELTA_NLL,
     warn_fraction: float = DEFAULT_WARN_FRACTION,
+    logprobs: dict[str, Any] | None = None,
+    max_kl: float = DEFAULT_MAX_KL,
+    min_top1: float = DEFAULT_MIN_TOP1,
 ) -> dict[str, Any]:
     """delta NLL = candidate - baseline, in nats per token. Positive means the candidate is worse."""
     rows: list[dict[str, Any]] = []
@@ -512,7 +628,7 @@ def compare(
             "or raise --chunks before trusting a small delta"
         )
     worst_status = max((r.get("status", FAIL) for r in rows + [overall]), key=lambda s: _RANK.get(s, 2)) if rows else FAIL
-    return {
+    result = {
         "baseline": baseline["label"],
         "candidate": candidate["label"],
         "max_delta_nll": max_delta_nll,
@@ -524,6 +640,8 @@ def compare(
         "worst_status": worst_status,
         "notes": notes,
     }
+    attach_kl_comparison(result, logprobs, max_kl=max_kl, min_top1=min_top1, warn_fraction=warn_fraction)
+    return result
 
 
 def _fmt(v: float | None, spec: str = ".4f") -> str:
@@ -550,8 +668,37 @@ def format_comparison(cmp: dict[str, Any]) -> str:
     if cmp.get("worst_domain"):
         lines.append(f"largest loss: {cmp['worst_domain']}")
     lines += [f"note: {n}" for n in cmp.get("notes", [])]
+    lines.extend(_format_kl_lines(cmp))
     lines.append(f"VERDICT {cmp['candidate']}: {str(cmp['verdict']).upper()}")
     return "\n".join(lines)
+
+
+def _format_kl_lines(cmp: dict[str, Any]) -> list[str]:
+    overall = cmp.get("overall") or {}
+    status = overall.get("kl_status") or "not_measured"
+    if status == "not_measured":
+        return [
+            "KL: not measured (delta NLL only). "
+            "Pass --kl-runner or --kl-logits to score forced-token KL and top-1 agreement."
+        ]
+    if status != "ok":
+        return [f"KL: {status}. No distribution was scored, so this is not a KL of 0."]
+    lines = [
+        f"KL support: {overall.get('kl_support')}  "
+        f"(fail mean KL > {cmp.get('max_kl', DEFAULT_MAX_KL)}, "
+        f"fail top-1 < {cmp.get('min_top1', DEFAULT_MIN_TOP1)})",
+        "domain       KL mean    KL max     top-1",
+    ]
+    for row in list(cmp.get("domains") or []) + [dict(overall, domain="OVERALL")]:
+        lines.append(
+            f"{str(row.get('domain')):<12} {_fmt(row.get('kl_divergence')):>9} "
+            f"{_fmt(row.get('kl_divergence_max')):>9} {_fmt(row.get('top1_agreement'), '.3f'):>9}"
+        )
+    if overall.get("kl_infinite"):
+        lines.append("KL is infinite on at least one token (the candidate put no mass where the reference had some).")
+    if cmp.get("kl_semantics"):
+        lines.append(str(cmp["kl_semantics"]))
+    return lines
 
 
 # --------------------------------------------------------------------------- reference files
@@ -587,6 +734,8 @@ def run_gate(
     extra: Sequence[str] = (),
     max_delta_nll: float = DEFAULT_MAX_DELTA_NLL,
     warn_fraction: float = DEFAULT_WARN_FRACTION,
+    max_kl: float = DEFAULT_MAX_KL,
+    min_top1: float = DEFAULT_MIN_TOP1,
     work_dir: Path | None = None,
     timeout_s: float = 3600.0,
     on_progress=None,
@@ -600,6 +749,7 @@ def run_gate(
         "settings": {
             "ctx": ctx, "batch": batch, "chunks": chunks, "offload": offload, "load_mode": load_mode,
             "scored_tokens_per_chunk": ctx - 1 - ctx // 2, "max_delta_nll": max_delta_nll, "warn_fraction": warn_fraction,
+            "max_kl": max_kl, "min_top1": min_top1,
         },
         "eval_sets": [{"name": s.name, "source": s.source, "chars": len(s.text), "sha256": s.sha256} for s in sets],
         "models": [],
@@ -651,11 +801,70 @@ def dry_run_lines(
 
 
 def exit_code(result: dict[str, Any]) -> int:
-    """1 when a run failed or any candidate verdict is fail. warn is 0."""
+    """0 pass (warn included), 1 gate fail, 3 runner or logprobs failure.
+
+    A requested KL pass that returns no distribution is 3. It is not a KL of 0
+    and it is not a delta-NLL pass.
+    """
+    if result.get("kl_runtime_error"):
+        return EXIT_RUNTIME
     for model in result.get("models", []):
-        if model.get("overall", {}).get("status") not in ("ok", None) and model.get("domains"):
-            return 1
+        domains = model.get("domains") or {}
+        for domain in domains.values():
+            if domain.get("status") not in ("ok", None):
+                return EXIT_RUNTIME
+        overall = model.get("overall") or {}
+        if domains and overall.get("status") not in ("ok", "partial", None):
+            return EXIT_RUNTIME
     for cmp in result.get("comparisons", []):
         if cmp.get("verdict") == FAIL:
-            return 1
-    return 0
+            return EXIT_GATE
+    return EXIT_OK
+
+
+def apply_kl(
+    result: dict[str, Any],
+    kl_by_label: Mapping[str, Mapping[str, Any]],
+    *,
+    max_kl: float = DEFAULT_MAX_KL,
+    min_top1: float = DEFAULT_MIN_TOP1,
+    warn_fraction: float = DEFAULT_WARN_FRACTION,
+) -> None:
+    """Score forced-token KL for comparisons already produced by ``run_gate``."""
+    runtime = False
+    base_label = result.get("baseline")
+    for cmp in result.get("comparisons") or []:
+        base = kl_by_label.get(base_label) or {}
+        cand = kl_by_label.get(cmp.get("candidate")) or {}
+        if base.get("status") == "failed" or cand.get("status") == "failed" or not base or not cand:
+            runtime = True
+        logprobs = {
+            "baseline": {
+                name: row.get("positions") or []
+                for name, row in (base.get("domains") or {}).items()
+                if row.get("status") == "ok"
+            },
+            "candidate": {
+                name: row.get("positions") or []
+                for name, row in (cand.get("domains") or {}).items()
+                if row.get("status") == "ok"
+            },
+            "ref_support": _pack_support(base),
+            "cand_support": _pack_support(cand),
+        }
+        if attach_kl_comparison(
+            cmp, logprobs, max_kl=max_kl, min_top1=min_top1, warn_fraction=warn_fraction
+        ):
+            runtime = True
+    result["kl_runtime_error"] = runtime
+    settings = result.get("settings")
+    if isinstance(settings, dict):
+        settings["max_kl"] = max_kl
+        settings["min_top1"] = min_top1
+
+
+def _pack_support(pack: Mapping[str, Any]) -> str:
+    supports = {str(row.get("support") or "topk") for row in (pack.get("domains") or {}).values()}
+    if supports == {"full"}:
+        return "full"
+    return "topk"

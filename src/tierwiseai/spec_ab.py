@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
+from tierwiseai.exit_codes import EXIT_GATE, EXIT_OK, EXIT_RUNTIME
+from tierwiseai.io_util import command_argv
 from tierwiseai.planner import MTP_DRAFT_CAP, clamp_spec_drafts
 
 # Same cold rule the bench uses for repacked GGUFs (scripts/windows/bench.ps1 Get-RepackArgv).
@@ -273,7 +275,7 @@ def run_variant(
     full_env.update(env or {})
     t0 = time.monotonic()
     with open(log_path, "wb") as log:
-        proc = subprocess.Popen(variant.argv, stdout=log, stderr=subprocess.STDOUT, env=full_env)
+        proc = subprocess.Popen(command_argv(variant.argv), stdout=log, stderr=subprocess.STDOUT, env=full_env)
         try:
             if not _wait_ready(proc, base, ready_timeout_s):
                 row["status"] = "failed" if proc.poll() is not None else "timeout"
@@ -333,6 +335,7 @@ def summarize(rows: list[dict], *, threshold: float = WORTH_IT_DECODE_SPEEDUP) -
     for row in rows:
         entry: dict[str, Any] = {k: row.get(k) for k in ("variant", "load_mode", "draft_n", "status")}
         entry["ready_s"] = row.get("ready_s")
+        entry["text_stable"] = row.get("text_stable") if isinstance(row.get("text_stable"), bool) else None
         samples = row.get("samples") or []
         entry["prompt_tok_s"] = _median([s.get("prompt_tok_s") for s in samples])
         entry["gen_tok_s"] = _median([s.get("gen_tok_s") for s in samples])
@@ -382,7 +385,53 @@ def format_summary(summary: dict) -> str:
             )
         )
     lines += summary.get("verdicts", [])
+    for entry in summary["variants"]:
+        if entry.get("draft_n", 0) > 0 and entry.get("text_stable") is not None:
+            lines.append(f"{entry['variant']}: text_stable {str(entry['text_stable']).lower()}")
     return "\n".join(lines)
+
+
+def evaluate_stability(
+    rows: Sequence[dict],
+    *,
+    require: bool = False,
+    domain: str | None = None,
+    required_domains: Sequence[str] = (),
+) -> dict[str, Any]:
+    """MTP repeat stability. Off unless ``require`` or this ``domain`` is listed.
+
+    ``text_stable`` is false when greedy repeats of one MTP variant disagree.
+    The default leaves the process exit code alone (the historical behaviour)
+    and still records the flag. ``--require-text-stable`` fails the gate.
+    ``--require-stable-domains math,coding`` fails it only when ``--domain``
+    is one of those names. A listed domain with no ``--domain`` is a CLI error
+    raised by the caller, not a silent pass.
+    """
+    required = [item for item in required_domains if item]
+    applies = bool(require) or (bool(domain) and domain in required)
+    unstable = [
+        str(row.get("variant"))
+        for row in rows
+        if int(row.get("draft_n") or 0) > 0 and row.get("status") == "ok" and row.get("text_stable") is False
+    ]
+    return {
+        "required": applies,
+        "domain": domain,
+        "required_domains": list(required),
+        "unstable_variants": unstable,
+        "passed": not (applies and unstable),
+    }
+
+
+def exit_code(result: dict) -> int:
+    """0 pass, 1 required MTP stability failed, 3 a variant did not finish."""
+    rows = result.get("rows") or []
+    if any(row.get("status") != "ok" for row in rows):
+        return EXIT_RUNTIME
+    stability = result.get("stability") or {}
+    if stability.get("required") and not stability.get("passed", True):
+        return EXIT_GATE
+    return EXIT_OK
 
 
 def run_ab(

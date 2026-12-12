@@ -15,6 +15,7 @@ import pytest
 from tierwiseai import quality_gate as qg
 from tierwiseai.cli import main
 from tierwiseai.errors import UserFacingError
+from tierwiseai.io_util import command_argv, shebang_interpreter
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -152,6 +153,19 @@ def test_powershell_quoting_uses_call_operator_for_paths_with_spaces():
 def test_wrong_runners_are_refused_with_the_reason(name):
     with pytest.raises(UserFacingError, match="cannot score a fixed text"):
         qg.check_runner(name)
+
+
+def test_windows_shebang_runner_is_started_with_its_interpreter(tmp_path):
+    script = tmp_path / "llama-perplexity"
+    script.write_text("#!" + sys.executable + "\nprint('ok')\n", encoding="utf-8")
+    assert shebang_interpreter(str(script)) == sys.executable
+    argv = command_argv([str(script), "-m", "base.gguf"])
+    if os.name == "nt":
+        assert argv[:2] == [sys.executable, str(script)]
+        assert argv[2:] == ["-m", "base.gguf"]
+    else:
+        assert argv == [str(script), "-m", "base.gguf"]
+    assert command_argv(["llama-perplexity.exe", "-m", "a.gguf"]) == ["llama-perplexity.exe", "-m", "a.gguf"]
 
 
 def test_missing_runner_points_at_the_docs(tmp_path):
@@ -342,7 +356,7 @@ def test_cli_reference_json_reuses_the_baseline_and_rejects_other_settings(fake_
 def test_cli_failed_runs_are_reported_and_exit_nonzero(fake_runner, tmp_path, capsys):
     code, doc = _run(fake_runner, tmp_path, "--baseline", "base.gguf", "--candidate", "crash.gguf")
     err = capsys.readouterr().err
-    assert code == 1
+    assert code == 3
     cand = doc["models"][1]
     assert cand["overall"]["status"] == "failed"
     assert cand["domains"]["math"]["status"] == "failed" and cand["domains"]["math"]["exit_code"] == 3
@@ -387,3 +401,117 @@ def test_cli_dry_run_prints_powershell_commands_and_runs_nothing(tmp_path, capsy
 def test_label_for_strips_shard_suffix_and_model_prefix():
     assert qg.label_for(r"E:\m\Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf") == "UD-Q2_K_XL"
     assert qg.label_for("/x/some-model.gguf") == "some-model"
+
+
+FAKE_KL_SERVER = textwrap.dedent(
+    """
+    import json, sys
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    argv = sys.argv[1:]
+    def opt(name, default=None):
+        return argv[argv.index(name) + 1] if name in argv else default
+    port = int(opt("--port"))
+    shift = "shift" in (opt("-m") or "")
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+        def _send(self, doc):
+            body = json.dumps(doc).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def do_GET(self):
+            self._send({"status": "ok"})
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(n)
+            top = {"B": -0.2, "A": -1.2, "C": -2.0} if shift else {"A": -0.1, "B": -2.0, "C": -3.0}
+            self._send({
+                "choices": [{
+                    "logprobs": {
+                        "tokens": ["A", "A", "A", "A"],
+                        "token_logprobs": [-0.1, -0.1, -0.1, -0.1],
+                        "top_logprobs": [dict(top) for _ in range(4)],
+                    }
+                }]
+            })
+
+    HTTPServer(("127.0.0.1", port), H).serve_forever()
+    """
+)
+
+
+def test_cli_kl_and_top1_fail_the_gate_and_the_receipt_has_no_floats(fake_runner, tmp_path):
+    kl = tmp_path / "llama-kl-server"
+    kl.write_text("#!" + sys.executable + "\n" + FAKE_KL_SERVER, encoding="utf-8")
+    kl.chmod(kl.stat().st_mode | stat.S_IXUSR)
+    receipt = tmp_path / "receipt.json"
+    code, doc = _run(
+        fake_runner,
+        tmp_path,
+        "--baseline",
+        "base.gguf",
+        "--candidate",
+        "shift.gguf",
+        "--domains",
+        "math",
+        "--kl-runner",
+        str(kl),
+        "--kl-ready-timeout",
+        "30",
+        "--receipt",
+        str(receipt),
+        "--max-kl",
+        "0.10",
+        "--min-top1",
+        "0.90",
+    )
+    assert code == 1
+    cmp = doc["comparisons"][0]
+    assert cmp["domains"][0]["delta_nll"] == pytest.approx(0.0, abs=1e-9)
+    assert cmp["domains"][0]["nll_status"] == "pass"
+    assert cmp["overall"]["top1_agreement"] == 0.0
+    assert cmp["overall"]["kl_divergence"] > 0
+    assert cmp["overall"]["kl_support"] == "topk_intersection_renormalized"
+    assert cmp["verdict"] == "fail"
+    assert "not the full-vocabulary KL" in cmp["kl_semantics"]
+    body = receipt.read_text(encoding="utf-8")
+    assert qg.corpus_text("math") not in body
+    loaded = json.loads(body)
+    from test_receipt import _assert_gate_receipt
+
+    _assert_gate_receipt(loaded)
+    assert loaded["stage"] == "quality_gate"
+    assert loaded["metrics"]["quality_gate_passed"] is False
+    assert isinstance(loaded["metrics"]["kl_div_e6"], int) and loaded["metrics"]["kl_div_e6"] > 0
+    assert loaded["metrics"]["top1_bps"] == 0
+    assert loaded["metrics"]["candidates"][0]["domains"][0]["domain"] == "math"
+
+
+def test_cli_empty_logprobs_are_a_runtime_failure_not_a_zero_kl(fake_runner, tmp_path, capsys):
+    dead = tmp_path / "dead-server"
+    dead.write_text("#!" + sys.executable + "\nimport sys\nsys.exit(3)\n", encoding="utf-8")
+    dead.chmod(dead.stat().st_mode | stat.S_IXUSR)
+    code, doc = _run(
+        fake_runner,
+        tmp_path,
+        "--baseline",
+        "base.gguf",
+        "--candidate",
+        "good.gguf",
+        "--domains",
+        "math",
+        "--kl-runner",
+        str(dead),
+        "--kl-ready-timeout",
+        "5",
+    )
+    err = capsys.readouterr().err
+    assert code == 3
+    assert doc["kl_runtime_error"] is True
+    assert doc["comparisons"][0]["overall"]["kl_divergence"] is None
+    assert "not scored" in err or "did not become ready" in err or "exited" in err

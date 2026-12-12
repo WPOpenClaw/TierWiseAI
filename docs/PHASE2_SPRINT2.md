@@ -78,7 +78,7 @@ The Q4_K_M profile is reused for the new quant's repack; a fresh heatmap on the 
 - ΔNLL = candidate NLL minus baseline NLL, in nats per token. Positive is worse. Verdict: fail above `--max-delta-nll` (default 0.05), warn above half of that. Overall is downgraded to warn when any single domain fails.
 - Each domain is scored in its own llama-perplexity run. The second half of every `--ctx` window (default 512) is scored, about 255 tokens per chunk. The built-in corpus (`src/tierwiseai/data/qg_corpus_*.txt`, rebuilt by `scripts/make_quality_corpus.py`) was expected to give about 1,000 to 1,300 scored tokens per domain. The measured run in section 5 scored 1,020 (writing) to 1,785 (math). Read ΔNLL with its paired standard error; wide ones are marked noisy. For a firmer number pass WikiText-2 with `--eval-file wiki.test.raw`.
 - The corpus is a smoke test, not a benchmark: coding is this repo's Python, math and reasoning are seeded worked solutions with computed answers, writing is repo prose, agentic is seeded tool-call transcripts.
-- Not implemented: KL divergence and top-1 agreement (`--kl-divergence` needs a saved logits file for the baseline).
+- The 11 Dec 2026 run did not score KL divergence or top-1 agreement. The command now does, when `--kl-runner` or `--kl-logits` is set ([docs/RECEIPTS.md](RECEIPTS.md)). This section's table is delta NLL only. No KL number from the laptop is in this file.
 - Run time per model has not been measured.
 
 ## 5. Measured results (RTX 3060 6 GB laptop, 11 Dec 2026)

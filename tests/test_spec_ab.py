@@ -27,6 +27,7 @@ FAKE_SERVER = textwrap.dedent(
         sys.exit(3)
     time.sleep(0.2 if opt("--load-mode") == "mmap" else 0.6)
     TEXT = "same greedy text" if "--fake-diverge" not in argv or not n_draft else "same greedy tXt"
+    HITS = {"n": 0}
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -45,12 +46,16 @@ FAKE_SERVER = textwrap.dedent(
             req = json.loads(self.rfile.read(n))
             assert req["temperature"] == 0.0 and req["top_k"] == 1 and req["cache_prompt"] is False
             gen = 30.0 * (1.5 if n_draft == 2 else 1.05 if n_draft == 1 else 1.0)
+            HITS["n"] += 1
+            content = TEXT
+            if "--fake-unstable" in argv and n_draft and HITS["n"] > 1:
+                content = TEXT + "-" + str(HITS["n"])
             t = {"prompt_n": 100, "prompt_per_second": 120.0, "predicted_n": req["n_predict"],
                  "predicted_per_second": gen}
             if n_draft:
                 t["draft_n"] = 100
                 t["draft_n_accepted"] = 60 if n_draft == 2 else 40
-            self._send({"content": TEXT, "tokens_predicted": req["n_predict"], "timings": t})
+            self._send({"content": content, "tokens_predicted": req["n_predict"], "timings": t})
 
     HTTPServer(("127.0.0.1", port), H).serve_forever()
     """
@@ -180,3 +185,52 @@ def test_crashing_mtp_variant_is_reported_not_raised(fake_runner, tmp_path):
     assert mtp["status"] == "failed" and mtp["exit_code"] == 3
     assert any("GGML_ASSERT" in line for line in mtp["log_tail"])
     assert result["summary"]["verdicts"] == []
+    assert spec_ab.exit_code(result) == 3
+
+
+def test_unstable_repeats_fail_only_when_the_gate_is_required(fake_runner, tmp_path):
+    result = _run(fake_runner, tmp_path, extra=["--fake-unstable"], draft_ns=(2,), load_modes=("none",))
+    mtp = result["rows"][1]
+    assert mtp["text_stable"] is False
+    result["stability"] = spec_ab.evaluate_stability(result["rows"], require=False)
+    assert result["stability"]["passed"] is True
+    assert spec_ab.exit_code(result) == 0
+    result["stability"] = spec_ab.evaluate_stability(result["rows"], require=True)
+    assert result["stability"]["unstable_variants"] == ["repacked-mtp2[none]"]
+    assert spec_ab.exit_code(result) == 1
+    skipped = spec_ab.evaluate_stability(result["rows"], domain="writing", required_domains=["math", "coding"])
+    assert skipped["required"] is False and skipped["passed"] is True
+    required = spec_ab.evaluate_stability(result["rows"], domain="math", required_domains=["math", "coding"])
+    assert required["required"] is True and required["passed"] is False
+
+
+def test_cli_stability_exit_codes_and_hash_only_receipt(fake_runner, tmp_path):
+    script = tmp_path / "llama-server"
+    script.write_text("#!" + sys.executable + "\n" + FAKE_SERVER, encoding="utf-8")
+    script.chmod(script.stat().st_mode | 0o755)
+    prompt = tmp_path / "prompt.txt"
+    sentinel = "ZW_PROMPT_SENTINEL_9f3a_do_not_leak"
+    prompt.write_text(sentinel + "\n", encoding="utf-8")
+    receipt = tmp_path / "receipt.json"
+    out = tmp_path / "spec.json"
+    code = main([
+        "spec-ab", "--runner", str(script), "--model", str(tmp_path / "missing.gguf"),
+        "--prompt-file", str(prompt), "--mtp-block", "40", "--draft-n", "2",
+        "--load-mode", "none", "--n-predict", "8", "--repeats", "2",
+        "--server-arg=--fake-unstable", "--require-text-stable",
+        "--domain", "math", "-o", str(out), "--receipt", str(receipt),
+        "--ready-timeout", "30",
+    ])
+    assert code == 1
+    body = receipt.read_text(encoding="utf-8")
+    assert sentinel not in body
+    assert "same greedy text" not in body
+    doc = json.loads(body)
+    assert doc["metrics"]["spec_ab_passed"] is False
+    assert doc["metrics"]["text_stable"] is False
+    assert isinstance(doc["metrics"]["variants"][1]["gen_tok_per_s_x100"], int)
+    cap = main([
+        "spec-ab", "--runner", str(script), "--model", "m.gguf", "--prompt-file", str(prompt),
+        "--require-stable-domains", "math", "--dry-run",
+    ])
+    assert cap == 2

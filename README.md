@@ -8,7 +8,7 @@ It is a planner and a wrapper. It is not a fork of llama.cpp. The patch series
 started in `0.2.0a1` and is pinned to llama.cpp release `b13104`
 (`60caf033b86575d49e4f8455c4f793d60fab9217`).
 The full write-up is [docs/REPORT.md](docs/REPORT.md).
-[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) is the `0.3.0a1` source map.
+[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) is the `0.4.0a1` status page. Its later sections keep the `0.3.0a1` source map.
 The current roadmap is [ROADMAP.md](ROADMAP.md).
 The technical whitepaper is [docs/WHITEPAPER.md](docs/WHITEPAPER.md).
 It keeps measured laptop tokens/s, cost-model microseconds, and the
@@ -73,7 +73,8 @@ has only the RTX 3060 Laptop.
 
 - With drafting off, placement is bit-exact on stock GGUF weights. `tierwise repack` reorders experts into a hot prefix and a `.weight.cold` tail. The values stay the publisher's values. The patched loader is specified to match the stock file in that mode. A logit-level repack-versus-stock comparison is not in the published runs. Sprint 2 scored the stock files and treats the repack as the same model because only the order changes.
 - Opt-in MTP (`--fast-interactive`, `--spec-type draft-mtp`) is a different path. Sprint 1 records `text_stable: false` on math and coding. Sprint 2 records `text_matches_control: false` on `UD-Q2_K_XL` `repacked-mtp2[none]`.
-- `tierwise quality-gate` is a smoke test of the built-in corpus. It is not a general quality benchmark. A negative delta NLL on that corpus means no measurable loss on this corpus.
+- `tierwise quality-gate` is a smoke test of the built-in corpus. It is not a general quality benchmark. A negative delta NLL on that corpus means no measurable loss on this corpus. Forced-token KL and top-1 agreement are opt-in (`--kl-runner` or `--kl-logits`). Top-k logprobs are labeled `topk_intersection_renormalized` and are not a full-vocabulary KL.
+- `quality-gate`, `spec-ab`, `bench`, `profile task`, and `repack` accept `--receipt` and write a float-free `tierwise.receipt.v1` file (hashes and fixed-point metrics, no prompt text). Exit codes are 0 pass, 1 gate failure, 2 CLI error, 3 runtime error. See [docs/RECEIPTS.md](docs/RECEIPTS.md). `spec-ab` exits 0 when `text_stable` is false unless `--require-text-stable` or `--require-stable-domains` is set.
 - Every published tokens/s figure is from one machine: an RTX 3060 Laptop, 6 GB VRAM, 32 GB RAM, Windows 11. It does not transfer to another GPU.
 
 The target machine is an RTX 4080 Super (16 GB) in front, two AMD Radeon AI

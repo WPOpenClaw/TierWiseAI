@@ -1,0 +1,153 @@
+# Receipts, KL, and exit codes
+
+`quality-gate`, `spec-ab`, `bench`, `profile task`, and `repack` can write a
+`tierwise.receipt.v1` file with `--receipt PATH`. The file is the facts object
+a hash-only compliance chain appends. It is not the `-o` JSON. The `-o` JSON
+keeps the previous fields, including floats, so existing consumers still parse
+it. The receipt does not.
+
+No prompt text and no generated completion is written. A string of 12 or more
+characters that the command read as an input or a completion makes `--receipt`
+fail instead of writing the file.
+
+## Exit codes
+
+These commands do not prompt.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Pass or success. `quality-gate` warn is 0. |
+| 1 | The run finished and a gate failed. |
+| 2 | CLI usage, or another error printed as `error:`. |
+| 3 | The runner did not finish: timeout, crash, request failure, or a requested logprobs pass that returned nothing to score. |
+
+Runtime failure wins over a gate failure when both are true. `spec-ab` exits 0
+when `text_stable` is false unless `--require-text-stable` is set, or
+`--domain` is one of the names in `--require-stable-domains`.
+`--require-stable-domains` without `--domain` is exit 2.
+
+## Receipt shape
+
+Allowed JSON values are strings, integers, booleans, null, arrays, and objects.
+No floats. Nesting is at most 32. SHA-256 digests are 64 lowercase hex
+characters. `canonical_bytes` in `src/tierwiseai/receipt.py` sorts keys, drops
+insignificant whitespace, and raises `ValueError` if a float is present.
+
+These keys are rejected anywhere in the tree: `prompt`, `response`, `message`,
+`messages`, `completion`, `reasoning`, `chain_of_thought`, `llm_output`,
+`narrative`, `assistant`, `system`, `user_text`, `justification_prose`.
+
+Top-level fields:
+
+| Field | Value |
+| --- | --- |
+| `schema_version` | `tierwise.receipt.v1` |
+| `review_status` | `working-draft` |
+| `stage` | `profile`, `repack`, `quality_gate`, `spec_ab`, or `bench` |
+| `run_id` | unique string |
+| `scope` | `tierwise.<stage>` |
+| `purpose` | `model_optimisation_verification` |
+| `destination` | `--receipt-destination`, default `ezai_local_inference` |
+| `data_classes` | non-empty list of strings, such as `model_weights` and `eval_corpus` |
+| `oversight_required` | `false` |
+| `evidence_refs` | non-empty list of the digests in `artifacts` |
+| `artifacts` | named 64-hex digests |
+| `flags` | non-secret CLI flags. Floats are decimal strings such as `"0.05"`. |
+| `metrics` | fixed-point integers and booleans, including `passed` |
+
+`command`, `tierwise_version`, `created_at`, `hash_methods`, and `file_bytes`
+are also set. `created_at` is UTC `YYYY-MM-DDTHH:MM:SSZ`.
+
+`metrics.passed` is true when the process exit code is 0. Gate commands also
+set `quality_gate_passed` or `spec_ab_passed`.
+
+Fixed-point scales:
+
+| Field | Scale |
+| --- | --- |
+| `kl_div_e6`, `kl_div_max_e6`, `delta_nll_e6`, `ppl_e6` | value times 1,000,000 |
+| `top1_bps`, `acceptance_bps` | fraction times 10,000 (1.0 is 10000) |
+| `gen_tok_per_s_x100`, `prompt_tok_per_s_x100`, `measured_tok_per_s_x100` | tokens per second times 100 |
+| `decode_speedup_e3`, `ppl_change_pct_e3` | value times 1,000 |
+| `hot_coverage_e6` | fraction times 1,000,000 |
+| `estimated_expert_us_x100` | cost-model microseconds times 100. This is not tokens/s. |
+
+An infinite KL is `kl_infinite: true` and a null `kl_div_e6`. It is not a large integer.
+
+## Hashes
+
+`--receipt-hash sha256` (the default) streams each model file. A 15–22 GiB GGUF
+is a full read.
+
+`--receipt-hash fast` writes SHA-256 of this preimage, not of the file:
+
+```text
+tierwise.file_fingerprint.v1\n
+<size in bytes>\n
+<first 4 MiB>
+<last 4 MiB, when the file is longer than 4 MiB>
+```
+
+The artifact key is then `source_model_fingerprint_sha256` (or
+`output_model_fingerprint_sha256`, `candidate_model_fingerprint_sha256`).
+`hash_methods` says `tierwise.file_fingerprint.v1`. `file_bytes` stores the
+size. Runner binaries, prompt files, profiles, and PLE shards stay full
+SHA-256. The corpus digest for `quality-gate` is the existing
+`corpus_fingerprint` (SHA-256 over `ctx`, `chunks`, and each eval set's name
+and text hash). The raw corpus is not in the receipt.
+
+A `bench --mock` run hashes a synthetic model identity
+(`tierwise.mock_model.v1`). That digest is not a GGUF hash.
+
+## quality-gate KL and top-1
+
+Delta NLL is unchanged. KL is off unless `--kl-runner LLAMA_SERVER` or
+`--kl-logits FILE` is set. Pass only one of them. `--kl-runner` needs
+`--baseline`, because each GGUF is loaded in its own server.
+`--reference-json` can be paired with `--kl-logits` when both distributions
+are already saved.
+
+`--kl-endpoint v1` (the default) posts to `/v1/completions` with `echo: true`,
+`max_tokens: 0`, `logprobs: K`, and `temperature: 0`. That asks for logprobs of
+the prompt tokens, which are the forced tokens. `--kl-endpoint completion`
+posts to `/completion` with `n_predict: 0`, `n_probs: K`, and `echo: true`.
+llama.cpp b13104 `/completion` probabilities are for generated tokens. An empty
+logprob list is exit 3. It is not stored as a KL of 0.
+
+Two supports:
+
+- `full_vocab`. A `tierwise.kl_logits/1` file with `"support": "full"` whose
+  probabilities sum to 1 within 0.01. KL is `sum_i p_i * ln(p_i / q_i)` with
+  the reference as `p`. A positive `p` and a zero `q` is infinite KL.
+- `topk_intersection_renormalized`. Top-k logprobs from llama-server. Each
+  per-token KL renormalizes both sides onto the tokens both responses assigned
+  a logprob, then takes KL(reference || candidate). Tokens present on only one
+  side are dropped. A top-k head that happens to sum to 1 is still this
+  approximation. It is not the full-vocabulary KL. `top1_agreement` compares
+  each side's own highest-logprob token before that intersection. Ties break
+  toward the lexicographically smaller token string. Log probabilities are
+  natural logs. A response value in `(0, 1]` is treated as a probability.
+
+`--max-kl` defaults to 0.10 nats (mean per-token KL). `--min-top1` defaults to
+0.90. Warn uses the same `--warn-fraction` as delta NLL (default half of
+`--max-kl`, and top-1 below the midpoint from `--min-top1` to 1). These are
+policy constants for the smoke gate, not a published measurement. The Sprint 2
+table does not contain a KL figure.
+
+The logits file is:
+
+```json
+{
+  "schema": "tierwise.kl_logits/1",
+  "support": "topk",
+  "models": {
+    "UD-Q4_K_M": {
+      "math": [[{"token": "A", "logprob": -0.1}, {"token": "B", "logprob": -2.0}]]
+    }
+  }
+}
+```
+
+Model labels are the same labels `quality-gate` prints (`label_for` on the
+GGUF name). `support` may be `full`. The logits file may contain floats. The
+receipt does not.
