@@ -24,6 +24,16 @@ the KV cache and CUDA graph scratch) are subtracted first. Lookup tables
 that budget. Each ``(layer, expert)`` is then ranked by activation weight
 per byte and the hottest slices that still fit are kept, with at least one
 hot expert on every profiled layer when the budget can hold that.
+
+``--ranking-mode per-layer`` (the default) keeps that behavior: a coverage
+fraction is applied independently on each layer, and a VRAM budget still
+ranks by activation weight per byte. ``--ranking-mode global`` ranks
+``(layer, expert)`` pairs by the profile's activation counts. A coverage
+fraction is then a share of every expert slot, and a VRAM budget spends
+bytes on the hottest pairs instead of the best weight-per-byte. Hotter
+layers receive more slots. Each layer stays a hottest-first prefix, never
+more than ``n_expert`` slots, and at least one slot when the budget can
+hold one expert on every profiled layer.
 A draft model (``--draft-model`` or ``--draft-vram-mib``) is reserved in
 that same step, before any hot expert is packed, and is not counted inside
 ``estimated_gpu_mib``. Cold tails stay in CPU RAM.
@@ -112,6 +122,71 @@ def write_cache_seed(profile: Profile, path: str | Path, *, hot_coverage: float 
 def expert_order(counts: list[float]) -> list[int]:
     """New index -> old index, hottest first."""
     return sorted(range(len(counts)), key=lambda i: (-float(counts[i]), i))
+
+
+RANKING_PER_LAYER = "per-layer"
+RANKING_GLOBAL = "global"
+RANKING_MODES = (RANKING_PER_LAYER, RANKING_GLOBAL)
+
+
+def allocate_global_slots(
+    profile: Profile,
+    n_expert: int,
+    slot_budget: int,
+    *,
+    layers: list[int] | None = None,
+) -> tuple[dict[int, int], dict[int, list[int]]]:
+    """Rank ``(layer, expert)`` pairs by activation and assign VRAM slots.
+
+    The next slot goes to the hottest expert that is still inside its layer's
+    hottest-first prefix and under ``n_expert``. When ``slot_budget`` can pay
+    for one expert on every listed layer, that minimum is reserved first so a
+    cold layer is not starved, then the remaining slots follow the global
+    ranking. Equal activation breaks ties toward the lower layer index, then
+    the lower expert id. The result is deterministic.
+    """
+    if n_expert < 1:
+        raise RepackError("n_expert must be at least 1")
+    chosen_layers = [int(layer) for layer in (layers if layers is not None else sorted(profile.layers))]
+    orders: dict[int, list[int]] = {}
+    for layer in chosen_layers:
+        counts = profile.layers.get(layer)
+        if counts is None:
+            raise RepackError(f"layer {layer} is not in the profile")
+        if len(counts) != n_expert:
+            raise RepackError(
+                f"layer {layer} profile has {len(counts)} experts, the model has {n_expert}"
+            )
+        orders[layer] = expert_order(counts)
+    try:
+        remaining = int(slot_budget)
+    except (TypeError, ValueError) as exc:
+        raise RepackError(f"slot budget must be an integer, got {slot_budget!r}") from exc
+    if remaining < 0:
+        remaining = 0
+    chosen = {layer: 0 for layer in chosen_layers}
+    if chosen_layers and remaining >= len(chosen_layers):
+        for layer in chosen_layers:
+            chosen[layer] = 1
+        remaining -= len(chosen_layers)
+    while remaining > 0:
+        best_layer = None
+        best_key = None
+        for layer in chosen_layers:
+            n_hot = chosen[layer]
+            if n_hot >= n_expert:
+                continue
+            expert_id = orders[layer][n_hot]
+            weight = max(0.0, float(profile.layers[layer][expert_id]))
+            key = (weight, -layer, -int(expert_id))
+            if best_key is None or key > best_key:
+                best_key = key
+                best_layer = layer
+        if best_layer is None:
+            break
+        chosen[best_layer] += 1
+        remaining -= 1
+    return chosen, orders
 
 
 def router_logits(gate: np.ndarray, hidden: np.ndarray) -> np.ndarray:
@@ -353,6 +428,52 @@ def _plans_from_coverage(
     return plans, n_hot_by_layer, n_hot_total, considered
 
 
+def _plans_from_slots(
+    chosen: dict[int, int],
+    orders: dict[int, list[int]],
+    n_expert: int,
+    considered: int,
+) -> tuple[dict[int, dict], dict[int, int], int, int]:
+    """Turn a slot map into the repacker's hottest-first plans.
+
+    ``n_hot`` of 0 is recorded and not split. ``n_hot`` of ``n_expert`` stays
+    one tensor. Anything between is a hot prefix plus a cold tail.
+    """
+    plans: dict[int, dict] = {}
+    n_hot_by_layer: dict[int, int] = {}
+    n_hot_total = 0
+    for layer, n_hot in sorted(chosen.items()):
+        kept = int(n_hot)
+        n_hot_by_layer[int(layer)] = kept
+        if kept <= 0 or kept >= n_expert:
+            if kept >= n_expert:
+                n_hot_total += n_expert
+            continue
+        n_hot_total += kept
+        plans[int(layer)] = {"order": list(orders[layer]), "n_hot": kept}
+    return plans, n_hot_by_layer, n_hot_total, considered
+
+
+def _plans_from_global_fraction(
+    profile: Profile, n_expert: int, hot_coverage: float, skip_layers: frozenset[int] = frozenset()
+) -> tuple[dict[int, dict], dict[int, int], int, int]:
+    """Give hotter layers more of a fixed fraction of all expert slots."""
+    considered = _check_profile_width(profile, n_expert)
+    active = [int(layer) for layer in sorted(profile.layers) if int(layer) not in skip_layers]
+    considered -= sum(1 for layer in profile.layers if int(layer) in skip_layers)
+    try:
+        fraction = float(hot_coverage)
+    except (TypeError, ValueError) as exc:
+        raise RepackError(f"hot coverage must be a fraction in (0, 1], got {hot_coverage!r}") from exc
+    if not 0.0 < fraction <= 1.0:
+        raise RepackError("hot coverage must be in (0, 1] when ranking-mode is global, for example 0.25")
+    total_slots = n_expert * len(active)
+    slots = int(round(fraction * total_slots))
+    slots = max(0, min(total_slots, slots))
+    chosen, orders = allocate_global_slots(profile, n_expert, slots, layers=active)
+    return _plans_from_slots(chosen, orders, n_expert, considered)
+
+
 def _mtp_layers(reader, arch: str) -> frozenset[int]:
     """NextN / MTP block indexes. llama-completion loads them with TENSOR_SKIP.
 
@@ -400,12 +521,15 @@ def _plans_from_budget(
     reserve_bytes: int,
     draft_bytes: int = 0,
     skip_layers: frozenset[int] = frozenset(),
+    rank_by: str = "weight_per_byte",
 ) -> tuple[dict[int, dict], dict[int, int], int, int, list[int]]:
     """Globally greedy hot set that never exceeds ``budget_bytes``.
 
     One hottest expert is reserved on every profiled layer when that set fits.
-    Further experts are taken in activation-weight-per-byte order. Within a
-    layer the byte cost is uniform, so the chosen ids are a hottest-first prefix.
+    Further experts are taken in ``rank_by`` order. ``weight_per_byte`` is the
+    default packer. ``activation`` ranks the next ``(layer, expert)`` by the
+    profile count so a hotter layer wins the next slot when both slices fit.
+    Within a layer the chosen ids are a hottest-first prefix.
     """
     considered = _check_profile_width(profile, n_expert)
     per_expert = _expert_costs(reader, n_expert, skip_layers)
@@ -459,7 +583,10 @@ def _plans_from_budget(
         expert_id = info["order"][n_hot]
         weight = max(0.0, float(info["counts"][expert_id]))
         per = info["per"]
-        score = weight / float(per) if per > 0 else float("inf")
+        if rank_by == "activation":
+            score = weight
+        else:
+            score = weight / float(per) if per > 0 else float("inf")
         return (score, weight, -layer, -int(expert_id))
 
     while True:
@@ -679,6 +806,7 @@ def repack_gguf(
     draft_model: str | Path | None = None,
     draft_vram_mib: float | None = None,
     draft_max: int = 1,
+    ranking_mode: str = RANKING_PER_LAYER,
 ) -> dict:
     """Permute experts hot-first and split each expert tensor into hot and cold.
 
@@ -687,7 +815,17 @@ def repack_gguf(
     still has the coverage default packs to the budget. A draft reservation is
     subtracted with the non-expert weights and the KV reserve before hot
     experts are packed.
+
+    ``ranking_mode`` ``per-layer`` is the default. ``global`` ranks
+    ``(layer, expert)`` pairs by activation count. Under a coverage fraction
+    that fraction is a share of all expert slots. Under a VRAM budget the
+    same ranking replaces weight-per-byte, and the byte cap and the one-expert
+    minimum still apply.
     """
+    if ranking_mode not in RANKING_MODES:
+        raise RepackError(
+            f"ranking mode must be {RANKING_PER_LAYER} or {RANKING_GLOBAL}, got {ranking_mode!r}"
+        )
     resolved_draft_mib, draft_bytes, draft_name = _resolve_draft(draft_model, draft_vram_mib)
     try:
         from gguf import GGUFReader, GGUFWriter
@@ -731,7 +869,18 @@ def repack_gguf(
                 f"the {float(vram_budget_mib):.3f} MiB budget."
             )
         plans, n_hot_by_layer, n_hot_total, considered, unprofiled = _plans_from_budget(
-            reader, profile, n_expert, budget_bytes, reserve_bytes, draft_bytes, mtp_layers
+            reader,
+            profile,
+            n_expert,
+            budget_bytes,
+            reserve_bytes,
+            draft_bytes,
+            mtp_layers,
+            rank_by="activation" if ranking_mode == RANKING_GLOBAL else "weight_per_byte",
+        )
+    elif ranking_mode == RANKING_GLOBAL:
+        plans, n_hot_by_layer, n_hot_total, considered = _plans_from_global_fraction(
+            profile, n_expert, hot_coverage, mtp_layers
         )
     else:
         plans, n_hot_by_layer, n_hot_total, considered = _plans_from_coverage(
@@ -829,6 +978,7 @@ def repack_gguf(
         "architecture": arch,
         "n_expert": n_expert,
         "packing": packing,
+        "ranking_mode": ranking_mode,
         "hot_coverage": None if packing == "vram-budget" else float(hot_coverage),
         "vram_budget_mib": None if vram_budget_mib is None else float(vram_budget_mib),
         "vram_reserve_mib": float(vram_reserve_mib),

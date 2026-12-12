@@ -71,6 +71,11 @@ Fixed-point scales:
 | `decode_speedup_e3`, `ppl_change_pct_e3` | value times 1,000 |
 | `hot_coverage_e6` | fraction times 1,000,000 |
 | `estimated_expert_us_x100` | cost-model microseconds times 100. This is not tokens/s. |
+| `kl_bootstrap_se_e6`, `kl_bootstrap_lo_e6`, `kl_bootstrap_hi_e6`, `kl_paired_se_e6`, `kl_paired_lo_e6`, `kl_paired_hi_e6` | prompt-level bootstrap standard error and the 2.5/97.5 percentiles of mean KL, times 1,000,000. The paired keys are the same resamples: each draw keeps the reference and the candidate on the same prompt. |
+| `top1_bootstrap_se_bps`, `top1_bootstrap_lo_bps`, `top1_bootstrap_hi_bps`, `top1_paired_se_bps`, `top1_paired_lo_bps`, `top1_paired_hi_bps` | the same bars for top-1 agreement, fraction times 10,000 |
+| `bootstrap_resamples`, `bootstrap_seed`, `bootstrap_prompts` | integers. The default is 2,000 resamples and seed `20261211`. |
+| `power_limit_w_x100`, `enforced_power_limit_w_x100` | watts times 100, on a bench receipt that recorded an ABBA session. Null when the cap was missing. |
+| `abba_gen_tok_s_delta_x100`, `abba_latency_s_delta_x100` | paired B-minus-A means, tokens/s or seconds times 100 |
 
 An infinite KL is `kl_infinite: true` and a null `kl_div_e6`. It is not a large integer.
 
@@ -135,14 +140,28 @@ Two supports:
 - `full_vocab`. A `tierwise.kl_logits/1` file with `"support": "full"` whose
   probabilities sum to 1 within 0.01. KL is `sum_i p_i * ln(p_i / q_i)` with
   the reference as `p`. A positive `p` and a zero `q` is infinite KL.
-- `topk_intersection_renormalized`. Top-k logprobs from llama-server. Each
-  per-token KL renormalizes both sides onto the tokens both responses assigned
-  a logprob, then takes KL(reference || candidate). Tokens present on only one
-  side are dropped. A top-k head that happens to sum to 1 is still this
-  approximation. It is not the full-vocabulary KL. `top1_agreement` compares
-  each side's own highest-logprob token before that intersection. Ties break
-  toward the lexicographically smaller token string. Log probabilities are
-  natural logs. A response value in `(0, 1]` is treated as a probability.
+- `topk_leftover_bucket`. Top-k logprobs whose probabilities sum to less than
+  1. Each per-token KL keeps those probabilities and one leftover bin for the
+  tail (`1 - sum(top-k)`), and folds tokens that appear on only one side into
+  that bin. This does not drop the tail the way an intersection-only score
+  does. It is still not the full-vocabulary KL.
+- `topk_intersection_renormalized`. The fallback when the top-k head is
+  incomplete: probabilities are missing, already sum to about 1 (no observable
+  tail), or sum to more than 1. Each per-token KL renormalizes both sides onto
+  the tokens both responses assigned a logprob, then takes KL(reference ||
+  candidate). Tokens present on only one side are dropped. A top-k head that
+  happens to sum to 1 is still this approximation. It is not the full-vocabulary
+  KL. `top1_agreement` compares each side's own highest-logprob token before
+  that intersection or leftover bin. Ties break toward the lexicographically
+  smaller token string. Log probabilities are natural logs. A response value
+  in `(0, 1]` is treated as a probability.
+
+Mean KL and top-1 also get prompt-level bootstrap error bars: 2,000 resamples,
+seed `20261211`, resampling whole prompts (one domain is one prompt) and not
+tokens. The same prompt indexes are used for both models, so the interval is a
+paired A/B bar. The receipt stores the standard error and the 2.5/97.5
+percentiles as the fixed-point fields above. The `-o` JSON may still contain
+floats. The receipt does not. Older receipts that omit these keys remain valid.
 
 `--max-kl` defaults to 0.10 nats (mean per-token KL). `--min-top1` defaults to
 0.90. Warn uses the same `--warn-fraction` as delta NLL (default half of

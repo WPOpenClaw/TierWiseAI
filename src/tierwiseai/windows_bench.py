@@ -2165,6 +2165,19 @@ def main(argv: list[str] | None = None) -> int:
     cache.add_argument("--draft-max", default="")
     cache.add_argument("--force-mode", action="append", default=[])
     cache.add_argument("--force", action="store_true")
+    abba = sub.add_parser("abba", help="pair an ABBA or ABBA+BAAB session from saved timings")
+    abba.add_argument("--mode", default="abba", choices=("abba", "abba+baab"))
+    abba.add_argument("--config-a", required=True)
+    abba.add_argument("--config-b", required=True)
+    abba.add_argument("--measurements", required=True, help="JSON list of run timings in session order")
+    abba.add_argument("--out", required=True)
+    abba.add_argument("--power-limit-w", type=float, default=None)
+    abba.add_argument("--enforced-power-limit-w", type=float, default=None)
+    abba.add_argument(
+        "--query-power-limits",
+        action="store_true",
+        help="fill empty caps from one nvidia-smi / NVML query",
+    )
     timings = sub.add_parser("summary")
     timings.add_argument("--rows", required=True)
     timings.add_argument("--patches", required=True)
@@ -2286,6 +2299,40 @@ def main(argv: list[str] | None = None) -> int:
             draft_max=args.draft_max,
         )
         Path(args.out).write_text(json.dumps(chosen, indent=2) + "\n", encoding="utf-8")
+        return 0
+    if args.cmd == "abba":
+        import sys
+
+        from tierwiseai.bench import run_alternating_session
+        from tierwiseai.telemetry import query_nvidia_power_limits
+
+        loaded = read_json(args.measurements)
+        if isinstance(loaded, dict):
+            loaded = loaded.get("runs") or loaded.get("measurements")
+        if not isinstance(loaded, list):
+            print("error: --measurements must be a JSON list of run timings", file=sys.stderr)
+            return 2
+        power_limit_w = args.power_limit_w
+        enforced = args.enforced_power_limit_w
+        if args.query_power_limits:
+            caps = query_nvidia_power_limits()
+            if power_limit_w is None:
+                power_limit_w = caps.get("power_limit_w")
+            if enforced is None:
+                enforced = caps.get("enforced_power_limit_w")
+        try:
+            session = run_alternating_session(
+                {"name": args.config_a},
+                {"name": args.config_b},
+                mode=args.mode,
+                measurements=loaded,
+                power_limit_w=power_limit_w,
+                enforced_power_limit_w=enforced,
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        Path(args.out).write_text(json.dumps(session, indent=2) + "\n", encoding="utf-8")
         return 0
     rows = read_json(args.rows)
     patches_doc = read_json(args.patches)
