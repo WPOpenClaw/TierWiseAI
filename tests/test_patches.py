@@ -32,6 +32,7 @@ def test_pin_and_series_exist():
         "0003-qwen3moe-hot-cold-expert-tensors.patch",
         "0004-moe-cache-seed-and-runtime-reseed.patch",
         "0005-qwen4exp-hot-cold-expert-tensors.patch",
+        "0006-cuda-sparse-fa-q4_0-kv.patch",
     ]
     qwen4 = (PATCHES / "0005-qwen4exp-hot-cold-expert-tensors.patch").read_text(encoding="utf-8")
     assert "src/models/qwen4exp.cpp" in qwen4
@@ -40,6 +41,19 @@ def test_pin_and_series_exist():
     assert "ffn_down_exps_cold" in qwen4
     assert 'gguf_find_tensor(ml.metadata, gate_name.c_str())' in qwen4
     assert "weight.cold" in qwen4
+    for name in names:
+        body = (PATCHES / name).read_text(encoding="utf-8")
+        if name.startswith("0006"):
+            continue
+        assert "ggml/src/ggml-cuda/convert.cu" not in body
+    q4 = (PATCHES / "0006-cuda-sparse-fa-q4_0-kv.patch").read_text(encoding="utf-8")
+    assert "ggml/src/ggml-cuda/convert.cu" in q4
+    assert "dequantize_block_q4_0_f16_rows_cuda" in q4
+    assert "GGML_TYPE_Q4_0" in q4
+    assert "https://github.com/ggml-org/llama.cpp/pull/34075" in q4
+    assert "73603f530580e52bc651b1909aa7aacb468ed002" in q4
+    assert "@nvmmonkey" in q4
+    assert "License: MIT" in q4
     # b13104 is 36 lines above the old hunk locations in llama-moe-cache.cpp.
     seed = (PATCHES / "0004-moe-cache-seed-and-runtime-reseed.patch").read_text(encoding="utf-8")
     assert "@@ -867,6 +869,24 @@ struct moe_cache_pins {" in seed

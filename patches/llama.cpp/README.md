@@ -46,9 +46,10 @@ The published archives are the GitHub release
 [`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104):
 `tierwise-llama-b13104-win-cuda-x64.zip`, `tierwise-llama-b13104-linux-x64.tar.gz`,
 and `SHA256SUMS.txt`. The tag commit is `e7141d3`. That commit contains `0001`
-through `0004` and not `0005`. `0005` is in this tree. The published release
-notes do not list `0005`. As of 12 Dec 2026, no later release has replaced
-those archives.
+through `0004` only. `0005` and `0006` are in this tree, pending a fresh binary
+build. The published release notes do not list `0005` or `0006`. As of 12 Dec
+2026, no later release has replaced those archives. This file does not add a
+benchmark number and does not claim a new binary release.
 
 ## Series
 
@@ -67,5 +68,21 @@ those archives.
    up, and down expert tensors (`ne[2]` is the expert count, 256 on that
    model) and calls `build_moe_ffn`, so the hot/cold graph split from `0003`
    already applies. `0005` is a diff against `b13104` and applies with no offset.
+6. `0006` vendors upstream llama.cpp pull request
+   [#34075](https://github.com/ggml-org/llama.cpp/pull/34075)
+   ("CUDA: sparse flash attention decode for a q4_0 K/V cache"). The author is
+   kit ([@nvmmonkey](https://github.com/nvmmonkey)). The license is MIT, the
+   same as llama.cpp. The commit is
+   `73603f530580e52bc651b1909aa7aacb468ed002`. The patch header keeps that
+   author, the pull-request link, and the MIT notice. It adds a `q4_0` row
+   converter in `ggml/src/ggml-cuda/convert.cu` (+47/-0) so sparse
+   flash-attention decode can take the sparse MMA kernel when the K/V cache is
+   `q4_0`. Pull request
+   [#33682](https://github.com/ggml-org/llama.cpp/pull/33682) (the `q8_0`
+   converter) is already in `b13104`. Patches `0001` through `0005` do not
+   touch `convert.cu`. `0006` is a diff against that same `convert.cu` blob
+   and applies with no offset. It does not change the planner, and the speed
+   figures in the upstream pull request are not repeated here.
 
-Ideas and licenses are in `THIRD_PARTY_NOTICES.md`. No GPL code is included.
+Thanks are in [CREDITS.md](../../CREDITS.md). Ideas and licenses are in
+[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md). No GPL code is included.

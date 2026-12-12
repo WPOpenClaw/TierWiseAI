@@ -122,6 +122,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch`](patches/llama.cpp/0003-qwen3moe-hot-cold-expert-tensors.patch) — Qwen3-MoE hot prefix and `.weight.cold`.
 - [`patches/llama.cpp/0004-moe-cache-seed-and-runtime-reseed.patch`](patches/llama.cpp/0004-moe-cache-seed-and-runtime-reseed.patch) — seed preload, `POST /moe-cache/seed`, `SIGUSR1`.
 - [`patches/llama.cpp/0005-qwen4exp-hot-cold-expert-tensors.patch`](patches/llama.cpp/0005-qwen4exp-hot-cold-expert-tensors.patch) — Qwen4-MoE (`qwen4exp`) hot prefix and `.weight.cold`.
+- [`patches/llama.cpp/0006-cuda-sparse-fa-q4_0-kv.patch`](patches/llama.cpp/0006-cuda-sparse-fa-q4_0-kv.patch) — upstream llama.cpp pull request 34075, `q4_0` sparse flash-attention decode (MIT, kit / @nvmmonkey). In this tree. Not in the published `llama-patched-b13104` archives.
 - [`patches/llama.cpp/README.md`](patches/llama.cpp/README.md) — how to apply the series.
 - [`scripts/apply_llama_patches.sh`](scripts/apply_llama_patches.sh) — `git apply` the series, or `--check`.
 
@@ -146,6 +147,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`docs/results/2026-12-09-laptop-3060-3way-fixed.md`](docs/results/2026-12-09-laptop-3060-3way-fixed.md) — verified post-fix laptop numbers.
 - [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) — how those laptop numbers were produced, and how to build the patched llama.cpp binaries.
 - [`CHANGELOG.md`](CHANGELOG.md) — release notes. `0.4.0a1` is the published alpha. Later `main` commits are under Unreleased.
+- [`CREDITS.md`](CREDITS.md) — thanks to upstream projects, pull-request authors, and model creators.
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — ideas and licenses, no copied GPL.
 
 ## Hosted copies
@@ -154,7 +156,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [ezaihelp/tierwise-planner](https://huggingface.co/spaces/ezaihelp/tierwise-planner) — interactive VRAM/tier planner Space.
 - [ezaihelp/tierwise-qwen4-profiles](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles) — routing profiles, selected bench runs, and the six Sprint 1 and Sprint 2 JSON receipts in `results/`.
 - [Alpha (0.4.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.4.0a1) — current GitHub pre-release.
-- [llama-patched-b13104](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) — patched llama.cpp binaries. Tag commit `e7141d3` has patches `0001`–`0004`, not `0005`.
+- [llama-patched-b13104](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) — patched llama.cpp binaries. Tag commit `e7141d3` has patches `0001`–`0004` only. `0005` and `0006` are in this tree, pending a fresh binary build.
 - [`.github/ISSUE_TEMPLATE/benchmark-submission.yml`](.github/ISSUE_TEMPLATE/benchmark-submission.yml) — community benchmark submission. `benchmarks/runs/` still has only the RTX 3060 Laptop.
 
 ## Simulation and tests
