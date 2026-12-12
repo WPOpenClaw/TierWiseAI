@@ -495,6 +495,10 @@ def _kl_blank() -> dict[str, Any]:
         "kl_positions": 0,
         "kl_infinite": False,
         "kl_verdict": None,
+        "kl_position_methods": [],
+        "kl_leftover_positions": 0,
+        "kl_closed_positions": 0,
+        "kl_intersection_positions": 0,
     }
 
 
@@ -512,6 +516,10 @@ def _copy_kl(target: dict[str, Any], metrics: Mapping[str, Any]) -> None:
         "kl_positions",
         "kl_infinite",
         "kl_verdict",
+        "kl_position_methods",
+        "kl_leftover_positions",
+        "kl_closed_positions",
+        "kl_intersection_positions",
     ):
         target[key] = metrics.get(key)
 
@@ -710,6 +718,26 @@ def format_comparison(cmp: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _format_position_support(overall: Mapping[str, Any]) -> str | None:
+    """One line of per-position support counts. Omitted for full-vocab KL."""
+    support = overall.get("kl_support")
+    if support not in {"topk_leftover_bucket", "topk_intersection_renormalized"}:
+        return None
+    leftover_n = overall.get("kl_leftover_positions")
+    closed_n = overall.get("kl_closed_positions")
+    intersection_n = overall.get("kl_intersection_positions")
+    counts = (leftover_n, closed_n, intersection_n)
+    if not all(isinstance(count, int) and not isinstance(count, bool) for count in counts):
+        return None
+    note = ""
+    if support == "topk_leftover_bucket" and intersection_n:
+        note = " (intersection positions are not in the leftover mean)"
+    return (
+        f"KL positions: {leftover_n} leftover, {closed_n} closed-head residual, "
+        f"{intersection_n} intersection{note}"
+    )
+
+
 def _kl_mode_line(mode: str | None) -> str | None:
     labels = {
         "forced": "KL mode: forced (teacher-forced corpus prefixes, n_predict 1). Not greedy-prefix.",
@@ -741,8 +769,11 @@ def _format_kl_lines(cmp: dict[str, Any]) -> list[str]:
         f"KL support: {overall.get('kl_support')}  "
         f"(fail mean KL > {cmp.get('max_kl', DEFAULT_MAX_KL)}, "
         f"fail top-1 < {cmp.get('min_top1', DEFAULT_MIN_TOP1)})",
-        "domain       KL mean    KL max     top-1",
     ]
+    position_line = _format_position_support(overall)
+    if position_line:
+        lines.append(position_line)
+    lines.append("domain       KL mean    KL max     top-1")
     for row in list(cmp.get("domains") or []) + [dict(overall, domain="OVERALL")]:
         lines.append(
             f"{str(row.get('domain')):<12} {_fmt(row.get('kl_divergence')):>9} "

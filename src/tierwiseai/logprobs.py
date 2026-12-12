@@ -29,19 +29,26 @@ Two supports are reported, and only the first is full-vocabulary KL:
   as ``q``. A positive ``p`` and a zero ``q`` is infinite KL (``kl_infinite``),
   not a large finite stand-in.
 
-- ``topk_leftover_bucket``. The same top-k list, when the reported
-  probabilities sum to less than 1, keeps a single leftover bin for the tail
-  (``1 - sum(top-k)``). Tokens that appear on only one side are folded into
-  that bin so the tail is not dropped and a missing token does not become an
-  infinite KL. This is still not the full-vocabulary KL.
+- ``topk_leftover_bucket``. The same top-k list, when any position in the
+  scored run has reported probabilities that sum to less than 1, keeps a
+  single leftover bin for that tail (``1 - sum(top-k)``). Tokens that appear
+  on only one side are folded into that bin so the tail is not dropped and a
+  missing token does not become an infinite KL. A confident position whose
+  own head sums to about 1 stays on this support when another position in the
+  run has an observable tail. That closed head is scored on the reported
+  probabilities. Its sub-tolerance residual is not turned into a leftover bin,
+  and it does not discard the leftover scores from the rest of the run. This
+  is still not the full-vocabulary KL.
 
-- ``topk_intersection_renormalized``. Used when the top-k head is incomplete
-  for a leftover bin: the probabilities are missing, non-finite, already sum
-  to about 1 (a renormalized head with no observable tail), or sum to more
-  than 1. KL is then computed after renormalizing both sides onto the tokens
-  that appear in both responses. Tokens present on only one side are dropped.
-  A top-k list that happens to sum to 1 stays this approximation. It is not
-  the full-vocabulary KL.
+- ``topk_intersection_renormalized``. Used when the scored run has no
+  observable tail: every position already sums to about 1 (a renormalized
+  head, or a complete head with nothing else to compare it to), or the
+  probabilities are missing, non-finite, or sum to more than 1. KL is then
+  computed after renormalizing both sides onto the tokens that appear in both
+  responses. Tokens present on only one side are dropped. A top-k list that
+  happens to sum to 1 stays this approximation. It is not the full-vocabulary
+  KL. One closed head inside a run that also has a tail does not select this
+  support.
 
 ``top1_agreement`` does not use either KL support. It compares each side's own
 highest-logprob token (ties break toward the lexicographically smaller token
@@ -81,6 +88,11 @@ PASS, WARN, FAIL = "pass", "warn", "fail"
 SUPPORT_FULL = "full_vocab"
 SUPPORT_TOPK = "topk_intersection_renormalized"
 SUPPORT_LEFTOVER = "topk_leftover_bucket"
+POSITION_FULL = "full"
+POSITION_LEFTOVER = "leftover"
+POSITION_CLOSED = "leftover_closed"
+POSITION_INTERSECTION = "intersection"
+POSITION_UNSCORED = "unscored"
 KL_MODE_FORCED = "forced"
 BOOTSTRAP_RESAMPLES = 2000
 BOOTSTRAP_SEED = 20261211
@@ -123,10 +135,17 @@ TOPK_SEMANTICS = (
 LEFTOVER_SEMANTICS = (
     "topk_leftover_bucket: each per-token KL keeps the top-k probabilities and one leftover "
     "bin for the tail mass that the top-k did not cover, plus tokens present on only one side. "
-    "This is not the full-vocabulary KL. An incomplete top-k (missing probabilities, a head that "
-    "already sums to 1, or a head that sums to more than 1) falls back to "
-    "topk_intersection_renormalized. top-1 agreement compares each side's own highest-logprob "
-    "token before that bin. Log probabilities are natural logs. "
+    "This is not the full-vocabulary KL. A position whose head already sums to about 1 "
+    "(within 0.01) is still scored on the reported probabilities when another position in the "
+    "run has an observable tail, and that closed head is counted as leftover_closed. The "
+    "sub-tolerance residual is not given a leftover bin, so a confident token does not become "
+    "an infinite KL and does not drop the run back to topk_intersection_renormalized. "
+    "The whole run uses topk_intersection_renormalized only when no position has an observable "
+    "tail: every head sums to about 1, or the probabilities are missing, non-finite, or sum to "
+    "more than 1. An invalid position inside a run that does have a tail is an intersection "
+    "fallback for that position and is left out of the leftover mean. "
+    "top-1 agreement compares each side's own highest-logprob token before that bin. "
+    "Log probabilities are natural logs. "
     "Prompt bootstrap error bars resample prompts, not tokens, with a fixed seed, and the same "
     "indexes are used for both sides so the bars on mean KL and top-1 are paired."
 )
@@ -211,12 +230,65 @@ def _prob_map(dist: Mapping[str, float]) -> dict[str, float] | None:
     return out
 
 
-def kl_leftover_bucket(ref: Mapping[str, float], cand: Mapping[str, float]) -> float | None:
+def _kl_shared(p: Mapping[str, float], q: Mapping[str, float], shared: Sequence[str]) -> float:
+    """KL on tokens both sides assigned positive mass. Infinite when ``q`` is zero."""
+    kl = 0.0
+    for key in shared:
+        p_i = p[key]
+        q_i = q[key]
+        if p_i == 0.0:
+            continue
+        if q_i <= 0.0:
+            return math.inf
+        kl += p_i * math.log(p_i / q_i)
+    return kl
+
+
+def _head_mass(dist: Mapping[str, float]) -> float | None:
+    """Sum of a top-k head. ``None`` when that head cannot support a leftover bin."""
+    probs = _prob_map(dist)
+    if probs is None:
+        return None
+    total = sum(probs.values())
+    if not math.isfinite(total) or total <= 0.0 or total > 1.0 + _MASS_TOLERANCE:
+        return None
+    return total
+
+
+def _pair_kind(ref: Mapping[str, float], cand: Mapping[str, float]) -> str:
+    """``tail`` when either head is below 1 by more than the mass tolerance.
+
+    ``closed`` means both heads are within that tolerance of 1: a confident
+    token, or a renormalized top-k. ``invalid`` means a probability is
+    missing, non-finite, empty, or the head sums to more than 1.
+    """
+    p_sum = _head_mass(ref)
+    q_sum = _head_mass(cand)
+    if p_sum is None or q_sum is None:
+        return "invalid"
+    if p_sum < 1.0 - _MASS_TOLERANCE or q_sum < 1.0 - _MASS_TOLERANCE:
+        return "tail"
+    return "closed"
+
+
+def kl_leftover_bucket(
+    ref: Mapping[str, float],
+    cand: Mapping[str, float],
+    *,
+    allow_closed: bool = False,
+) -> float | None:
     """KL with one leftover-mass bin beside the top-k head.
 
     ``None`` means the head is incomplete and the caller should use
     ``kl_intersection``. ``math.inf`` means the reference put mass where the
     candidate's leftover bin is empty.
+
+    ``allow_closed`` scores a head that already sums to about 1. Callers set
+    it only after another position in the same run showed an observable tail,
+    so the residual belongs to a confident token on an unrenormalized server.
+    The sub-tolerance residual is left out of the bin. A closed head with no
+    such evidence still returns ``None``; the caller must not pretend the tail
+    is zero.
     """
     p = _prob_map(ref)
     q = _prob_map(cand)
@@ -230,11 +302,11 @@ def kl_leftover_bucket(ref: Mapping[str, float], cand: Mapping[str, float]) -> f
         return None
     if p_sum > 1.0 + _MASS_TOLERANCE or q_sum > 1.0 + _MASS_TOLERANCE:
         return None
-    # A head that already sums to 1 has no observable tail. The server may
-    # have renormalized the top-k. Do not pretend the leftover is zero.
+    # A head that already sums to 1 has no observable tail. On its own the
+    # server may have renormalized the top-k. Do not pretend the leftover is zero.
     tail_p = p_sum < 1.0 - _MASS_TOLERANCE
     tail_q = q_sum < 1.0 - _MASS_TOLERANCE
-    if not tail_p and not tail_q:
+    if not tail_p and not tail_q and not allow_closed:
         return None
     p_rest = max(0.0, 1.0 - p_sum)
     q_rest = max(0.0, 1.0 - q_sum)
@@ -244,16 +316,15 @@ def kl_leftover_bucket(ref: Mapping[str, float], cand: Mapping[str, float]) -> f
     p_bucket = p_rest + p_only
     q_bucket = q_rest + q_only
     if p_bucket <= _MASS_TOLERANCE and q_bucket <= _MASS_TOLERANCE:
-        return None
-    kl = 0.0
-    for key in shared:
-        p_i = p[key]
-        q_i = q[key]
-        if p_i == 0.0:
-            continue
-        if q_i <= 0.0:
-            return math.inf
-        kl += p_i * math.log(p_i / q_i)
+        if not allow_closed:
+            return None
+        # Both residuals sit inside the mass tolerance. Score the overlapping
+        # head on the reported probabilities and omit the bin, so a 0.005 vs 0
+        # residual does not become an infinite KL. Do not renormalize.
+        return _kl_shared(p, q, shared)
+    kl = _kl_shared(p, q, shared)
+    if math.isinf(kl):
+        return math.inf
     if p_bucket > 0.0:
         if q_bucket <= 0.0:
             return math.inf
@@ -372,6 +443,60 @@ def bootstrap_prompt_bars(
     }
 
 
+def _score_topk_sequence(
+    ref_positions: Sequence[Mapping[str, float]],
+    cand_positions: Sequence[Mapping[str, float]],
+    paired: int,
+    *,
+    stream_has_tail: bool | None,
+) -> tuple[list[float], bool, list[str]]:
+    """Score one top-k run with a single KL definition.
+
+    An observable tail anywhere in the run keeps ``topk_leftover_bucket``.
+    Closed heads in that run are scored on the reported probabilities
+    (``leftover_closed``) and do not force an intersection rescore. A run with
+    no observable tail, including one whose probabilities are missing or
+    invalid, uses the intersection and does not invent a zero tail. An invalid
+    position inside a tailed run is recorded as an intersection fallback and
+    is left out of the leftover mean.
+    """
+    kinds = [_pair_kind(ref_positions[index], cand_positions[index]) for index in range(paired)]
+    has_tail = any(kind == "tail" for kind in kinds) if stream_has_tail is None else bool(stream_has_tail)
+    kls: list[float] = []
+    infinite = False
+    methods: list[str] = []
+    for index, kind in enumerate(kinds):
+        ref = ref_positions[index]
+        cand = cand_positions[index]
+        if has_tail and kind in {"tail", "closed"}:
+            value = kl_leftover_bucket(ref, cand, allow_closed=(kind == "closed"))
+            method = POSITION_CLOSED if kind == "closed" else POSITION_LEFTOVER
+            if value is None:
+                value = kl_intersection(ref, cand)
+                method = POSITION_INTERSECTION if value is not None else POSITION_UNSCORED
+        else:
+            value = kl_intersection(ref, cand)
+            method = POSITION_INTERSECTION if value is not None else POSITION_UNSCORED
+        methods.append(method)
+        if value is None:
+            continue
+        if isinstance(value, float) and math.isinf(value):
+            infinite = True
+            continue
+        if has_tail and method == POSITION_INTERSECTION:
+            continue
+        kls.append(float(value))
+    return kls, infinite, methods
+
+
+def _position_counts(methods: Sequence[str]) -> dict[str, int]:
+    return {
+        "kl_leftover_positions": sum(method == POSITION_LEFTOVER for method in methods),
+        "kl_closed_positions": sum(method == POSITION_CLOSED for method in methods),
+        "kl_intersection_positions": sum(method == POSITION_INTERSECTION for method in methods),
+    }
+
+
 def score_pair(
     ref_positions: Sequence[Mapping[str, float]],
     cand_positions: Sequence[Mapping[str, float]],
@@ -381,31 +506,22 @@ def score_pair(
     max_kl: float,
     min_top1: float,
     warn_fraction: float,
+    stream_has_tail: bool | None = None,
 ) -> dict[str, Any]:
-    """Mean and max per-token KL, plus top-1 agreement, for one paired sequence."""
+    """Mean and max per-token KL, plus top-1 agreement, for one paired sequence.
+
+    ``stream_has_tail`` is the run-level fact used by ``score_domains``. When
+    it is omitted, this sequence decides for itself. A closed head selects the
+    intersection only when no position in that decision has an observable tail.
+    """
     paired = min(len(ref_positions), len(cand_positions))
     want_full = ref_support == "full" and cand_support == "full"
-    used_full = want_full
     kls: list[float] = []
     infinite = False
     agreements = 0
     comparable = 0
-    used_leftover = False
-    used_intersection = False
-
-    def _take_topk(ref: Mapping[str, float], cand: Mapping[str, float]) -> None:
-        nonlocal infinite, used_leftover, used_intersection
-        value, method = kl_topk(ref, cand)
-        if value is None:
-            return
-        if method == "leftover":
-            used_leftover = True
-        else:
-            used_intersection = True
-        if math.isinf(value):
-            infinite = True
-            return
-        kls.append(float(value))
+    methods: list[str] = []
+    used_full = False
 
     for index in range(paired):
         ref = ref_positions[index]
@@ -415,45 +531,41 @@ def score_pair(
         if left is not None and right is not None:
             comparable += 1
             agreements += int(left == right)
-        if not used_full:
-            _take_topk(ref, cand)
-            continue
-        full = kl_full(ref, cand)
-        if full == "downgrade":
-            used_full = False
-            kls.clear()
-            infinite = False
-            used_leftover = False
-            used_intersection = False
-            continue
-        if full is None:
-            continue
-        if isinstance(full, float) and math.isinf(full):
-            infinite = True
-            continue
-        kls.append(float(full))
-    if want_full and not used_full:
-        # A later position failed the full-vocab mass check. Recompute every
-        # position with one top-k rule so the mean is one method. A head with
-        # an observable tail uses the leftover bucket; an incomplete head
-        # falls back to the intersection.
-        kls = []
-        infinite = False
-        used_leftover = False
-        used_intersection = False
+
+    if want_full:
+        full_kls: list[float] = []
+        full_methods: list[str] = []
+        full_infinite = False
+        downgrade = False
         for index in range(paired):
-            _take_topk(ref_positions[index], cand_positions[index])
-    if not used_full and used_intersection:
-        # One head had no observable tail. Rescore every position with the
-        # intersection rule so the mean is not a mix of two KL definitions.
-        kls = []
-        infinite = False
-        used_leftover = False
-        for index in range(paired):
-            value = kl_intersection(ref_positions[index], cand_positions[index])
-            if value is None:
+            full = kl_full(ref_positions[index], cand_positions[index])
+            if full == "downgrade":
+                downgrade = True
+                break
+            if full is None:
+                full_methods.append(POSITION_UNSCORED)
                 continue
-            kls.append(value)
+            if isinstance(full, float) and math.isinf(full):
+                full_infinite = True
+                full_methods.append(POSITION_FULL)
+                continue
+            full_kls.append(float(full))
+            full_methods.append(POSITION_FULL)
+        if not downgrade:
+            used_full = True
+            kls = full_kls
+            infinite = full_infinite
+            methods = full_methods
+
+    if not used_full:
+        # Full vocab failed the mass check, or the caller asked for top-k.
+        # One top-k rule covers every position so the mean is one definition.
+        kls, infinite, methods = _score_topk_sequence(
+            ref_positions,
+            cand_positions,
+            paired,
+            stream_has_tail=stream_has_tail,
+        )
     agreement = (agreements / comparable) if comparable else None
     if infinite:
         mean = None
@@ -471,9 +583,11 @@ def score_pair(
         mean = None
         maximum = None
         status = "unavailable"
+    counts = _position_counts(methods)
+    used_leftover = counts["kl_leftover_positions"] + counts["kl_closed_positions"] > 0
     if used_full and status == "ok" and (kls or infinite):
         support = SUPPORT_FULL
-    elif used_leftover and not used_intersection and status == "ok" and (kls or infinite):
+    elif used_leftover and status == "ok" and (kls or infinite):
         support = SUPPORT_LEFTOVER
     else:
         support = SUPPORT_TOPK
@@ -507,6 +621,8 @@ def score_pair(
         "kl_sum": None if infinite or not kls else float(sum(kls)),
         "top1_hits": int(agreements),
         "top1_n": int(comparable),
+        "kl_position_methods": methods,
+        **counts,
     }
 
 
@@ -542,6 +658,23 @@ def kl_gate(
     return PASS
 
 
+def _run_has_observable_tail(
+    ref_domains: Mapping[str, Sequence[Mapping[str, float]]],
+    cand_domains: Mapping[str, Sequence[Mapping[str, float]]],
+    domain_names: Sequence[str],
+) -> bool:
+    """True when any paired position in the run has top-k mass below 1 - tolerance."""
+    for name in domain_names:
+        if name not in ref_domains or name not in cand_domains:
+            continue
+        ref = ref_domains.get(name) or []
+        cand = cand_domains.get(name) or []
+        for index in range(min(len(ref), len(cand))):
+            if _pair_kind(ref[index], cand[index]) == "tail":
+                return True
+    return False
+
+
 def score_domains(
     ref_domains: Mapping[str, Sequence[Mapping[str, float]]],
     cand_domains: Mapping[str, Sequence[Mapping[str, float]]],
@@ -553,13 +686,19 @@ def score_domains(
     warn_fraction: float,
     domain_names: Sequence[str],
 ) -> dict[str, Any]:
-    """Per-domain scores plus an overall score on the concatenated positions."""
+    """Per-domain scores plus an overall score on the concatenated positions.
+
+    One observable tail anywhere in the run keeps every domain on the leftover
+    bucket, including a domain whose own heads all sum to about 1. A run with
+    no observable tail stays on the intersection.
+    """
     per: dict[str, dict[str, Any]] = {}
     ref_all: list[Mapping[str, float]] = []
     cand_all: list[Mapping[str, float]] = []
     runtime = False
     saw_full = True
     saw_any = False
+    has_tail = _run_has_observable_tail(ref_domains, cand_domains, domain_names)
     for name in domain_names:
         ref = list(ref_domains.get(name) or [])
         cand = list(cand_domains.get(name) or [])
@@ -576,6 +715,7 @@ def score_domains(
             max_kl=max_kl,
             min_top1=min_top1,
             warn_fraction=warn_fraction,
+            stream_has_tail=has_tail,
         )
         per[name] = row
         if row["kl_status"] != "ok":
@@ -600,6 +740,7 @@ def score_domains(
             max_kl=max_kl,
             min_top1=min_top1,
             warn_fraction=warn_fraction,
+            stream_has_tail=has_tail,
         )
         if not saw_full and overall.get("kl_support") != SUPPORT_LEFTOVER:
             overall["kl_support"] = SUPPORT_TOPK

@@ -74,6 +74,7 @@ Fixed-point scales:
 | `kl_bootstrap_se_e6`, `kl_bootstrap_lo_e6`, `kl_bootstrap_hi_e6`, `kl_paired_se_e6`, `kl_paired_lo_e6`, `kl_paired_hi_e6` | prompt-level bootstrap standard error and the 2.5/97.5 percentiles of mean KL, times 1,000,000. The paired keys are the same resamples: each draw keeps the reference and the candidate on the same prompt. |
 | `top1_bootstrap_se_bps`, `top1_bootstrap_lo_bps`, `top1_bootstrap_hi_bps`, `top1_paired_se_bps`, `top1_paired_lo_bps`, `top1_paired_hi_bps` | the same bars for top-1 agreement, fraction times 10,000 |
 | `bootstrap_resamples`, `bootstrap_seed`, `bootstrap_prompts` | integers. The default is 2,000 resamples and seed `20261211`. |
+| `kl_leftover_positions`, `kl_closed_positions`, `kl_intersection_positions` | integer counts of paired positions. `kl_leftover_positions` had an observable tail. `kl_closed_positions` is a confident head (top-k mass within 0.01 of 1) scored on the reported probabilities because another position in the run had a tail. `kl_intersection_positions` is the intersection fallback. Older receipts omit these keys. A delta-NLL-only receipt still omits them. |
 | `power_limit_w_x100`, `enforced_power_limit_w_x100` | watts times 100, on a bench receipt that recorded an ABBA session. Null when the cap was missing. |
 | `abba_gen_tok_s_delta_x100`, `abba_latency_s_delta_x100` | paired B-minus-A means, tokens/s or seconds times 100 |
 
@@ -135,26 +136,39 @@ repacked `-ngl 99 --fit off -ot` can run in one command. `--baseline-extra`,
 `llama-perplexity`. Per-side placement belongs with `--offload none`, because
 `--offload` is still applied to both models.
 
-Two supports:
+Two supports, chosen for the whole run:
 
 - `full_vocab`. A `tierwise.kl_logits/1` file with `"support": "full"` whose
   probabilities sum to 1 within 0.01. KL is `sum_i p_i * ln(p_i / q_i)` with
   the reference as `p`. A positive `p` and a zero `q` is infinite KL.
-- `topk_leftover_bucket`. Top-k logprobs whose probabilities sum to less than
-  1. Each per-token KL keeps those probabilities and one leftover bin for the
-  tail (`1 - sum(top-k)`), and folds tokens that appear on only one side into
-  that bin. This does not drop the tail the way an intersection-only score
-  does. It is still not the full-vocabulary KL.
-- `topk_intersection_renormalized`. The fallback when the top-k head is
-  incomplete: probabilities are missing, already sum to about 1 (no observable
-  tail), or sum to more than 1. Each per-token KL renormalizes both sides onto
-  the tokens both responses assigned a logprob, then takes KL(reference ||
-  candidate). Tokens present on only one side are dropped. A top-k head that
-  happens to sum to 1 is still this approximation. It is not the full-vocabulary
-  KL. `top1_agreement` compares each side's own highest-logprob token before
+- `topk_leftover_bucket`. Top-k logprobs when any paired position has an
+  observable tail (`sum(exp(logp))` below 1 by more than 0.01). Each per-token
+  KL keeps those probabilities and one leftover bin for the tail
+  (`1 - sum(top-k)`), and folds tokens that appear on only one side into that
+  bin. A confident position whose own head sums to about 1 stays on this
+  support. It is scored on the reported probabilities and counted as
+  `kl_closed_positions`. The sub-tolerance residual is not given a leftover
+  bin, so that confident token does not become an infinite KL and does not
+  discard the leftover scores. This does not drop the tail the way an
+  intersection-only score does. It is still not the full-vocabulary KL.
+- `topk_intersection_renormalized`. The fallback when the run has no
+  observable tail: every position already sums to about 1, or the
+  probabilities are missing, non-finite, or sum to more than 1. Each per-token
+  KL renormalizes both sides onto the tokens both responses assigned a
+  logprob, then takes KL(reference || candidate). Tokens present on only one
+  side are dropped. A top-k head that happens to sum to 1 is still this
+  approximation when the rest of the run is the same. It is not the
+  full-vocabulary KL. One closed head does not select this support if another
+  position has a tail. An invalid position inside a leftover run is counted in
+  `kl_intersection_positions` and is left out of the leftover mean.
+  `top1_agreement` compares each side's own highest-logprob token before
   that intersection or leftover bin. Ties break toward the lexicographically
   smaller token string. Log probabilities are natural logs. A response value
   in `(0, 1]` is treated as a probability.
+
+The `-o` JSON records the method of each paired position in
+`kl_position_methods` (`leftover`, `leftover_closed`, `intersection`,
+`unscored`, or `full`). The receipt stores the integer counts only.
 
 Mean KL and top-1 also get prompt-level bootstrap error bars: 2,000 resamples,
 seed `20261211`, resampling whole prompts (one domain is one prompt) and not
