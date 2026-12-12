@@ -46,8 +46,9 @@ Patched llama.cpp binaries are the separate release
 `tierwise-llama-b13104-linux-x64.tar.gz` (CPU), and `SHA256SUMS.txt`.
 The release notes list `pci=` on `--list-devices`, `--moe-cache-seed`,
 `GGML_GPU_HOST_FALLBACK`, Qwen3-MoE hot/cold tensors, and MoE cache reseed.
-That tag commit contains patches `0001` through `0004`. Patch `0005`
-(`qwen4exp` hot/cold) is in this source tree and is not in that commit.
+That tag commit contains patches `0001` through `0004` only. Patches `0005`
+(`qwen4exp` hot/cold) and `0006` (`q4_0` sparse flash attention) are in this
+source tree and are not in that commit. They are pending a fresh binary build.
 As of 12 Dec 2026, no later GitHub release has replaced those archives.
 
 Public Hugging Face copies (published 11 Dec 2026):
@@ -102,6 +103,7 @@ What the patches change:
 - `--list-devices` prints `pci=` so the probe can join GPUs by bus id.
 - Qwen3-MoE can load `blk.N.ffn_*_exps.weight` (hot prefix) and `blk.N.ffn_*_exps.weight.cold` on different devices. `tierwise repack` writes that GGUF. The cold tail runs from CPU RAM. `--vram-budget-mib` can reserve a draft GGUF before the hot experts are packed. Grouped routing (`expert_group_count > 1`) is refused. Drafting stays off unless you opt in.
 - `0005` does the same hot/cold split for `qwen4exp` (`ffn_gate_exps`, `ffn_up_exps`, `ffn_down_exps`). It is in this tree. The published [`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) tag commit does not contain it.
+- `0006` vendors upstream llama.cpp pull request [34075](https://github.com/ggml-org/llama.cpp/pull/34075) (MIT, kit / [@nvmmonkey](https://github.com/nvmmonkey)): a `q4_0` row converter so sparse flash-attention decode can use a `q4_0` K/V cache. Pull request [33682](https://github.com/ggml-org/llama.cpp/pull/33682) (`q8_0`) is already in `b13104`. `0006` does not change the planner and does not add a tokens/s figure. It is in this tree. The published release tag commit does not contain it.
 - `--moe-cache-seed FILE` and `LLAMA_MOE_CACHE_SEED` preload hot experts into the MoE cache at startup. `POST /moe-cache/seed` and `SIGUSR1` re-read the file on the next batch. `-ot` tensors do not move until the process reloads the model.
 - A device allocation whose free VRAM barely changes is logged as `GGML_GPU_HOST_FALLBACK`. `LLAMA_GPU_NO_HOST_FALLBACK=1` makes that allocation fail instead of continuing from host or GTT memory.
 
@@ -122,7 +124,8 @@ create or update a GitHub Release, and set `release_tag` when the default
 `llama-patched-*` publishes as well. The release includes `SHA256SUMS.txt`.
 The release that exists today is
 [`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104).
-Its tag commit is `e7141d3` and does not include patch `0005`.
+Its tag commit is `e7141d3` and contains patches `0001` through `0004` only.
+`0005` and `0006` are in this tree, pending a fresh binary build.
 
 `scripts/windows/setup.ps1 -LlamaSource auto` (the default) downloads the
 newest TierWiseAI release asset named `tierwise-llama-*-win-cuda-x64.zip`
@@ -356,3 +359,5 @@ tests/                   parsers, planner, synthetic GGUF, mock CLI
 ## License
 
 MIT. See [LICENSE](LICENSE).
+Upstream thanks are in [CREDITS.md](CREDITS.md).
+Third-party license and research notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
