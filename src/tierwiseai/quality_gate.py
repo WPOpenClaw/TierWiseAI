@@ -537,6 +537,7 @@ def attach_kl_comparison(
         for row in rows + [overall]:
             row.update(_kl_blank())
         cmp["kl_semantics"] = None
+        cmp["error_bars"] = None
         return False
     from tierwiseai.logprobs import score_domains
 
@@ -564,6 +565,9 @@ def attach_kl_comparison(
                 "the shared prefix is paired"
             )
     _copy_kl(overall, scored["overall"])
+    bars = scored.get("error_bars")
+    cmp["error_bars"] = bars
+    overall["error_bars"] = bars
     if "delta_nll" in overall and scored["overall"].get("kl_verdict") in (PASS, WARN, FAIL):
         overall["nll_status"] = overall["status"]
         overall["status"] = _worse(overall["nll_status"], scored["overall"]["kl_verdict"])
@@ -746,6 +750,26 @@ def _format_kl_lines(cmp: dict[str, Any]) -> list[str]:
         )
     if overall.get("kl_infinite"):
         lines.append("KL is infinite on at least one token (the candidate put no mass where the reference had some).")
+    bars = cmp.get("error_bars") or overall.get("error_bars")
+    if isinstance(bars, dict) and bars.get("n_prompts"):
+        kl_bar = bars.get("kl") or {}
+        top_bar = bars.get("top1") or {}
+        lines.append(
+            "Prompt bootstrap ({resamples} resamples, seed {seed}, {n} prompts, paired A/B): "
+            "KL {kl} [{kl_lo}, {kl_hi}] se {kl_se}; top-1 {top} [{top_lo}, {top_hi}] se {top_se}".format(
+                resamples=bars.get("resamples"),
+                seed=bars.get("seed"),
+                n=bars.get("n_prompts"),
+                kl=_fmt(kl_bar.get("point")),
+                kl_lo=_fmt(kl_bar.get("lo")),
+                kl_hi=_fmt(kl_bar.get("hi")),
+                kl_se=_fmt(kl_bar.get("se")),
+                top=_fmt(top_bar.get("point"), ".3f"),
+                top_lo=_fmt(top_bar.get("lo"), ".3f"),
+                top_hi=_fmt(top_bar.get("hi"), ".3f"),
+                top_se=_fmt(top_bar.get("se"), ".3f"),
+            )
+        )
     if cmp.get("kl_semantics"):
         lines.append(str(cmp["kl_semantics"]))
     return lines

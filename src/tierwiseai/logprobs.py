@@ -29,15 +29,28 @@ Two supports are reported, and only the first is full-vocabulary KL:
   as ``q``. A positive ``p`` and a zero ``q`` is infinite KL (``kl_infinite``),
   not a large finite stand-in.
 
-- ``topk_intersection_renormalized``. llama-server returns the top-k tokens
-  only (``completion_probabilities`` or ``logprobs.content``). A top-k list
-  that happens to sum to 1 is still top-k: the server may have renormalized
-  the head. For each position, KL is computed after renormalizing
-  both sides onto the tokens that appear in both responses. Tokens present on
-  only one side are dropped. That number is not the full-vocabulary KL.
-  ``top1_agreement`` does not use the intersection. It compares each side's own
-  highest-logprob token (ties break toward the lexicographically smaller token
-  string).
+- ``topk_leftover_bucket``. The same top-k list, when the reported
+  probabilities sum to less than 1, keeps a single leftover bin for the tail
+  (``1 - sum(top-k)``). Tokens that appear on only one side are folded into
+  that bin so the tail is not dropped and a missing token does not become an
+  infinite KL. This is still not the full-vocabulary KL.
+
+- ``topk_intersection_renormalized``. Used when the top-k head is incomplete
+  for a leftover bin: the probabilities are missing, non-finite, already sum
+  to about 1 (a renormalized head with no observable tail), or sum to more
+  than 1. KL is then computed after renormalizing both sides onto the tokens
+  that appear in both responses. Tokens present on only one side are dropped.
+  A top-k list that happens to sum to 1 stays this approximation. It is not
+  the full-vocabulary KL.
+
+``top1_agreement`` does not use either KL support. It compares each side's own
+highest-logprob token (ties break toward the lexicographically smaller token
+string).
+
+Prompt-level error bars resample whole prompts (one quality-gate domain is one
+prompt) with a fixed seed. The same prompt indexes are used for the reference
+and the candidate, so the bars on mean KL and top-1 are paired. Token positions
+inside a prompt are not resampled.
 
 Positions are paired by index. A length mismatch scores the shared prefix and
 is recorded. Log probabilities are natural logs. A response value in ``(0, 1]``
@@ -50,6 +63,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import random
+import statistics
 import subprocess
 import tempfile
 import time
@@ -65,7 +80,10 @@ PASS, WARN, FAIL = "pass", "warn", "fail"
 
 SUPPORT_FULL = "full_vocab"
 SUPPORT_TOPK = "topk_intersection_renormalized"
+SUPPORT_LEFTOVER = "topk_leftover_bucket"
 KL_MODE_FORCED = "forced"
+BOOTSTRAP_RESAMPLES = 2000
+BOOTSTRAP_SEED = 20261211
 KL_MODE_GREEDY = "greedy-prefix"
 KL_MODE_LOGITS = "logits-file"
 KL_MODES = (KL_MODE_FORCED, KL_MODE_GREEDY)
@@ -101,6 +119,16 @@ TOPK_SEMANTICS = (
     "KL(reference || candidate). Tokens present on only one side are dropped. This is "
     "not the full-vocabulary KL. top-1 agreement compares each side's own highest-logprob "
     "token before that intersection. Log probabilities are natural logs."
+)
+LEFTOVER_SEMANTICS = (
+    "topk_leftover_bucket: each per-token KL keeps the top-k probabilities and one leftover "
+    "bin for the tail mass that the top-k did not cover, plus tokens present on only one side. "
+    "This is not the full-vocabulary KL. An incomplete top-k (missing probabilities, a head that "
+    "already sums to 1, or a head that sums to more than 1) falls back to "
+    "topk_intersection_renormalized. top-1 agreement compares each side's own highest-logprob "
+    "token before that bin. Log probabilities are natural logs. "
+    "Prompt bootstrap error bars resample prompts, not tokens, with a fixed seed, and the same "
+    "indexes are used for both sides so the bars on mean KL and top-1 are paired."
 )
 FULL_SEMANTICS = (
     "full_vocab: each per-token KL is sum_i p_i * ln(p_i / q_i) on a distribution that "
@@ -169,6 +197,181 @@ def kl_intersection(ref: Mapping[str, float], cand: Mapping[str, float]) -> floa
     return kl
 
 
+def _prob_map(dist: Mapping[str, float]) -> dict[str, float] | None:
+    """Exponentiate log probabilities. ``None`` when any value is not a finite log."""
+    out: dict[str, float] = {}
+    try:
+        for key, value in dist.items():
+            number = math.exp(float(value))
+            if not math.isfinite(number) or number < 0.0:
+                return None
+            out[str(key)] = number
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return out
+
+
+def kl_leftover_bucket(ref: Mapping[str, float], cand: Mapping[str, float]) -> float | None:
+    """KL with one leftover-mass bin beside the top-k head.
+
+    ``None`` means the head is incomplete and the caller should use
+    ``kl_intersection``. ``math.inf`` means the reference put mass where the
+    candidate's leftover bin is empty.
+    """
+    p = _prob_map(ref)
+    q = _prob_map(cand)
+    if p is None or q is None:
+        return None
+    p_sum = sum(p.values())
+    q_sum = sum(q.values())
+    if not math.isfinite(p_sum) or not math.isfinite(q_sum):
+        return None
+    if p_sum <= 0.0 or q_sum <= 0.0:
+        return None
+    if p_sum > 1.0 + _MASS_TOLERANCE or q_sum > 1.0 + _MASS_TOLERANCE:
+        return None
+    # A head that already sums to 1 has no observable tail. The server may
+    # have renormalized the top-k. Do not pretend the leftover is zero.
+    tail_p = p_sum < 1.0 - _MASS_TOLERANCE
+    tail_q = q_sum < 1.0 - _MASS_TOLERANCE
+    if not tail_p and not tail_q:
+        return None
+    p_rest = max(0.0, 1.0 - p_sum)
+    q_rest = max(0.0, 1.0 - q_sum)
+    shared = [key for key in sorted(set(p) & set(q)) if p[key] > 0.0 and q[key] > 0.0]
+    p_only = sum(weight for key, weight in p.items() if key not in q)
+    q_only = sum(weight for key, weight in q.items() if key not in p)
+    p_bucket = p_rest + p_only
+    q_bucket = q_rest + q_only
+    if p_bucket <= _MASS_TOLERANCE and q_bucket <= _MASS_TOLERANCE:
+        return None
+    kl = 0.0
+    for key in shared:
+        p_i = p[key]
+        q_i = q[key]
+        if p_i == 0.0:
+            continue
+        if q_i <= 0.0:
+            return math.inf
+        kl += p_i * math.log(p_i / q_i)
+    if p_bucket > 0.0:
+        if q_bucket <= 0.0:
+            return math.inf
+        kl += p_bucket * math.log(p_bucket / q_bucket)
+    return kl
+
+
+def kl_topk(ref: Mapping[str, float], cand: Mapping[str, float]) -> tuple[float | None, str | None]:
+    """Leftover-bucket KL, or the intersection fallback when the head is incomplete."""
+    leftover = kl_leftover_bucket(ref, cand)
+    if leftover is None:
+        value = kl_intersection(ref, cand)
+        if value is None:
+            return None, None
+        return value, "intersection"
+    return float(leftover), "leftover"
+
+
+def _percentile(values: Sequence[float], q: float) -> float:
+    """Linear percentile (type 7). ``values`` need not be sorted."""
+    ordered = sorted(float(value) for value in values)
+    if len(ordered) == 1:
+        return ordered[0]
+    pos = (len(ordered) - 1) * float(q)
+    lo = math.floor(pos)
+    hi = math.ceil(pos)
+    if lo == hi:
+        return ordered[int(lo)]
+    weight = pos - lo
+    return ordered[int(lo)] * (1.0 - weight) + ordered[int(hi)] * weight
+
+
+def _weighted_mean(units: Sequence[Mapping[str, Any]], sum_key: str, n_key: str) -> float | None:
+    total = 0.0
+    count = 0
+    for unit in units:
+        n = unit.get(n_key)
+        summed = unit.get(sum_key)
+        if isinstance(n, bool) or n is None or isinstance(summed, bool) or summed is None:
+            continue
+        try:
+            n_int = int(n)
+            total_f = float(summed)
+        except (TypeError, ValueError):
+            continue
+        if n_int <= 0 or not math.isfinite(total_f):
+            continue
+        total += total_f
+        count += n_int
+    if count <= 0:
+        return None
+    return total / count
+
+
+def _bar(point: float | None, replicates: Sequence[float]) -> dict[str, Any]:
+    if point is None or not replicates:
+        return {"point": point, "se": None, "lo": None, "hi": None}
+    se = statistics.pstdev(replicates) if len(replicates) > 1 else 0.0
+    return {
+        "point": float(point),
+        "se": float(se),
+        "lo": float(_percentile(replicates, 0.025)),
+        "hi": float(_percentile(replicates, 0.975)),
+    }
+
+
+def bootstrap_prompt_bars(
+    prompts: Sequence[Mapping[str, Any]],
+    *,
+    resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = BOOTSTRAP_SEED,
+) -> dict[str, Any] | None:
+    """Paired prompt-level bootstrap of mean KL and top-1 agreement.
+
+    Each item is one prompt (or one conversation). ``kl_sum`` / ``kl_n`` are
+    the token KL total and the number of tokens. ``top1_hits`` / ``top1_n``
+    are the agreeing positions and the comparable positions. Resampling draws
+    prompts with replacement and keeps the pair together. The point is the
+    token-weighted mean on the original prompts. ``lo`` and ``hi`` are the
+    2.5 and 97.5 percentiles of the resampled means.
+    """
+    if resamples < 1:
+        raise ValueError("bootstrap resamples must be at least 1")
+    units = [dict(item) for item in prompts if isinstance(item, Mapping)]
+    if not units:
+        return None
+    point_kl = _weighted_mean(units, "kl_sum", "kl_n")
+    point_top = _weighted_mean(units, "top1_hits", "top1_n")
+    if point_kl is None and point_top is None:
+        return None
+    rng = random.Random(int(seed))
+    n = len(units)
+    kl_reps: list[float] = []
+    top_reps: list[float] = []
+    for _ in range(int(resamples)):
+        chosen = [units[rng.randrange(n)] for _ in range(n)]
+        kl_value = _weighted_mean(chosen, "kl_sum", "kl_n")
+        top_value = _weighted_mean(chosen, "top1_hits", "top1_n")
+        if kl_value is not None:
+            kl_reps.append(kl_value)
+        if top_value is not None:
+            top_reps.append(top_value)
+    kl_bar = _bar(point_kl, kl_reps)
+    top_bar = _bar(point_top, top_reps)
+    return {
+        "unit": "prompt",
+        "resamples": int(resamples),
+        "seed": int(seed),
+        "n_prompts": n,
+        "kl": kl_bar,
+        "top1": top_bar,
+        "paired": {
+            "kl": dict(kl_bar),
+            "top1": dict(top_bar),
+        },
+    }
+
+
 def score_pair(
     ref_positions: Sequence[Mapping[str, float]],
     cand_positions: Sequence[Mapping[str, float]],
@@ -187,6 +390,23 @@ def score_pair(
     infinite = False
     agreements = 0
     comparable = 0
+    used_leftover = False
+    used_intersection = False
+
+    def _take_topk(ref: Mapping[str, float], cand: Mapping[str, float]) -> None:
+        nonlocal infinite, used_leftover, used_intersection
+        value, method = kl_topk(ref, cand)
+        if value is None:
+            return
+        if method == "leftover":
+            used_leftover = True
+        else:
+            used_intersection = True
+        if math.isinf(value):
+            infinite = True
+            return
+        kls.append(float(value))
+
     for index in range(paired):
         ref = ref_positions[index]
         cand = cand_positions[index]
@@ -196,15 +416,15 @@ def score_pair(
             comparable += 1
             agreements += int(left == right)
         if not used_full:
-            value = kl_intersection(ref, cand)
-            if value is not None:
-                kls.append(value)
+            _take_topk(ref, cand)
             continue
         full = kl_full(ref, cand)
         if full == "downgrade":
             used_full = False
             kls.clear()
             infinite = False
+            used_leftover = False
+            used_intersection = False
             continue
         if full is None:
             continue
@@ -214,13 +434,26 @@ def score_pair(
         kls.append(float(full))
     if want_full and not used_full:
         # A later position failed the full-vocab mass check. Recompute every
-        # position with the top-k intersection rule so the mean is one method.
+        # position with one top-k rule so the mean is one method. A head with
+        # an observable tail uses the leftover bucket; an incomplete head
+        # falls back to the intersection.
         kls = []
         infinite = False
+        used_leftover = False
+        used_intersection = False
+        for index in range(paired):
+            _take_topk(ref_positions[index], cand_positions[index])
+    if not used_full and used_intersection:
+        # One head had no observable tail. Rescore every position with the
+        # intersection rule so the mean is not a mix of two KL definitions.
+        kls = []
+        infinite = False
+        used_leftover = False
         for index in range(paired):
             value = kl_intersection(ref_positions[index], cand_positions[index])
-            if value is not None:
-                kls.append(value)
+            if value is None:
+                continue
+            kls.append(value)
     agreement = (agreements / comparable) if comparable else None
     if infinite:
         mean = None
@@ -238,7 +471,12 @@ def score_pair(
         mean = None
         maximum = None
         status = "unavailable"
-    support = SUPPORT_FULL if used_full and status == "ok" and (kls or infinite) else SUPPORT_TOPK
+    if used_full and status == "ok" and (kls or infinite):
+        support = SUPPORT_FULL
+    elif used_leftover and not used_intersection and status == "ok" and (kls or infinite):
+        support = SUPPORT_LEFTOVER
+    else:
+        support = SUPPORT_TOPK
     if status != "ok":
         support_out = None
         kl_result = None
@@ -266,6 +504,9 @@ def score_pair(
         "kl_infinite": infinite,
         "kl_verdict": kl_result,
         "length_mismatch": len(ref_positions) != len(cand_positions),
+        "kl_sum": None if infinite or not kls else float(sum(kls)),
+        "top1_hits": int(agreements),
+        "top1_n": int(comparable),
     }
 
 
@@ -360,13 +601,36 @@ def score_domains(
             min_top1=min_top1,
             warn_fraction=warn_fraction,
         )
-        if not saw_full:
+        if not saw_full and overall.get("kl_support") != SUPPORT_LEFTOVER:
             overall["kl_support"] = SUPPORT_TOPK
+    support = overall.get("kl_support")
+    if support == SUPPORT_FULL:
+        semantics = FULL_SEMANTICS
+    elif support == SUPPORT_LEFTOVER:
+        semantics = LEFTOVER_SEMANTICS
+    else:
+        semantics = TOPK_SEMANTICS
+    units: list[dict[str, Any]] = []
+    for name in domain_names:
+        row = per.get(name) or {}
+        if row.get("kl_status") != "ok":
+            continue
+        kl_sum = row.get("kl_sum")
+        units.append(
+            {
+                "name": name,
+                "kl_sum": kl_sum,
+                "kl_n": int(row.get("kl_positions") or 0) if kl_sum is not None else 0,
+                "top1_hits": row.get("top1_hits"),
+                "top1_n": int(row.get("top1_n") or 0),
+            }
+        )
     return {
         "domains": per,
         "overall": overall,
         "runtime_error": runtime,
-        "semantics": FULL_SEMANTICS if overall.get("kl_support") == SUPPORT_FULL else TOPK_SEMANTICS,
+        "semantics": semantics,
+        "error_bars": bootstrap_prompt_bars(units),
     }
 
 

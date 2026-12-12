@@ -190,7 +190,7 @@ if (-not $NoTelemetry) {
         Remove-Item -LiteralPath $telemetryCsv -Force
     }
     # One string. PowerShell 5.1 splits a literal ArgumentList on commas.
-    $telemetryArgs = "--query-gpu=timestamp,power.draw,temperature.gpu,fan.speed,clocks.sm,utilization.gpu,memory.used --format=csv,noheader,nounits -l 1"
+    $telemetryArgs = "--query-gpu=timestamp,power.draw,temperature.gpu,fan.speed,clocks.sm,utilization.gpu,memory.used,power.limit,enforced.power.limit --format=csv,noheader,nounits -l 1"
     $telemetryProc = Start-Process -FilePath $smi -ArgumentList $telemetryArgs -RedirectStandardOutput $telemetryCsv -RedirectStandardError $telemetryErr -NoNewWindow -PassThru
     $telemetryEnabled = $true
     Write-Host "GPU telemetry: $smi at 1 Hz -> $telemetryCsv"
@@ -1650,7 +1650,7 @@ $notes += "Each reported tok/s, wall time, and VRAM peak is the median of $Repea
 $notes += "Repeat stability: each repeat is a fresh llama process. repacked and repacked-draft loads after the first wait $RepeatDelaySec s (-RepeatDelaySec); stock, baseline-moe, and tuned repeats wait $LightRepeatDelaySec s (-LightRepeatDelaySec). A transient Windows CUDA start-up failure (0xC0000409 in ggml_cuda_kernel_can_use_pdl, shared object initialization failed, or a CUDA_Host pinned-buffer allocation error) is retried up to $TransientRetries time(s) after $RetryBackoffSec s. retry_count, retry_reasons, and retried_attempts[] record every retry. Retried attempts are not in samples[], medians, or telemetry. Medians and telemetry use exit-0 samples when a row has any."
 $notes += "baseline-moe is -ngl 99 with --n-cpu-moe N when this binary lists that flag. N is the smallest count of leading expert layers kept on CPU so the rest fit in free VRAM after the planner margin. If --n-cpu-moe is absent, experts are pinned with -ot."
 if ($telemetryEnabled) {
-    $notes += "GPU telemetry is one nvidia-smi process at 1 Hz (power, temperature, fan, SM clock, utilization, memory). Fan is often [N/A] on laptop GPUs. tok/W is gen tok/s divided by average watts. J/token is average watts divided by gen tok/s. An em dash in RESULTS.md means that window had no reading."
+    $notes += "GPU telemetry is one nvidia-smi process at 1 Hz (power draw, power.limit, enforced.power.limit, temperature, fan, SM clock, utilization, memory). Fan and power caps are often [N/A] on laptop GPUs; a missing cap is left empty and is not stored as 0 W. tok/W is gen tok/s divided by average watts. J/token is average watts divided by gen tok/s. An em dash in RESULTS.md means that window had no reading."
 } else {
     $notes += "GPU telemetry was disabled with -NoTelemetry."
 }

@@ -530,6 +530,7 @@ def quality_gate_metrics(result: Mapping[str, Any], *, dry_run: bool = False) ->
                 "kl_positions": _kl_positions(overall),
                 "kl_infinite": bool(overall.get("kl_infinite")),
                 "domains": domains,
+                **_qg_error_bars(overall),
             }
         )
     if code == EXIT_RUNTIME:
@@ -557,7 +558,69 @@ def quality_gate_metrics(result: Mapping[str, Any], *, dry_run: bool = False) ->
         "kl_support": headline.get("kl_support"),
         "kl_mode": headline.get("kl_mode"),
         "kl_positions": headline.get("kl_positions"),
+        "kl_bootstrap_se_e6": headline.get("kl_bootstrap_se_e6"),
+        "kl_bootstrap_lo_e6": headline.get("kl_bootstrap_lo_e6"),
+        "kl_bootstrap_hi_e6": headline.get("kl_bootstrap_hi_e6"),
+        "top1_bootstrap_se_bps": headline.get("top1_bootstrap_se_bps"),
+        "top1_bootstrap_lo_bps": headline.get("top1_bootstrap_lo_bps"),
+        "top1_bootstrap_hi_bps": headline.get("top1_bootstrap_hi_bps"),
+        "kl_paired_se_e6": headline.get("kl_paired_se_e6"),
+        "kl_paired_lo_e6": headline.get("kl_paired_lo_e6"),
+        "kl_paired_hi_e6": headline.get("kl_paired_hi_e6"),
+        "top1_paired_se_bps": headline.get("top1_paired_se_bps"),
+        "top1_paired_lo_bps": headline.get("top1_paired_lo_bps"),
+        "top1_paired_hi_bps": headline.get("top1_paired_hi_bps"),
+        "bootstrap_resamples": headline.get("bootstrap_resamples"),
+        "bootstrap_seed": headline.get("bootstrap_seed"),
+        "bootstrap_prompts": headline.get("bootstrap_prompts"),
         "candidates": comparisons,
+    }
+
+
+def _bar_int(block: Mapping[str, Any] | None, key: str, scale) -> int | None:
+    if not isinstance(block, Mapping):
+        return None
+    return scale(block.get(key))
+
+
+def _count_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    return None
+
+
+def _qg_error_bars(overall: Mapping[str, Any]) -> dict[str, Any]:
+    """Fixed-point prompt bootstrap and paired A/B bars. No floats.
+
+    The paired bars are the same resamples as the prompt bars: each draw
+    keeps the reference and the candidate on the same prompt.
+    """
+    bars = overall.get("error_bars")
+    if not isinstance(bars, Mapping):
+        return {}
+    kl = bars.get("kl") if isinstance(bars.get("kl"), Mapping) else {}
+    top = bars.get("top1") if isinstance(bars.get("top1"), Mapping) else {}
+    paired = bars.get("paired") if isinstance(bars.get("paired"), Mapping) else {}
+    paired_kl = paired.get("kl") if isinstance(paired.get("kl"), Mapping) else kl
+    paired_top = paired.get("top1") if isinstance(paired.get("top1"), Mapping) else top
+    return {
+        "bootstrap_resamples": _count_int(bars.get("resamples")),
+        "bootstrap_seed": _count_int(bars.get("seed")),
+        "bootstrap_prompts": _count_int(bars.get("n_prompts")),
+        "kl_bootstrap_se_e6": _bar_int(kl, "se", e6),
+        "kl_bootstrap_lo_e6": _bar_int(kl, "lo", e6),
+        "kl_bootstrap_hi_e6": _bar_int(kl, "hi", e6),
+        "top1_bootstrap_se_bps": _bar_int(top, "se", bps),
+        "top1_bootstrap_lo_bps": _bar_int(top, "lo", bps),
+        "top1_bootstrap_hi_bps": _bar_int(top, "hi", bps),
+        "kl_paired_se_e6": _bar_int(paired_kl, "se", e6),
+        "kl_paired_lo_e6": _bar_int(paired_kl, "lo", e6),
+        "kl_paired_hi_e6": _bar_int(paired_kl, "hi", e6),
+        "top1_paired_se_bps": _bar_int(paired_top, "se", bps),
+        "top1_paired_lo_bps": _bar_int(paired_top, "lo", bps),
+        "top1_paired_hi_bps": _bar_int(paired_top, "hi", bps),
     }
 
 
@@ -618,7 +681,7 @@ def spec_ab_metrics(result: Mapping[str, Any], *, dry_run: bool = False) -> dict
     }
 
 
-def bench_metrics(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def bench_metrics(rows: Sequence[Mapping[str, Any]], session: Mapping[str, Any] | None = None) -> dict[str, Any]:
     encoded = []
     for row in rows:
         item: dict[str, Any] = {
@@ -630,7 +693,15 @@ def bench_metrics(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         if row.get("measured_avg_ts") is not None:
             item["measured_tok_per_s_x100"] = x100(row.get("measured_avg_ts"))
         encoded.append(item)
-    return {"passed": True, "bench_passed": True, "status": "ok", "rows": encoded}
+    metrics: dict[str, Any] = {"passed": True, "bench_passed": True, "status": "ok", "rows": encoded}
+    if isinstance(session, Mapping) and session.get("mode"):
+        deltas = session.get("deltas") if isinstance(session.get("deltas"), Mapping) else {}
+        metrics["abba_mode"] = str(session.get("mode"))
+        metrics["abba_gen_tok_s_delta_x100"] = x100(deltas.get("gen_tok_s_mean"))
+        metrics["abba_latency_s_delta_x100"] = x100(deltas.get("latency_s_mean"))
+        metrics["power_limit_w_x100"] = x100(deltas.get("power_limit_w"))
+        metrics["enforced_power_limit_w_x100"] = x100(deltas.get("enforced_power_limit_w"))
+    return metrics
 
 
 def repack_metrics(report: Mapping[str, Any]) -> dict[str, Any]:
@@ -653,6 +724,8 @@ def repack_metrics(report: Mapping[str, Any]) -> dict[str, Any]:
         metrics["effective_hot_coverage_e6"] = e6(report.get("effective_hot_coverage"))
     if report.get("estimated_gpu_mib") is not None:
         metrics["estimated_gpu_mib_e6"] = e6(report.get("estimated_gpu_mib"))
+    if report.get("ranking_mode"):
+        metrics["ranking_mode"] = str(report["ranking_mode"])
     return metrics
 
 

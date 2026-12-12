@@ -16,6 +16,11 @@ the mean and the hottest/fastest GPU wins the peak. ``tok_per_watt`` is
 ``gen_tokens_per_second / avg_power_w``. ``joules_per_token`` is
 ``avg_power_w / gen_tokens_per_second``. Either ratio is omitted unless
 both inputs are greater than zero.
+
+``power.limit`` and ``enforced.power.limit`` are the NVML caps nvidia-smi
+reports beside ``power.draw``. A missing column, ``[N/A]``, or a failed
+``nvidia-smi`` query leaves those readings empty. It does not invent a cap
+and it does not change ``power.draw``.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ import argparse
 import csv
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from datetime import datetime
@@ -34,7 +40,10 @@ from typing import Any, Iterable
 from tierwiseai.io_util import dump_json
 from tierwiseai.textio import read_json, read_text
 
-NVIDIA_SMI_QUERY = "timestamp,power.draw,temperature.gpu,fan.speed,clocks.sm,utilization.gpu,memory.used"
+NVIDIA_SMI_QUERY = (
+    "timestamp,power.draw,temperature.gpu,fan.speed,clocks.sm,utilization.gpu,"
+    "memory.used,power.limit,enforced.power.limit"
+)
 NVIDIA_SMI_FORMAT = "csv,noheader,nounits"
 
 # nvidia-smi prints every GPU, then sleeps. Rows closer than this are one tick.
@@ -55,6 +64,8 @@ _NVIDIA_FIELDS = (
     "sm_clock_mhz",
     "gpu_util_pct",
     "memory_used_mib",
+    "power_limit_w",
+    "enforced_power_limit_w",
 )
 
 # Header text is normalized (units and punctuation stripped) before lookup.
@@ -112,6 +123,23 @@ _HEADER_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     ("memory_used_mib", ("memory.used", "memory used", "vram used", "used vram", "used_vram")),
+    (
+        "power_limit_w",
+        (
+            "power.limit",
+            "power limit",
+            "power limit w",
+            "current power limit",
+        ),
+    ),
+    (
+        "enforced_power_limit_w",
+        (
+            "enforced.power.limit",
+            "enforced power limit",
+            "enforced power limit w",
+        ),
+    ),
     ("gpu_index", ("gpu index", "index", "device", "card", "gpu")),
     ("vendor", ("vendor",)),
 )
@@ -123,6 +151,8 @@ _METRIC_KEYS = (
     "sm_clock_mhz",
     "gpu_util_pct",
     "memory_used_mib",
+    "power_limit_w",
+    "enforced_power_limit_w",
 )
 
 
@@ -141,6 +171,8 @@ def empty_efficiency() -> dict[str, Any]:
         "avg_gpu_util_pct": None,
         "tok_per_watt": None,
         "joules_per_token": None,
+        "power_limit_w": None,
+        "enforced_power_limit_w": None,
     }
 
 
@@ -158,6 +190,8 @@ _EFFICIENCY_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("avg_gpu_util_pct", ()),
     ("tok_per_watt", ()),
     ("joules_per_token", ("j_per_token",)),
+    ("power_limit_w", ()),
+    ("enforced_power_limit_w", ()),
 )
 _STAMP_ON_ROW = ("avg_power_w", "peak_temp_c", "tok_per_watt", "joules_per_token", "peak_power_w")
 
@@ -711,6 +745,8 @@ def _csv_row(
         "sm_clock_mhz": parse_number(cell("sm_clock_mhz")),
         "gpu_util_pct": parse_number(cell("gpu_util_pct")),
         "memory_used_mib": parse_number(cell("memory_used_mib")),
+        "power_limit_w": parse_number(cell("power_limit_w")),
+        "enforced_power_limit_w": parse_number(cell("enforced_power_limit_w")),
         "gpu_index": parse_gpu_index(cell("gpu_index")) if cell("gpu_index") is not None else None,
         "vendor": vendor,
     }
@@ -841,6 +877,8 @@ def _gpu_dict_to_sample(node: dict, timestamp: datetime | None) -> dict | None:
         "sm_clock_mhz": _sm_clock(node),
         "gpu_util_pct": _gpu_util(node),
         "memory_used_mib": _memory_mib(node),
+        "power_limit_w": _power_limit_w(node, enforced=False),
+        "enforced_power_limit_w": _power_limit_w(node, enforced=True),
         "gpu_index": _json_gpu_index(node),
         "vendor": vendor,
     }
@@ -900,7 +938,7 @@ def _power_w(node: dict) -> float | None:
     if isinstance(power, dict):
         for key, value in power.items():
             folded = str(key).lower()
-            if "volt" in folded or "current" in folded:
+            if "volt" in folded or "current" in folded or "limit" in folded:
                 continue
             if "power" in folded or "socket" in folded or "draw" in folded:
                 metric = _metric(value)
@@ -910,11 +948,63 @@ def _power_w(node: dict) -> float | None:
         return metric
     for key, value in node.items():
         folded = str(key).lower()
-        if "power" in folded and "volt" not in folded:
+        if "power" in folded and "volt" not in folded and "limit" not in folded:
             metric = _metric(value)
             if metric is not None:
                 return metric
     return None
+
+
+def _power_limit_w(node: dict, *, enforced: bool) -> float | None:
+    """A power cap. ``enforced`` selects ``enforced.power.limit`` over ``power.limit``."""
+    sources: list[tuple[Any, Any]] = list(node.items())
+    power = node.get("power")
+    if isinstance(power, dict):
+        sources.extend(power.items())
+    for key, value in sources:
+        folded = str(key).lower().replace("_", " ").replace(".", " ")
+        if "limit" not in folded:
+            continue
+        if enforced != ("enforced" in folded):
+            continue
+        metric = _metric(value)
+        if metric is not None:
+            return metric
+    return None
+
+
+def query_nvidia_power_limits() -> dict[str, float | None]:
+    """One nvidia-smi / NVML snapshot of the power caps.
+
+    ``nvidia-smi`` reads these from NVML. A missing binary, a non-zero exit,
+    or an ``[N/A]`` cell returns ``None`` for that cap. Draw is not queried
+    here and is not invented from the cap.
+    """
+    empty = {"power_limit_w": None, "enforced_power_limit_w": None}
+    try:
+        proc = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=power.limit,enforced.power.limit",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return empty
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return empty
+    text = "power.limit [W], enforced.power.limit [W]\n" + proc.stdout
+    samples = parse_nvidia_smi(text)
+    if not samples:
+        return empty
+    return {
+        "power_limit_w": _round(_sum(sample.get("power_limit_w") for sample in samples)),
+        "enforced_power_limit_w": _round(_sum(sample.get("enforced_power_limit_w") for sample in samples)),
+    }
 
 
 def _temp_c(node: dict) -> float | None:
@@ -1052,6 +1142,8 @@ def _summarize_one(rows: list[dict]) -> dict[str, Any]:
     result["avg_sm_clock_mhz"] = _round(_mean(sample.get("sm_clock_mhz") for sample in rows))
     result["peak_sm_clock_mhz"] = _round(_peak(sample.get("sm_clock_mhz") for sample in rows))
     result["avg_gpu_util_pct"] = _round(_mean(sample.get("gpu_util_pct") for sample in rows))
+    result["power_limit_w"] = _round(_mean(sample.get("power_limit_w") for sample in rows))
+    result["enforced_power_limit_w"] = _round(_mean(sample.get("enforced_power_limit_w") for sample in rows))
     return result
 
 
@@ -1072,6 +1164,8 @@ def _summarize_multi(rows: list[dict]) -> dict[str, Any]:
     clock_avg: list[float | None] = []
     clock_peak: list[float | None] = []
     util: list[float | None] = []
+    limit: list[float | None] = []
+    enforced: list[float | None] = []
     for group in buckets.values():
         gpus = _collapse_gpus(group)
         power.append(_sum(item["power_w"] for item in gpus))
@@ -1082,6 +1176,8 @@ def _summarize_multi(rows: list[dict]) -> dict[str, Any]:
         clock_avg.append(_mean(item["sm_clock_mhz"] for item in gpus))
         clock_peak.append(_peak(item["sm_clock_mhz"] for item in gpus))
         util.append(_mean(item["gpu_util_pct"] for item in gpus))
+        limit.append(_sum(item["power_limit_w"] for item in gpus))
+        enforced.append(_sum(item["enforced_power_limit_w"] for item in gpus))
     result = empty_efficiency()
     result["avg_power_w"] = _round(_mean(power))
     result["peak_power_w"] = _round(_peak(power))
@@ -1092,6 +1188,8 @@ def _summarize_multi(rows: list[dict]) -> dict[str, Any]:
     result["avg_sm_clock_mhz"] = _round(_mean(clock_avg))
     result["peak_sm_clock_mhz"] = _round(_peak(clock_peak))
     result["avg_gpu_util_pct"] = _round(_mean(util))
+    result["power_limit_w"] = _round(_mean(limit))
+    result["enforced_power_limit_w"] = _round(_mean(enforced))
     return result
 
 
@@ -1108,6 +1206,8 @@ def _collapse_gpus(group: list[dict]) -> list[dict]:
                 "fan_pct": _mean(sample.get("fan_pct") for sample in gpu_samples),
                 "sm_clock_mhz": _mean(sample.get("sm_clock_mhz") for sample in gpu_samples),
                 "gpu_util_pct": _mean(sample.get("gpu_util_pct") for sample in gpu_samples),
+                "power_limit_w": _mean(sample.get("power_limit_w") for sample in gpu_samples),
+                "enforced_power_limit_w": _mean(sample.get("enforced_power_limit_w") for sample in gpu_samples),
             }
         )
     return collapsed

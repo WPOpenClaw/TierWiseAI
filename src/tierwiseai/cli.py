@@ -198,6 +198,18 @@ def main(argv: list[str] | None = None) -> int:
         default=1,
         help="speculative batch size for the cold-expert estimate only. Default 1 does not draft",
     )
+    repack.add_argument(
+        "--ranking-mode",
+        choices=("per-layer", "global"),
+        default="per-layer",
+        help=(
+            "per-layer (default) keeps the same hot fraction on every layer. "
+            "A --vram-budget-mib pack stays the weight-per-byte packer. "
+            "global ranks (layer, expert) pairs by profile activation so hotter "
+            "layers receive more of a fixed slot fraction or VRAM budget, "
+            "within per-layer bounds."
+        ),
+    )
     repack.add_argument("--report", type=Path, help="write the repack JSON summary to this path")
     add_receipt_args(repack)
     repack.set_defaults(func=_cmd_repack)
@@ -490,6 +502,27 @@ def main(argv: list[str] | None = None) -> int:
     bench.add_argument("--model", type=Path)
     bench.add_argument("--profile", type=Path)
     bench.add_argument("--llama-bench-json", type=Path, help="optional measured llama-bench JSON to attach")
+    bench.add_argument(
+        "--session-mode",
+        choices=("off", "abba", "abba+baab"),
+        default="off",
+        help=(
+            "opt-in alternating session. abba runs A B B A. abba+baab appends B A A B. "
+            "off (default) writes the three cost-model commands only."
+        ),
+    )
+    bench.add_argument("--config-a", default=None, help="scenario name for session config A")
+    bench.add_argument("--config-b", default=None, help="scenario name for session config B")
+    bench.add_argument(
+        "--measurements",
+        type=Path,
+        help="JSON list of per-run timings in session order (gen_tokens_per_second, latency_s, power limits)",
+    )
+    bench.add_argument(
+        "--query-power-limits",
+        action="store_true",
+        help="read power.limit and enforced.power.limit once via nvidia-smi; missing caps stay empty",
+    )
     bench.add_argument("-o", "--output", type=Path, default=Path("bench.json"))
     _add_plan_flags(bench)
     add_receipt_args(bench)
@@ -965,7 +998,7 @@ def _emit_profile_receipt(
     )
 
 
-def _emit_bench_receipt(args: argparse.Namespace, rows: list[dict], model, *, mock: bool) -> None:
+def _emit_bench_receipt(args: argparse.Namespace, rows: list[dict], model, *, mock: bool, session: dict | None = None) -> None:
     from tierwiseai.receipt import (
         MOCK_MODEL_METHOD,
         bench_metrics,
@@ -997,7 +1030,7 @@ def _emit_bench_receipt(args: argparse.Namespace, rows: list[dict], model, *, mo
         data_classes=["model_weights", "cost_model"],
         artifacts=artifacts,
         flags=public_flags(args),
-        metrics=bench_metrics(rows),
+        metrics=bench_metrics(rows, session=session),
         hash_methods=methods,
         file_bytes=sizes,
     )
@@ -1025,6 +1058,7 @@ def _cmd_repack(args: argparse.Namespace) -> int:
         draft_model=args.draft_model,
         draft_vram_mib=args.draft_vram_mib,
         draft_max=args.draft_max,
+        ranking_mode=args.ranking_mode,
     )
     text = json_summary(report)
     if args.report:
@@ -1646,14 +1680,64 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         from tierwiseai.bench import attach_measurements
 
         rows = attach_measurements(rows, args.llama_bench_json)
-    payload = report(rows, executed=False)
+    session = _bench_session(args, rows)
+    payload = report(rows, executed=False, session=session)
     write_report(args.output, payload)
     print(payload["note"])
     for row in rows:
         print(f"{row['name']}: estimated_expert_us_per_token={row['estimated_expert_us_per_token']:.1f} (estimate)")
+    if session is not None:
+        print(f"session {session['mode']}: order {' '.join(session['order'])}")
+        delta = session["deltas"]["gen_tok_s_mean"]
+        if delta is not None:
+            print(f"paired gen tok/s delta (B-A): {delta:.3f}")
     print(f"wrote {args.output} and {Path(args.output).with_suffix('.csv')}")
-    _emit_bench_receipt(args, rows, model, mock=bool(args.mock))
+    _emit_bench_receipt(args, rows, model, mock=bool(args.mock), session=session)
     return 0
+
+
+def _bench_session(args: argparse.Namespace, rows: list[dict]) -> dict | None:
+    mode = getattr(args, "session_mode", "off") or "off"
+    if mode == "off":
+        return None
+    from tierwiseai.bench import run_alternating_session
+
+    by_name = {str(row.get("name")): row for row in rows}
+    if not args.config_a or not args.config_b:
+        raise UserFacingError("--session-mode needs --config-a and --config-b scenario names")
+    if args.config_a not in by_name or args.config_b not in by_name:
+        known = ", ".join(by_name) or "(none)"
+        raise UserFacingError(f"--config-a and --config-b must name scenarios ({known})")
+    measurements = None
+    if args.measurements:
+        try:
+            loaded = json.loads(Path(args.measurements).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise UserFacingError(f"cannot read --measurements: {exc}") from exc
+        if isinstance(loaded, dict):
+            loaded = loaded.get("runs") or loaded.get("measurements")
+        if not isinstance(loaded, list):
+            raise UserFacingError("--measurements must be a JSON list of run timings in session order")
+        measurements = loaded
+    power_limit_w = None
+    enforced_power_limit_w = None
+    if getattr(args, "query_power_limits", False):
+        from tierwiseai.telemetry import query_nvidia_power_limits
+
+        caps = query_nvidia_power_limits()
+        power_limit_w = caps.get("power_limit_w")
+        enforced_power_limit_w = caps.get("enforced_power_limit_w")
+    try:
+        return run_alternating_session(
+            by_name[args.config_a],
+            by_name[args.config_b],
+            mode=mode,
+            measurements=measurements,
+            power_limit_w=power_limit_w,
+            enforced_power_limit_w=enforced_power_limit_w,
+        )
+    except ValueError as exc:
+        raise UserFacingError(str(exc)) from exc
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
