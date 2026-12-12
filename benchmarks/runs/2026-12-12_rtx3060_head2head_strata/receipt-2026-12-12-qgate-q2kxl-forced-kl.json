@@ -1,0 +1,185 @@
+{
+  "artifacts": {
+    "binary_sha256": "4c68532fefb5e60e753f01dcffffb582b19c14b983929705cb0dd286e1527feb",
+    "candidate_model_fingerprint_sha256": "1fe88cfc38f6a716a57cfe7f3f4ab5f9446882515da1d5e1ffbb02f69444b8b6",
+    "corpus_sha256": "0481eab02699c1de457e15dad7fd49b75014f9066fe1a3ea320bb757c506e282",
+    "kl_binary_sha256": "1bca3b228877e71c19649e8b698ad90fe76e5db2b44993dea84eeac1cae7990c",
+    "ple_sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    "ple_sha256_2": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    "source_model_fingerprint_sha256": "385f2d0e58fa15b0ddad6e06874239efdc829849954602c302fcf6a55d84b907"
+  },
+  "command": "quality-gate",
+  "created_at": "2026-12-12T18:04:12Z",
+  "data_classes": [
+    "model_weights",
+    "eval_corpus"
+  ],
+  "destination": "ezai_local_inference",
+  "evidence_refs": [
+    "0481eab02699c1de457e15dad7fd49b75014f9066fe1a3ea320bb757c506e282",
+    "1bca3b228877e71c19649e8b698ad90fe76e5db2b44993dea84eeac1cae7990c",
+    "1fe88cfc38f6a716a57cfe7f3f4ab5f9446882515da1d5e1ffbb02f69444b8b6",
+    "385f2d0e58fa15b0ddad6e06874239efdc829849954602c302fcf6a55d84b907",
+    "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    "4c68532fefb5e60e753f01dcffffb582b19c14b983929705cb0dd286e1527feb"
+  ],
+  "file_bytes": {
+    "binary": 10240,
+    "candidate_model": 16161538144,
+    "kl_binary": 11264,
+    "ple": 11520258240,
+    "source_model": 23664328800
+  },
+  "flags": {
+    "baseline": "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "baseline_extra": [],
+    "baseline_ple": [],
+    "batch": 512,
+    "candidate": [
+      "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
+    ],
+    "candidate_extra": [],
+    "candidate_ple": [],
+    "candidate_runner": null,
+    "chunks": 0,
+    "cmd": "quality-gate",
+    "ctx": 512,
+    "domains": "coding,math,reasoning,writing,agentic",
+    "dry_run": false,
+    "eval_file": [],
+    "kl_baseline_arg": [
+      "--fit",
+      "on"
+    ],
+    "kl_candidate_arg": [
+      "--fit",
+      "on"
+    ],
+    "kl_endpoint": "completion",
+    "kl_logits": null,
+    "kl_max_positions": 128,
+    "kl_mode": "forced",
+    "kl_ready_timeout": "300",
+    "kl_runner": "E:\\TierWise\\llama\\bin\\llama-server.exe",
+    "kl_server_arg": [],
+    "kl_topk": 10,
+    "load_mode": null,
+    "max_delta_nll": "0.05",
+    "max_kl": "0.1",
+    "min_top1": "0.9",
+    "no_builtin": false,
+    "offload": "fit",
+    "output": "E:\\TierWise\\results\\quality-gate-2026-12-12-q2kxl-forced-kl.json",
+    "ple": [
+      "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+    ],
+    "reference_json": null,
+    "runner": "E:\\TierWise\\llama-ppl\\llama-perplexity.exe",
+    "runner_arg": [],
+    "timeout": "3600",
+    "warn_fraction": "0.5",
+    "work_dir": "E:\\TierWise\\tw-2026-12-12\\qg-q2kxl-forced"
+  },
+  "hash_methods": {
+    "binary_sha256": "sha256",
+    "candidate_model_fingerprint_sha256": "tierwise.file_fingerprint.v1",
+    "corpus_sha256": "tierwise.corpus_fingerprint.v1",
+    "kl_binary_sha256": "sha256",
+    "ple_sha256": "sha256",
+    "ple_sha256_2": "sha256",
+    "source_model_fingerprint_sha256": "tierwise.file_fingerprint.v1"
+  },
+  "metrics": {
+    "candidates": [
+      {
+        "baseline": "UD-Q4_K_M",
+        "baseline_ppl_e6": 2884872,
+        "candidate_ppl_e6": 2847645,
+        "delta_nll_e6": -12988,
+        "delta_nll_se_e6": 5955,
+        "domains": [
+          {
+            "delta_nll_e6": -14611,
+            "domain": "coding",
+            "kl_div_e6": 49080,
+            "kl_div_max_e6": 520395,
+            "kl_status": "ok",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": 8125
+          },
+          {
+            "delta_nll_e6": -6044,
+            "domain": "math",
+            "kl_div_e6": 120105,
+            "kl_div_max_e6": 6177749,
+            "kl_status": "ok",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": 8672
+          },
+          {
+            "delta_nll_e6": -1212,
+            "domain": "reasoning",
+            "kl_div_e6": 72378,
+            "kl_div_max_e6": 625805,
+            "kl_status": "ok",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": 8594
+          },
+          {
+            "delta_nll_e6": -52539,
+            "domain": "writing",
+            "kl_div_e6": 62559,
+            "kl_div_max_e6": 1329967,
+            "kl_status": "ok",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": 8828
+          },
+          {
+            "delta_nll_e6": -1222,
+            "domain": "agentic",
+            "kl_div_e6": 78174,
+            "kl_div_max_e6": 935332,
+            "kl_status": "ok",
+            "passed": false,
+            "status": "fail",
+            "top1_bps": 8438
+          }
+        ],
+        "kl_div_e6": 76459,
+        "kl_div_max_e6": 6177749,
+        "kl_infinite": false,
+        "kl_mode": "forced",
+        "kl_positions": 640,
+        "kl_status": "ok",
+        "kl_support": "topk_intersection_renormalized",
+        "label": "UD-Q2_K_XL",
+        "passed": false,
+        "ppl_change_pct_e3": -1290,
+        "status": "fail",
+        "top1_bps": 8531
+      }
+    ],
+    "delta_nll_e6": -12988,
+    "kl_div_e6": 76459,
+    "kl_div_max_e6": 6177749,
+    "kl_mode": "forced",
+    "kl_positions": 640,
+    "kl_support": "topk_intersection_renormalized",
+    "passed": false,
+    "quality_gate_passed": false,
+    "status": "fail",
+    "top1_bps": 8531
+  },
+  "oversight_required": false,
+  "purpose": "model_optimisation_verification",
+  "review_status": "working-draft",
+  "run_id": "tw-quality_gate-20261212T180412Z-e3fbf573",
+  "schema_version": "tierwise.receipt.v1",
+  "scope": "tierwise.quality_gate",
+  "stage": "quality_gate",
+  "tierwise_version": "0.4.0a1"
+}

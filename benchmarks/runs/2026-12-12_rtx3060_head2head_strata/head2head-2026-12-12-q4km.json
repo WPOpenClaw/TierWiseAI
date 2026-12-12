@@ -1,0 +1,361 @@
+{
+ "schema": "tierwise.head2head/2026-12-12",
+ "machine": "RTX 3060 Laptop 6 GB, 32 GB RAM, Windows 11",
+ "model": "Qwen4-35B-A3B UD-Q4_K_M",
+ "n_predict": 256,
+ "repeats": 2,
+ "prompts": [
+  "agentic",
+  "coding"
+ ],
+ "ctx": 4096,
+ "sampling": "temperature 0, ignore_eos, cache_prompt false, one 8-token warm-up request excluded",
+ "binaries": {
+  "b13104_patched_server_sha256": "1bca3b228877e71c19649e8b698ad90fe76e5db2b44993dea84eeac1cae7990c",
+  "b13146_server_sha256": "122d8cb015bf735ab2e6b620209a3f1f154a123b52ba615ecfe4b20fa950c15b"
+ },
+ "strata": {
+  "status": "not_run",
+  "version": "v0.2.29 engine strata-q4-lite 0.1.77 cuda12 (sha256 7960a610a567d6cc3c3c14e5ca88edac75b2de9f51f4d9be1f95165d7638db8a matches SHA256SUMS.txt)",
+  "reason": "Strata documents Qwen4-35B-A3B only for its own packs (Compact/Balanced/Ultra) and Unsloth UD-Q4_K_XL, UD-IQ4_XS, UD-IQ3_XXS; UD-Q4_K_M is not listed. strata.exe generate needs a prepared --pack DIR and pre-tokenized --tokens (no tokenizer in this build); the supported route is the Strata Terminal install (install.ps1) plus strata launch, which downloads a pack or another GGUF. Not done in this run."
+ },
+ "rows": [
+  {
+   "config": "tierwise-repack-b13104patched",
+   "argv": [
+    "E:\\TierWise\\llama\\bin\\llama-server.exe",
+    "-m",
+    "E:\\TierWise\\results\\repack-2026-12-12-q4km-agentic.gguf",
+    "--ple",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "-c",
+    "4096",
+    "--parallel",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "51702",
+    "-ngl",
+    "99",
+    "--fit",
+    "off",
+    "-ot",
+    "\\.weight\\.cold$=CPU"
+   ],
+   "log": "E:\\TierWise\\tw-2026-12-12\\h2h-tierwise-repack-b13104patched.log",
+   "samples": [
+    {
+     "prompt": "agentic",
+     "repeat": 1,
+     "prompt_n": 318,
+     "prompt_tok_s": 74.34275047136343,
+     "gen_n": 256,
+     "gen_tok_s": 27.55157871626498,
+     "text_sha256": "d2496020f10298d92b9e43d45e9a097d391c74899c5ec795d4243ce11f2c98a7"
+    },
+    {
+     "prompt": "agentic",
+     "repeat": 2,
+     "prompt_n": 318,
+     "prompt_tok_s": 151.48570317948483,
+     "gen_n": 256,
+     "gen_tok_s": 28.563242042224758,
+     "text_sha256": "d2496020f10298d92b9e43d45e9a097d391c74899c5ec795d4243ce11f2c98a7"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 1,
+     "prompt_n": 291,
+     "prompt_tok_s": 124.8839137502768,
+     "gen_n": 256,
+     "gen_tok_s": 26.791280793425354,
+     "text_sha256": "e393d36f3d4ac1ff7be8d8a5b5d4cb3199a5f4d66e3ebad1e0af45a0ff7f2f91"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 2,
+     "prompt_n": 291,
+     "prompt_tok_s": 145.51942684348361,
+     "gen_n": 256,
+     "gen_tok_s": 27.199097715265125,
+     "text_sha256": "e393d36f3d4ac1ff7be8d8a5b5d4cb3199a5f4d66e3ebad1e0af45a0ff7f2f91"
+    }
+   ],
+   "ready_s": 10.4,
+   "status": "ok",
+   "vram_used_mib_after_warmup": 4967,
+   "vram_used_mib_end": 5051,
+   "gen_tok_s_mean": 27.526299816795053,
+   "prompt_tok_s_mean": 124.05794856115217
+  },
+  {
+   "config": "mainline-b13146-cmoe-moecache2000",
+   "argv": [
+    "E:\\TierWise\\llama-b13146\\llama-server.exe",
+    "-m",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "--ple",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "-c",
+    "4096",
+    "--parallel",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "51783",
+    "-ngl",
+    "99",
+    "--fit",
+    "off",
+    "-cmoe",
+    "--moe-cache-mib",
+    "2000"
+   ],
+   "log": "E:\\TierWise\\tw-2026-12-12\\h2h-mainline-b13146-cmoe-moecache2000.log",
+   "samples": [
+    {
+     "prompt": "agentic",
+     "repeat": 1,
+     "prompt_n": 318,
+     "prompt_tok_s": 84.64882847884724,
+     "gen_n": 256,
+     "gen_tok_s": 16.1124978390297,
+     "text_sha256": "07b0e3bf99ac5d7f4683f600fc0729869487931a0805be751c90f4f8fc6dbbbe"
+    },
+    {
+     "prompt": "agentic",
+     "repeat": 2,
+     "prompt_n": 318,
+     "prompt_tok_s": 114.25889988800473,
+     "gen_n": 256,
+     "gen_tok_s": 16.652654491900083,
+     "text_sha256": "07b0e3bf99ac5d7f4683f600fc0729869487931a0805be751c90f4f8fc6dbbbe"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 1,
+     "prompt_n": 291,
+     "prompt_tok_s": 75.67485194644301,
+     "gen_n": 256,
+     "gen_tok_s": 17.51720962803545,
+     "text_sha256": "eb94eafbe0376128393cefe8e824631e93c2267e798b1495c9eb78e5a165380c"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 2,
+     "prompt_n": 291,
+     "prompt_tok_s": 131.43150589341582,
+     "gen_n": 256,
+     "gen_tok_s": 19.703119575605623,
+     "text_sha256": "eb94eafbe0376128393cefe8e824631e93c2267e798b1495c9eb78e5a165380c"
+    }
+   ],
+   "ready_s": 15.2,
+   "status": "ok",
+   "vram_used_mib_after_warmup": 5053,
+   "vram_used_mib_end": 5097,
+   "gen_tok_s_mean": 17.496370383642713,
+   "prompt_tok_s_mean": 101.5035215516777
+  },
+  {
+   "config": "mainline-b13146-cmoe-nocache",
+   "argv": [
+    "E:\\TierWise\\llama-b13146\\llama-server.exe",
+    "-m",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "--ple",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "-c",
+    "4096",
+    "--parallel",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "63556",
+    "-ngl",
+    "99",
+    "--fit",
+    "off",
+    "-cmoe"
+   ],
+   "log": "E:\\TierWise\\tw-2026-12-12\\h2h-mainline-b13146-cmoe-nocache.log",
+   "samples": [
+    {
+     "prompt": "agentic",
+     "repeat": 1,
+     "prompt_n": 318,
+     "prompt_tok_s": 42.1274187497218,
+     "gen_n": 256,
+     "gen_tok_s": 25.10909656288962,
+     "text_sha256": "fbe0629b93c8dde1187bf061bf715a2d7feb17a3b44771a374ca479e191c716a"
+    },
+    {
+     "prompt": "agentic",
+     "repeat": 2,
+     "prompt_n": 318,
+     "prompt_tok_s": 132.94897978381158,
+     "gen_n": 256,
+     "gen_tok_s": 28.60842238686463,
+     "text_sha256": "fbe0629b93c8dde1187bf061bf715a2d7feb17a3b44771a374ca479e191c716a"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 1,
+     "prompt_n": 291,
+     "prompt_tok_s": 86.30031441784656,
+     "gen_n": 256,
+     "gen_tok_s": 25.47777828178263,
+     "text_sha256": "9646f088b3a94e81ebab260e294a0be47e93801111dfd88a663f591b234101f9"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 2,
+     "prompt_n": 291,
+     "prompt_tok_s": 122.80786898805896,
+     "gen_n": 256,
+     "gen_tok_s": 25.503996476247824,
+     "text_sha256": "9646f088b3a94e81ebab260e294a0be47e93801111dfd88a663f591b234101f9"
+    }
+   ],
+   "ready_s": 7.5,
+   "status": "ok",
+   "vram_used_mib_after_warmup": 3031,
+   "vram_used_mib_end": 3107,
+   "gen_tok_s_mean": 26.174823426946176,
+   "prompt_tok_s_mean": 96.04614548485972
+  },
+  {
+   "config": "mainline-b13146-fit-on",
+   "argv": [
+    "E:\\TierWise\\llama-b13146\\llama-server.exe",
+    "-m",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "--ple",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "-c",
+    "4096",
+    "--parallel",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "52024",
+    "--fit",
+    "on"
+   ],
+   "log": "E:\\TierWise\\tw-2026-12-12\\h2h-mainline-b13146-fit-on.log",
+   "samples": [
+    {
+     "prompt": "agentic",
+     "repeat": 1,
+     "prompt_n": 318,
+     "prompt_tok_s": 40.592963631002306,
+     "gen_n": 256,
+     "gen_tok_s": 25.44337576723003,
+     "text_sha256": "e60def1217f0e759771813117798b26a526fedb8bd10b483d8643f996015a983"
+    },
+    {
+     "prompt": "agentic",
+     "repeat": 2,
+     "prompt_n": 318,
+     "prompt_tok_s": 146.28511705339452,
+     "gen_n": 256,
+     "gen_tok_s": 29.892625688526817,
+     "text_sha256": "e60def1217f0e759771813117798b26a526fedb8bd10b483d8643f996015a983"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 1,
+     "prompt_n": 291,
+     "prompt_tok_s": 64.45385436263997,
+     "gen_n": 256,
+     "gen_tok_s": 27.83976826831947,
+     "text_sha256": "3a93e438547a2db49f83ce34a5a36e657d37f446103031219db958647597040c"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 2,
+     "prompt_n": 291,
+     "prompt_tok_s": 140.4520141591075,
+     "gen_n": 256,
+     "gen_tok_s": 30.2207143205062,
+     "text_sha256": "3a93e438547a2db49f83ce34a5a36e657d37f446103031219db958647597040c"
+    }
+   ],
+   "ready_s": 11.5,
+   "status": "ok",
+   "vram_used_mib_after_warmup": 4203,
+   "vram_used_mib_end": 4275,
+   "gen_tok_s_mean": 28.34912101114563,
+   "prompt_tok_s_mean": 97.94598730153608
+  },
+  {
+   "config": "stock-b13104patched-fit-on",
+   "argv": [
+    "E:\\TierWise\\llama\\bin\\llama-server.exe",
+    "-m",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "--ple",
+    "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "-c",
+    "4096",
+    "--parallel",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "64034",
+    "--fit",
+    "on"
+   ],
+   "log": "E:\\TierWise\\tw-2026-12-12\\h2h-stock-b13104patched-fit-on.log",
+   "samples": [
+    {
+     "prompt": "agentic",
+     "repeat": 1,
+     "prompt_n": 318,
+     "prompt_tok_s": 66.83255712292147,
+     "gen_n": 256,
+     "gen_tok_s": 27.177730205499874,
+     "text_sha256": "58f3a062182b16fcbae07389dfc8be0599e4ac8ea47ce724824c7c23574907af"
+    },
+    {
+     "prompt": "agentic",
+     "repeat": 2,
+     "prompt_n": 318,
+     "prompt_tok_s": 147.70493013974837,
+     "gen_n": 256,
+     "gen_tok_s": 29.1709412581896,
+     "text_sha256": "58f3a062182b16fcbae07389dfc8be0599e4ac8ea47ce724824c7c23574907af"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 1,
+     "prompt_n": 291,
+     "prompt_tok_s": 120.86474362968039,
+     "gen_n": 256,
+     "gen_tok_s": 26.31178975579873,
+     "text_sha256": "b92e55a39b6844c471128e7d15e78d1832e1760703375e3ce6a1ae0a5319ca55"
+    },
+    {
+     "prompt": "coding",
+     "repeat": 2,
+     "prompt_n": 291,
+     "prompt_tok_s": 138.25383975097205,
+     "gen_n": 256,
+     "gen_tok_s": 28.348228752641248,
+     "text_sha256": "b92e55a39b6844c471128e7d15e78d1832e1760703375e3ce6a1ae0a5319ca55"
+    }
+   ],
+   "ready_s": 11.0,
+   "status": "ok",
+   "vram_used_mib_after_warmup": 4203,
+   "vram_used_mib_end": 4277,
+   "gen_tok_s_mean": 27.75217249303236,
+   "prompt_tok_s_mean": 118.41401766083057
+  }
+ ]
+}

@@ -1,0 +1,141 @@
+{
+ "schema": "tierwise.greedy_logit_check/2026-12-12",
+ "method": "greedy temp-0 decode, n_probs 10; KL(stock||cand) topk_intersection_renormalized and top-1 on positions up to and including the first chosen-token divergence (identical context)",
+ "n_predict": 128,
+ "baseline": "UD-Q4_K_M",
+ "candidate": "repack-2026-12-12-q2kxl-agentic-freshprofile",
+ "argv": {
+  "UD-Q4_K_M": [
+   "E:\\TierWise\\llama\\bin\\llama-server.exe",
+   "-m",
+   "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "--ple",
+   "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+   "-c",
+   "4096",
+   "--parallel",
+   "1",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "60743",
+   "--fit",
+   "on"
+  ],
+  "repack-2026-12-12-q2kxl-agentic-freshprofile": [
+   "E:\\TierWise\\llama\\bin\\llama-server.exe",
+   "-m",
+   "E:\\TierWise\\results\\repack-2026-12-12-q2kxl-agentic-freshprofile.gguf",
+   "--ple",
+   "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+   "-c",
+   "4096",
+   "--parallel",
+   "1",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "51641",
+   "-ngl",
+   "99",
+   "--fit",
+   "off",
+   "-ot",
+   "\\.weight\\.cold$=CPU"
+  ]
+ },
+ "ready_s": {
+  "UD-Q4_K_M": 16.7,
+  "repack-2026-12-12-q2kxl-agentic-freshprofile": 8.2
+ },
+ "errors": {
+  "UD-Q4_K_M": null,
+  "repack-2026-12-12-q2kxl-agentic-freshprofile": null
+ },
+ "domains": {
+  "coding": {
+   "generated": 128,
+   "first_divergence": 2,
+   "paired_positions": 3,
+   "identical_top10_dists": 0,
+   "max_abs_dlogprob": 2.3933372497558594,
+   "kl_mean": 0.018924757797263422,
+   "kl_max": 0.03394015412552338,
+   "top1_agreement": 0.6666666666666666,
+   "kl_status": "ok",
+   "stock_gen_tok_s": 25.816119707111042,
+   "cand_gen_tok_s": 21.45534837910756,
+   "stock_prompt_tok_s": 58.68372998627688,
+   "cand_prompt_tok_s": 108.85096768884333
+  },
+  "math": {
+   "generated": 128,
+   "first_divergence": 5,
+   "paired_positions": 6,
+   "identical_top10_dists": 0,
+   "max_abs_dlogprob": 2.9223612546920776,
+   "kl_mean": 0.10833377206728141,
+   "kl_max": 0.40046529484718496,
+   "top1_agreement": 0.8333333333333334,
+   "kl_status": "ok",
+   "stock_gen_tok_s": 25.85239625250178,
+   "cand_gen_tok_s": 21.196801452731965,
+   "stock_prompt_tok_s": 111.30845508703837,
+   "cand_prompt_tok_s": 179.99600276435334
+  },
+  "reasoning": {
+   "generated": 128,
+   "first_divergence": 1,
+   "paired_positions": 2,
+   "identical_top10_dists": 0,
+   "max_abs_dlogprob": 0.35175085067749023,
+   "kl_mean": 0.014454498370520744,
+   "kl_max": 0.021789446181840554,
+   "top1_agreement": 0.5,
+   "kl_status": "ok",
+   "stock_gen_tok_s": 26.316667423011836,
+   "cand_gen_tok_s": 22.222152231191576,
+   "stock_prompt_tok_s": 130.3490444458352,
+   "cand_prompt_tok_s": 206.53653391273042
+  },
+  "writing": {
+   "generated": 128,
+   "first_divergence": 5,
+   "paired_positions": 6,
+   "identical_top10_dists": 0,
+   "max_abs_dlogprob": 1.5240726470947266,
+   "kl_mean": 0.0361672996493783,
+   "kl_max": 0.0916333510583965,
+   "top1_agreement": 0.8333333333333334,
+   "kl_status": "ok",
+   "stock_gen_tok_s": 26.940283785131083,
+   "cand_gen_tok_s": 22.495470351058643,
+   "stock_prompt_tok_s": 120.77465037061067,
+   "cand_prompt_tok_s": 203.43432783516175
+  },
+  "agentic": {
+   "generated": 128,
+   "first_divergence": 13,
+   "paired_positions": 14,
+   "identical_top10_dists": 0,
+   "max_abs_dlogprob": 3.496941566467285,
+   "kl_mean": 0.04383218663834027,
+   "kl_max": 0.10727907366261492,
+   "top1_agreement": 0.9285714285714286,
+   "kl_status": "ok",
+   "stock_gen_tok_s": 26.67380768604718,
+   "cand_gen_tok_s": 22.868378974056093,
+   "stock_prompt_tok_s": 131.59784196092372,
+   "cand_prompt_tok_s": 233.96287494757905
+  }
+ },
+ "overall": {
+  "kl_status": "ok",
+  "kl_divergence": 0.050527106882888834,
+  "kl_divergence_max": 0.40046529484718496,
+  "top1_agreement": 0.8387096774193549,
+  "kl_paired": 31,
+  "kl_verdict": "fail",
+  "kl_infinite": false
+ }
+}

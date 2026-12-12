@@ -1,0 +1,53 @@
+{
+  "artifacts": {
+    "corpus_sha256": "8e963fe9f06decb96cdb9b556c4079ba841aa84cd2312b04ddcd810ef7f98c33",
+    "profile_sha256": "d4fd57f387408755a6e59b39e1179dde70ca34864461b3dd38b7f9ddbff08fa2"
+  },
+  "command": "profile",
+  "created_at": "2026-12-12T16:06:06Z",
+  "data_classes": [
+    "routing_profile",
+    "eval_corpus"
+  ],
+  "destination": "ezai_local_inference",
+  "evidence_refs": [
+    "8e963fe9f06decb96cdb9b556c4079ba841aa84cd2312b04ddcd810ef7f98c33",
+    "d4fd57f387408755a6e59b39e1179dde70ca34864461b3dd38b7f9ddbff08fa2"
+  ],
+  "file_bytes": {
+    "corpus": 52348,
+    "profile": 124239
+  },
+  "flags": {
+    "cmd": "profile",
+    "imatrix": null,
+    "llama_imatrix": "llama-imatrix",
+    "model": null,
+    "name": "Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002-agentic",
+    "output": "E:\\TierWise\\results\\profile-2026-12-12-Qwen4-35B-A3B-UD-Q2_K_XL-agentic.json",
+    "profile_cmd": "task",
+    "prompt_dir": null,
+    "prompts": null,
+    "trace": "E:\\TierWise\\tw-2026-12-12\\capture-q2kxl\\Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002\\agentic.mct1"
+  },
+  "hash_methods": {
+    "corpus_sha256": "sha256",
+    "profile_sha256": "sha256"
+  },
+  "metrics": {
+    "n_layers": 40,
+    "name": "Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002-agentic",
+    "passed": true,
+    "profile_passed": true,
+    "status": "ok",
+    "written": true
+  },
+  "oversight_required": false,
+  "purpose": "model_optimisation_verification",
+  "review_status": "working-draft",
+  "run_id": "tw-profile-20261212T160606Z-fe07d4b4",
+  "schema_version": "tierwise.receipt.v1",
+  "scope": "tierwise.profile",
+  "stage": "profile",
+  "tierwise_version": "0.4.0a1"
+}
