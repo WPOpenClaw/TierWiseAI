@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `ROADMAP.md` records the 12 Dec 2026 Qwen4 low-RAM ecosystem note as an upstream report. The next sprint is a like-for-like bench on the 6 GB RTX 3060 (`UD-Q4_K_M`, `UD-Q2_K_XL`, `GSQ-RCO IQ3_XXS`, with and without MTP), a profile-seeded `--moe-cache-seed` check, a context-length axis (2K / 32K / 64K / 100K, F16 / `q8_0` / `q4_0` KV), per-request hit and PCIe telemetry, KL divergence and top-1 agreement on `tierwise quality-gate`, and an MTP versus expert-cache VRAM sweep. `--learn` and the shareable routing profile stay planned and move ahead of NVMe prefix snapshots. Direct I/O versus `mmap`, Swift-Qwen4 stacking, and DFlash2 stay behind that. Pruned models, lossy KV-quant streaming, and engine rewrites are listed as skip. Phase 2 now points at the 11 Dec 0042 run and the two sprint notes. No new benchmark numbers.
+
 ## 0.4.0a1
 
 Phase 2 on the RTX 3060 Laptop (6 GB VRAM, 32 GB RAM, Windows 11, llama.cpp `b13104`).
