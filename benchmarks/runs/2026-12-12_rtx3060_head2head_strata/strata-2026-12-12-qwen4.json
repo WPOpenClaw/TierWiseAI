@@ -1,0 +1,691 @@
+{
+ "schema": "tierwise.strata-bench/2026-12-12",
+ "created_local": "2026-12-12 Europe/London (GMT)",
+ "machine": "RTX 3060 Laptop GPU 6 GB (sm_86, driver 591.86), 31.4 GB RAM, Windows 11",
+ "strata": {
+  "app_terminal": "Strata 0.2.29 (Terminal build 0.1.78, bundled Python 3.12.15)",
+  "installer": "https://github.com/Niko1221/Strata/releases/download/v0.2.29/install.ps1 (sha256 231B6323ECD99B42AC645056A9C5D162B2E1610AD6D4A8956B24DE996C86DDE9), run with STRATA_FEED pinned to v0.2.29, STRATA_DATA_DIR=E:\\TierWise\\strata-home, STRATA_NO_PATH=1 (user PATH not modified)",
+  "engine_used": "strata-q4-lite 0.1.77 windows-x86_64-cuda-cuda13 (auto-downloaded, 695 MB, signature-checked) at %LOCALAPPDATA%\\Strata\\components\\shapes\\q4_lite\\engine\\0.1.77-windows-x86_64-cuda-cuda13 \u2014 NOT the pre-extracted cuda12 tarball in E:\\TierWise\\strata",
+  "engine_argv": "strata-q4-lite.exe --serve --model ...\\Qwen4-35B-A3B-Compact.strata --ple-gguf ...\\Qwen4-35B-A3B-PLE-Q4.gguf --max-ctx 4096 --kv int8 --vram-reserve 1536 --ram-reserve-mib 6422",
+  "launch_cmd": "strata launch --family qwen4-35b-a3b --model compact --context 4096 --vision off --data-dir E:\\TierWise\\strata-data --no-api-key --yes --no-tui [--set STRATA_ADAPT_FETCH=0 | --deterministic]"
+ },
+ "model": {
+  "name": "Qwen4-35B-A3B Strata Compact (strata-engine/Qwen4-35B-A3B-Strata)",
+  "files_on_disk_bytes": {
+   "Qwen4-35B-A3B-Compact.strata": 11489329152,
+   "Qwen4-35B-A3B-PLE-Q4.gguf (required)": 11520226288,
+   "Qwen4-35B-A3B-Vision.strata (downloaded despite --vision off)": 893190144
+  },
+  "total_on_disk_gb": 22.28,
+  "advertised": "11.49 GB; real required download 23.0 GB (+0.89 GB vision) \u2014 plan said 23.4 GB / model 24.3 GB",
+  "published_quality_vs_bf16": "top-1 89.3%, KL 0.213, changes a >=90%-sure token 3.69% (Strata README, 36 prompts); avg 2.13 bits/expert weight, QAT"
+ },
+ "udq4km_model_path_test": {
+  "cmd": "strata launch --model-path E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --context 4096 --vision off --plan (also with --family qwen4-35b-a3b)",
+  "exit_code": 5,
+  "error": "strata: These files cannot be used as they are (this is not a model size Strata knows). Choose the matching model in the list, or check that every shard is in the folder.",
+  "note": "Rejected at plan time despite docs saying 'your own ... other quantizations of a model Strata runs work too'. Both shards were present; the error wrongly hints at missing shards."
+ },
+ "harness": {
+  "prompts": [
+   "agentic",
+   "coding"
+  ],
+  "repeats": 2,
+  "max_tokens": 256,
+  "ctx": 4096,
+  "warmup": "one 'Hello' request, max_tokens 8, excluded",
+  "request": "POST /v1/chat/completions, temperature 0, top_k 1, seed 0, ignore_eos, reasoning_effort off + chat_template_kwargs.enable_thinking=false (no reasoning_content returned)",
+  "timings_source": "/metrics requests[0] (newest first): prompt_ms, decode_ms, decode_tok_s, first_engine_token_s; prompt_tok_s = prompt_total/prompt_ms",
+  "comparability_caveats": [
+   "Strata has no raw /completion or /v1/completions (both 404), so prompts go through the chat template: prompt_n 341/314 vs llama.cpp raw 318/291.",
+   "Different weights: Strata Compact (~2.13 bpw experts, QAT) vs Unsloth UD-Q4_K_M \u2014 speed comparison only, not quality-equivalent.",
+   "VRAM via nvidia-smi total memory.used after warm-up (GPU otherwise idle, 0 MiB before launch)."
+  ],
+  "ready_time_definition": "wall time of `strata launch ... --no-tui` from start until it returns 'Strata is serving' (files already downloaded; includes Strata re-hashing the 11.5 GB pack every launch)"
+ },
+ "baseline_head2head_q4km": [
+  {
+   "config": "tierwise-repack-b13104patched",
+   "gen_tok_s": 27.53,
+   "prompt_tok_s": 124.1,
+   "vram_mib": 4967,
+   "ready_s": 10.4
+  },
+  {
+   "config": "mainline-b13146-fit-on",
+   "gen_tok_s": 28.35,
+   "prompt_tok_s": 98,
+   "vram_mib": 4203
+  },
+  {
+   "config": "mainline-b13146-cmoe-moecache2000",
+   "gen_tok_s": 17.5,
+   "prompt_tok_s": 101.5,
+   "vram_mib": 5053
+  }
+ ],
+ "first_cold_run_excluded": {
+  "note": "first benchmark pass right after the initial download (17:09 GMT), metrics index bug in harness, raw numbers recovered from /metrics",
+  "gen_tok_s_mean": 20.83,
+  "prompt_tok_s_mean": 117.4,
+  "file": "E:\\TierWise\\strata-2026-12-12\\row-default-try1-wrongmetricsindex.json"
+ },
+ "findings": [
+  "ADAPT_FETCH does not exist in the engine that serves Qwen4 .strata packs: the string STRATA_ADAPT_FETCH is only in strata.exe (the GGUF/Unsloth engine that printed the '19 speed switches on sm_86' note); strata-q4-lite.exe contains no ADAPT_FETCH and no 'speed switches' banner. STRATA_ADAPT_FETCH=0 via --set was accepted silently (no 'unknown name' warning, contrary to docs) and changed nothing: identical speed and identical output hashes.",
+  "--deterministic is a silent no-op for Qwen4 packs: launch prints a [!] banner and writes env STRATA_DETERMINISTIC=1 into the run config, but strata-q4-lite.exe never reads STRATA_DETERMINISTIC (string absent from the binary); engine argv unchanged. Output was already bit-identical across all 12 measured generations (3 configs x 2 repeats x 2 prompts) at temperature 0, so default q4-lite decode looks deterministic on this setup.",
+  "Pack size is misleading: 'Compact 11.49 GB' needs the 11.52 GB PLE table (same size as UD-Q4_K_M shard 2) -> 23 GB, plus vision (0.89 GB) that was downloaded even with --vision off.",
+  "Placement on 6 GB: only 891-1068 experts (0.95 GiB, 8.7%) on the GPU, 9,172-9,349 (7.04 GiB) in pinned host RAM, trunk 2.11 GiB; --vram-reserve 1536 MiB hard floor leaves ~2.4 GiB unused (3.7 GB of 6 GB used). Profile-ranked (STRP 'guide' ~0.16 GiB in the pack) and elastic re-ranking after requests (891 -> 1068 experts on card).",
+  "PLE table VirtualLock fails on Windows: 'VirtualLock stopped at 7168 of 10986 MiB (error 1455)' -> falls back to touching pages / reading rows from the drive. Silent perf risk on PCs with smaller page file.",
+  "MTP sidecar: plan says 'MTP sidecar (on)' but on a <=12 GB card it is not downloaded and /metrics shows spec/drafting off \u2014 plan output contradicts runtime.",
+  "Thinking is ON by default for Qwen4 (run config effort=high, thinking=on); props default sampling temperature 1.0/top_p 0.95/top_k 20. Benchmarks must send reasoning_effort=off or results include hidden reasoning tokens.",
+  "API: OpenAI /v1/chat/completions + Anthropic /v1/messages, /health, /props, /metrics; no /completion, /v1/completions, prompt echo, or logprob path -> no forced-token KL possible against it. /metrics exposes per-request prompt_ms/decode_ms/TTFT/hit_rate/pcie_share \u2014 a useful pattern for TierWise.",
+  "STRATA_DATA_DIR is honoured by install.ps1 only: engine components (1.1 GB), launch configs and engine logs still went to %LOCALAPPDATA%\\Strata on C:; `strata models list` looks only in %LOCALAPPDATA%\\Strata\\install. --data-dir did keep the 22 GB of model files on E:.",
+  "Auto engine selection picked the CUDA 13 build (driver 591) and downloaded 695 MB rather than reusing the verified cuda12 tarball already on disk; `strata launch` re-hashes the 11.5 GB pack on every launch (~10-15 s of the ~44 s ready time).",
+  "Family naming: '--family qwen4' is rejected; the family id is 'qwen4-35b-a3b'.",
+  "Engine log is appended across restarts and the launch output always names the same file; the first 'engine started' line in a copied log is from the first launch."
+ ],
+ "output_identical_across_all_configs_and_repeats": true,
+ "rows": [
+  {
+   "config": "strata-compact-default",
+   "samples": [
+    {
+     "prompt": "agentic",
+     "repeat": 1,
+     "prompt_n": 341,
+     "reused": 0,
+     "prompt_ms": 2737.3,
+     "prompt_tok_s": 124.57531143827859,
+     "ttft_s": 2.741,
+     "gen_n": 256,
+     "decode_ms": 9923.0,
+     "gen_tok_s": 25.8,
+     "wall_s": 12.668,
+     "wall_tok_s": 20.207891525786643,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 341,
+      "completion_tokens": 256,
+      "total_tokens": 597,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "7c2b3fb1b1a76c882398a7960054bb5b03512d15acd5b5dec5bcc10de40a4d85",
+     "text_head": "```json\n[\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n      \"path\": \"/var/log/hermes/agent.log\"\n    }\n  },\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n "
+    },
+    {
+     "prompt": "agentic",
+     "repeat": 2,
+     "prompt_n": 341,
+     "reused": 0,
+     "prompt_ms": 2653.9,
+     "prompt_tok_s": 128.49014657673612,
+     "ttft_s": 2.657,
+     "gen_n": 256,
+     "decode_ms": 9693.6,
+     "gen_tok_s": 26.4,
+     "wall_s": 12.353,
+     "wall_tok_s": 20.72304601767929,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 341,
+      "completion_tokens": 256,
+      "total_tokens": 597,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "7c2b3fb1b1a76c882398a7960054bb5b03512d15acd5b5dec5bcc10de40a4d85",
+     "text_head": "```json\n[\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n      \"path\": \"/var/log/hermes/agent.log\"\n    }\n  },\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n "
+    },
+    {
+     "prompt": "coding",
+     "repeat": 1,
+     "prompt_n": 314,
+     "reused": 0,
+     "prompt_ms": 2538.3,
+     "prompt_tok_s": 123.70484182326754,
+     "ttft_s": 2.54,
+     "gen_n": 256,
+     "decode_ms": 11431.4,
+     "gen_tok_s": 22.4,
+     "wall_s": 13.983,
+     "wall_tok_s": 18.30817828967593,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 314,
+      "completion_tokens": 256,
+      "total_tokens": 570,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "b52b0035ad6c9ad0daa63749ced1e460a1fd1a5487d5a87646a0aa793a246bba",
+     "text_head": "# Comprehensive Answers\n\n---\n\n## 1. Merge Two Sorted Lists\n\n```python\ndef merge_sorted(a: list[int], b: list[int]) -> list[int]:\n    result = []\n    i = j = 0\n "
+    },
+    {
+     "prompt": "coding",
+     "repeat": 2,
+     "prompt_n": 314,
+     "reused": 0,
+     "prompt_ms": 2485.0,
+     "prompt_tok_s": 126.35814889336017,
+     "ttft_s": 2.486,
+     "gen_n": 256,
+     "decode_ms": 11163.9,
+     "gen_tok_s": 22.9,
+     "wall_s": 13.667,
+     "wall_tok_s": 18.731785670746987,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 314,
+      "completion_tokens": 256,
+      "total_tokens": 570,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "b52b0035ad6c9ad0daa63749ced1e460a1fd1a5487d5a87646a0aa793a246bba",
+     "text_head": "# Comprehensive Answers\n\n---\n\n## 1. Merge Two Sorted Lists\n\n```python\ndef merge_sorted(a: list[int], b: list[int]) -> list[int]:\n    result = []\n    i = j = 0\n "
+    }
+   ],
+   "engine_metrics": {
+    "model": "Qwen4-35B-A3B-Compact.strata",
+    "max_context": 4096,
+    "images": 0,
+    "gen": 1,
+    "version": "strata-q4-lite-serve-0",
+    "engine": "strata-q4-lite-serve-0",
+    "arch": "qwen4exp_q4_lite",
+    "backend": "cuda",
+    "layers": 40,
+    "vocab": 248320,
+    "chunk": 256,
+    "session_reuse": 1,
+    "tier": "B",
+    "vram_ranks": 26,
+    "host_ranks": 229,
+    "spec": "off",
+    "loop": 0,
+    "vram_experts": 1068,
+    "host_experts": 9172,
+    "embed_host": 1,
+    "drafting": "off",
+    "drafting_note": ""
+   },
+   "warmup": {
+    "wall_s": 0.869,
+    "metrics": {
+     "id": "85c29eeaa188",
+     "projection": null,
+     "time": 1797095550.401853,
+     "duration_s": 0.8,
+     "finish": "stop",
+     "gen": 1,
+     "prompt_tokens": 24,
+     "reused": 0,
+     "output_tokens": 7,
+     "first_engine_token_s": 0.439,
+     "prompt_total": 24,
+     "prompt_read": null,
+     "reasoning_recoveries": 0,
+     "reasoning_repeat_coverage": 0.0,
+     "engine_generated": 7,
+     "prompt_ms": 436.1,
+     "decode_ms": 374.2,
+     "decode_tok_s": 18.7,
+     "hit_rate": null,
+     "pcie_share": null,
+     "ram_blobs": null,
+     "file_blobs": null,
+     "file_mb": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0
+    }
+   },
+   "vram_used_mib_after_warmup": 3701,
+   "vram_used_mib_end": 3771,
+   "gen_tok_s_mean": 24.375,
+   "prompt_tok_s_mean": 125.78211218291061,
+   "ttft_s_mean": 2.606,
+   "wall_tok_s_mean": 19.492725375972213,
+   "ready_s": 43.1,
+   "launch_log": "E:\\TierWise\\strata-2026-12-12\\launch-default.log",
+   "engine_log": "E:\\TierWise\\strata-2026-12-12\\engine-default.log"
+  },
+  {
+   "config": "strata-compact-STRATA_ADAPT_FETCH=0",
+   "samples": [
+    {
+     "prompt": "agentic",
+     "repeat": 1,
+     "prompt_n": 341,
+     "reused": 0,
+     "prompt_ms": 2750.4,
+     "prompt_tok_s": 123.98196625945317,
+     "ttft_s": 2.753,
+     "gen_n": 256,
+     "decode_ms": 9930.8,
+     "gen_tok_s": 25.8,
+     "wall_s": 12.71,
+     "wall_tok_s": 20.141132376347734,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 341,
+      "completion_tokens": 256,
+      "total_tokens": 597,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "7c2b3fb1b1a76c882398a7960054bb5b03512d15acd5b5dec5bcc10de40a4d85",
+     "text_head": "```json\n[\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n      \"path\": \"/var/log/hermes/agent.log\"\n    }\n  },\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n "
+    },
+    {
+     "prompt": "agentic",
+     "repeat": 2,
+     "prompt_n": 341,
+     "reused": 0,
+     "prompt_ms": 2644.4,
+     "prompt_tok_s": 128.95174708818635,
+     "ttft_s": 2.646,
+     "gen_n": 256,
+     "decode_ms": 9662.8,
+     "gen_tok_s": 26.5,
+     "wall_s": 12.312,
+     "wall_tok_s": 20.793359588607572,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 341,
+      "completion_tokens": 256,
+      "total_tokens": 597,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "7c2b3fb1b1a76c882398a7960054bb5b03512d15acd5b5dec5bcc10de40a4d85",
+     "text_head": "```json\n[\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n      \"path\": \"/var/log/hermes/agent.log\"\n    }\n  },\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n "
+    },
+    {
+     "prompt": "coding",
+     "repeat": 1,
+     "prompt_n": 314,
+     "reused": 0,
+     "prompt_ms": 2541.2,
+     "prompt_tok_s": 123.56367070675272,
+     "ttft_s": 2.543,
+     "gen_n": 256,
+     "decode_ms": 11458.9,
+     "gen_tok_s": 22.3,
+     "wall_s": 14.025,
+     "wall_tok_s": 18.252863824416888,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 314,
+      "completion_tokens": 256,
+      "total_tokens": 570,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "b52b0035ad6c9ad0daa63749ced1e460a1fd1a5487d5a87646a0aa793a246bba",
+     "text_head": "# Comprehensive Answers\n\n---\n\n## 1. Merge Two Sorted Lists\n\n```python\ndef merge_sorted(a: list[int], b: list[int]) -> list[int]:\n    result = []\n    i = j = 0\n "
+    },
+    {
+     "prompt": "coding",
+     "repeat": 2,
+     "prompt_n": 314,
+     "reused": 0,
+     "prompt_ms": 2486.8,
+     "prompt_tok_s": 126.26668811323789,
+     "ttft_s": 2.488,
+     "gen_n": 256,
+     "decode_ms": 11155.1,
+     "gen_tok_s": 22.9,
+     "wall_s": 13.646,
+     "wall_tok_s": 18.759933650535416,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 314,
+      "completion_tokens": 256,
+      "total_tokens": 570,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "b52b0035ad6c9ad0daa63749ced1e460a1fd1a5487d5a87646a0aa793a246bba",
+     "text_head": "# Comprehensive Answers\n\n---\n\n## 1. Merge Two Sorted Lists\n\n```python\ndef merge_sorted(a: list[int], b: list[int]) -> list[int]:\n    result = []\n    i = j = 0\n "
+    }
+   ],
+   "engine_metrics": {
+    "model": "Qwen4-35B-A3B-Compact.strata",
+    "max_context": 4096,
+    "images": 0,
+    "gen": 1,
+    "version": "strata-q4-lite-serve-0",
+    "engine": "strata-q4-lite-serve-0",
+    "arch": "qwen4exp_q4_lite",
+    "backend": "cuda",
+    "layers": 40,
+    "vocab": 248320,
+    "chunk": 256,
+    "session_reuse": 1,
+    "tier": "B",
+    "vram_ranks": 26,
+    "host_ranks": 229,
+    "spec": "off",
+    "loop": 0,
+    "vram_experts": 1068,
+    "host_experts": 9172,
+    "embed_host": 1,
+    "drafting": "off",
+    "drafting_note": ""
+   },
+   "warmup": {
+    "wall_s": 0.853,
+    "metrics": {
+     "id": "cf2f29883889",
+     "projection": null,
+     "time": 1797095660.294838,
+     "duration_s": 0.8,
+     "finish": "stop",
+     "gen": 1,
+     "prompt_tokens": 24,
+     "reused": 0,
+     "output_tokens": 7,
+     "first_engine_token_s": 0.437,
+     "prompt_total": 24,
+     "prompt_read": null,
+     "reasoning_recoveries": 0,
+     "reasoning_repeat_coverage": 0.0,
+     "engine_generated": 7,
+     "prompt_ms": 435.3,
+     "decode_ms": 371.0,
+     "decode_tok_s": 18.9,
+     "hit_rate": null,
+     "pcie_share": null,
+     "ram_blobs": null,
+     "file_blobs": null,
+     "file_mb": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0
+    }
+   },
+   "vram_used_mib_after_warmup": 3701,
+   "vram_used_mib_end": 3771,
+   "gen_tok_s_mean": 24.375,
+   "prompt_tok_s_mean": 125.69101804190754,
+   "ttft_s_mean": 2.6075,
+   "wall_tok_s_mean": 19.4868223599769,
+   "ready_s": 44.9,
+   "launch_log": "E:\\TierWise\\strata-2026-12-12\\launch-adaptfetch0.log",
+   "engine_log": "E:\\TierWise\\strata-2026-12-12\\engine-adaptfetch0.log"
+  },
+  {
+   "config": "strata-compact-deterministic",
+   "samples": [
+    {
+     "prompt": "agentic",
+     "repeat": 1,
+     "prompt_n": 341,
+     "reused": 0,
+     "prompt_ms": 2808.3,
+     "prompt_tok_s": 121.42577359968664,
+     "ttft_s": 2.812,
+     "gen_n": 256,
+     "decode_ms": 9941.8,
+     "gen_tok_s": 25.7,
+     "wall_s": 12.787,
+     "wall_tok_s": 20.01991512336923,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 341,
+      "completion_tokens": 256,
+      "total_tokens": 597,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "7c2b3fb1b1a76c882398a7960054bb5b03512d15acd5b5dec5bcc10de40a4d85",
+     "text_head": "```json\n[\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n      \"path\": \"/var/log/hermes/agent.log\"\n    }\n  },\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n "
+    },
+    {
+     "prompt": "agentic",
+     "repeat": 2,
+     "prompt_n": 341,
+     "reused": 0,
+     "prompt_ms": 2643.3,
+     "prompt_tok_s": 129.0054099042863,
+     "ttft_s": 2.645,
+     "gen_n": 256,
+     "decode_ms": 9662.0,
+     "gen_tok_s": 26.5,
+     "wall_s": 12.322,
+     "wall_tok_s": 20.776251394203936,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 341,
+      "completion_tokens": 256,
+      "total_tokens": 597,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "7c2b3fb1b1a76c882398a7960054bb5b03512d15acd5b5dec5bcc10de40a4d85",
+     "text_head": "```json\n[\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n      \"path\": \"/var/log/hermes/agent.log\"\n    }\n  },\n  {\n    \"call\": \"read_file\",\n    \"arguments\": {\n "
+    },
+    {
+     "prompt": "coding",
+     "repeat": 1,
+     "prompt_n": 314,
+     "reused": 0,
+     "prompt_ms": 2535.8,
+     "prompt_tok_s": 123.8268002208376,
+     "ttft_s": 2.537,
+     "gen_n": 256,
+     "decode_ms": 11423.5,
+     "gen_tok_s": 22.4,
+     "wall_s": 13.965,
+     "wall_tok_s": 18.331737159372697,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 314,
+      "completion_tokens": 256,
+      "total_tokens": 570,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "b52b0035ad6c9ad0daa63749ced1e460a1fd1a5487d5a87646a0aa793a246bba",
+     "text_head": "# Comprehensive Answers\n\n---\n\n## 1. Merge Two Sorted Lists\n\n```python\ndef merge_sorted(a: list[int], b: list[int]) -> list[int]:\n    result = []\n    i = j = 0\n "
+    },
+    {
+     "prompt": "coding",
+     "repeat": 2,
+     "prompt_n": 314,
+     "reused": 0,
+     "prompt_ms": 2481.9,
+     "prompt_tok_s": 126.51597566380596,
+     "ttft_s": 2.483,
+     "gen_n": 256,
+     "decode_ms": 11175.6,
+     "gen_tok_s": 22.9,
+     "wall_s": 13.677,
+     "wall_tok_s": 18.71696656465034,
+     "finish": "length",
+     "usage": {
+      "prompt_tokens": 314,
+      "completion_tokens": 256,
+      "total_tokens": 570,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0
+      }
+     },
+     "hit_rate": null,
+     "pcie_share": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0,
+     "has_reasoning": false,
+     "text_sha256": "b52b0035ad6c9ad0daa63749ced1e460a1fd1a5487d5a87646a0aa793a246bba",
+     "text_head": "# Comprehensive Answers\n\n---\n\n## 1. Merge Two Sorted Lists\n\n```python\ndef merge_sorted(a: list[int], b: list[int]) -> list[int]:\n    result = []\n    i = j = 0\n "
+    }
+   ],
+   "engine_metrics": {
+    "model": "Qwen4-35B-A3B-Compact.strata",
+    "max_context": 4096,
+    "images": 0,
+    "gen": 1,
+    "version": "strata-q4-lite-serve-0",
+    "engine": "strata-q4-lite-serve-0",
+    "arch": "qwen4exp_q4_lite",
+    "backend": "cuda",
+    "layers": 40,
+    "vocab": 248320,
+    "chunk": 256,
+    "session_reuse": 1,
+    "tier": "B",
+    "vram_ranks": 26,
+    "host_ranks": 229,
+    "spec": "off",
+    "loop": 0,
+    "vram_experts": 1068,
+    "host_experts": 9172,
+    "embed_host": 1,
+    "drafting": "off",
+    "drafting_note": ""
+   },
+   "warmup": {
+    "wall_s": 0.866,
+    "metrics": {
+     "id": "5a297f8c7eeb",
+     "projection": null,
+     "time": 1797095769.616062,
+     "duration_s": 0.8,
+     "finish": "stop",
+     "gen": 1,
+     "prompt_tokens": 24,
+     "reused": 0,
+     "output_tokens": 7,
+     "first_engine_token_s": 0.439,
+     "prompt_total": 24,
+     "prompt_read": null,
+     "reasoning_recoveries": 0,
+     "reasoning_repeat_coverage": 0.0,
+     "engine_generated": 7,
+     "prompt_ms": 437.9,
+     "decode_ms": 373.2,
+     "decode_tok_s": 18.8,
+     "hit_rate": null,
+     "pcie_share": null,
+     "ram_blobs": null,
+     "file_blobs": null,
+     "file_mb": null,
+     "drafts_offered": 0,
+     "drafts_accepted": 0
+    }
+   },
+   "vram_used_mib_after_warmup": 3701,
+   "vram_used_mib_end": 3771,
+   "gen_tok_s_mean": 24.375,
+   "prompt_tok_s_mean": 125.19348984715413,
+   "ttft_s_mean": 2.61925,
+   "wall_tok_s_mean": 19.46121756039905,
+   "ready_s": 43.9,
+   "launch_log": "E:\\TierWise\\strata-2026-12-12\\launch-deterministic.log",
+   "engine_log": "E:\\TierWise\\strata-2026-12-12\\engine-deterministic.log"
+  }
+ ]
+}

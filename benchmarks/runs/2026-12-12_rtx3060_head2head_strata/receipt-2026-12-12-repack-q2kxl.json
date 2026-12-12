@@ -1,0 +1,62 @@
+{
+  "artifacts": {
+    "output_model_fingerprint_sha256": "0de658a3ac6b89c56c12899975e12fb8abc7775108a3c0726763aefe4ee6185e",
+    "profile_sha256": "d4fd57f387408755a6e59b39e1179dde70ca34864461b3dd38b7f9ddbff08fa2",
+    "source_model_fingerprint_sha256": "1fe88cfc38f6a716a57cfe7f3f4ab5f9446882515da1d5e1ffbb02f69444b8b6"
+  },
+  "command": "repack",
+  "created_at": "2026-12-12T16:06:46Z",
+  "data_classes": [
+    "model_weights",
+    "routing_profile"
+  ],
+  "destination": "ezai_local_inference",
+  "evidence_refs": [
+    "0de658a3ac6b89c56c12899975e12fb8abc7775108a3c0726763aefe4ee6185e",
+    "1fe88cfc38f6a716a57cfe7f3f4ab5f9446882515da1d5e1ffbb02f69444b8b6",
+    "d4fd57f387408755a6e59b39e1179dde70ca34864461b3dd38b7f9ddbff08fa2"
+  ],
+  "file_bytes": {
+    "output_model": 16161547616,
+    "profile": 124239,
+    "source_model": 16161538144
+  },
+  "flags": {
+    "cmd": "repack",
+    "draft_max": 1,
+    "draft_model": null,
+    "draft_vram_mib": null,
+    "hot_coverage": null,
+    "model": "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf",
+    "output": "E:\\TierWise\\results\\repack-2026-12-12-q2kxl-agentic-freshprofile.gguf",
+    "profile": "E:\\TierWise\\results\\profile-2026-12-12-Qwen4-35B-A3B-UD-Q2_K_XL-agentic.json",
+    "report": "E:\\TierWise\\results\\repack-report-2026-12-12-q2kxl-agentic-freshprofile.json",
+    "vram_budget_mib": "5400",
+    "vram_reserve_mib": 768
+  },
+  "hash_methods": {
+    "output_model_fingerprint_sha256": "tierwise.file_fingerprint.v1",
+    "profile_sha256": "sha256",
+    "source_model_fingerprint_sha256": "tierwise.file_fingerprint.v1"
+  },
+  "metrics": {
+    "architecture": "qwen4exp",
+    "effective_hot_coverage_e6": 891261,
+    "estimated_gpu_mib_e6": 5399965332,
+    "n_expert": 256,
+    "n_experts_total": 10240,
+    "n_hot_total": 1961,
+    "packing": "vram-budget",
+    "passed": true,
+    "repack_passed": true,
+    "status": "ok"
+  },
+  "oversight_required": false,
+  "purpose": "model_optimisation_verification",
+  "review_status": "working-draft",
+  "run_id": "tw-repack-20261212T160646Z-b221eac1",
+  "schema_version": "tierwise.receipt.v1",
+  "scope": "tierwise.repack",
+  "stage": "repack",
+  "tierwise_version": "0.4.0a1"
+}

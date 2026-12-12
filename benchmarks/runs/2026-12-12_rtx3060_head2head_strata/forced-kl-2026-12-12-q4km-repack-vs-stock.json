@@ -1,0 +1,198 @@
+{
+  "schema": "tierwise.forced_kl_pair/1",
+  "created": "2026-12-12T18:11:14+00:00",
+  "kl_mode": "forced",
+  "tool": "tierwiseai.logprobs.collect_from_server + score_domains (TierWiseAI main after PR #68)",
+  "settings": {
+    "ctx": 512,
+    "topk": 10,
+    "max_positions": 128,
+    "endpoint": "completion",
+    "max_kl": 0.1,
+    "min_top1": 0.9
+  },
+  "corpus": [
+    {
+      "name": "coding",
+      "source": "builtin",
+      "chars": 10500,
+      "sha256": "96213d00d30646ee5d8797ffc1288e4c7755e602b88397eb59684f797ed56e89"
+    },
+    {
+      "name": "math",
+      "source": "builtin",
+      "chars": 9171,
+      "sha256": "2f0672c929e953b6dd6fc58551cba69fd1395b872aac5ec60ff76a85de81f40c"
+    },
+    {
+      "name": "reasoning",
+      "source": "builtin",
+      "chars": 9231,
+      "sha256": "97f5022639adc4be11631c5150ca6831d02d66189a266fce0cd9f395a776e42f"
+    },
+    {
+      "name": "writing",
+      "source": "builtin",
+      "chars": 9234,
+      "sha256": "8a494a37c033997db65ef53220b1563ea3df4538626b3f44aaaf997b6b4517f4"
+    },
+    {
+      "name": "agentic",
+      "source": "builtin",
+      "chars": 9528,
+      "sha256": "c8f71b08ce0c0aaa659ccaf62ddbaea5ca10a0987f16246367470d0c96e86d32"
+    }
+  ],
+  "baseline": {
+    "label": "UD-Q4_K_M stock --fit on",
+    "model": "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "ple": [
+      "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+    ],
+    "argv": [
+      "E:\\TierWise\\llama\\bin\\llama-server.exe",
+      "-m",
+      "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "--ple",
+      "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+      "-c",
+      "512",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "59864",
+      "--fit",
+      "on"
+    ],
+    "status": "ok",
+    "seconds": 98.1,
+    "positions_per_domain": {
+      "coding": 128,
+      "math": 128,
+      "reasoning": 128,
+      "writing": 128,
+      "agentic": 128
+    }
+  },
+  "candidate": {
+    "label": "UD-Q4_K_M TierWise repack (hot GPU / cold CPU)",
+    "model": "E:\\TierWise\\results\\repack-2026-12-12-q4km-agentic.gguf",
+    "ple": [
+      "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+    ],
+    "argv": [
+      "E:\\TierWise\\llama\\bin\\llama-server.exe",
+      "-m",
+      "E:\\TierWise\\results\\repack-2026-12-12-q4km-agentic.gguf",
+      "--ple",
+      "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+      "-c",
+      "512",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "59346",
+      "-ngl",
+      "99",
+      "--fit",
+      "off",
+      "-ot",
+      "\\.weight\\.cold$=CPU"
+    ],
+    "status": "ok",
+    "seconds": 86.6,
+    "positions_per_domain": {
+      "coding": 128,
+      "math": 128,
+      "reasoning": 128,
+      "writing": 128,
+      "agentic": 128
+    }
+  },
+  "errors": {
+    "stock_fit": {},
+    "repack": {}
+  },
+  "result": {
+    "domains": {
+      "coding": {
+        "kl_divergence": 0.01474799784264274,
+        "kl_divergence_max": 0.09701424339811471,
+        "top1_agreement": 0.9375,
+        "kl_status": "ok",
+        "kl_support": "topk_intersection_renormalized",
+        "kl_positions": 128,
+        "kl_paired": 128,
+        "kl_infinite": false,
+        "kl_verdict": "warn",
+        "length_mismatch": false
+      },
+      "math": {
+        "kl_divergence": 0.011484992073098945,
+        "kl_divergence_max": 0.19336976481986595,
+        "top1_agreement": 0.953125,
+        "kl_status": "ok",
+        "kl_support": "topk_intersection_renormalized",
+        "kl_positions": 128,
+        "kl_paired": 128,
+        "kl_infinite": false,
+        "kl_verdict": "pass",
+        "length_mismatch": false
+      },
+      "reasoning": {
+        "kl_divergence": 0.02531339972627601,
+        "kl_divergence_max": 0.341752735933514,
+        "top1_agreement": 0.9296875,
+        "kl_status": "ok",
+        "kl_support": "topk_intersection_renormalized",
+        "kl_positions": 128,
+        "kl_paired": 128,
+        "kl_infinite": false,
+        "kl_verdict": "warn",
+        "length_mismatch": false
+      },
+      "writing": {
+        "kl_divergence": 0.02166429915869145,
+        "kl_divergence_max": 0.2496228173532086,
+        "top1_agreement": 0.8984375,
+        "kl_status": "ok",
+        "kl_support": "topk_intersection_renormalized",
+        "kl_positions": 128,
+        "kl_paired": 128,
+        "kl_infinite": false,
+        "kl_verdict": "fail",
+        "length_mismatch": false
+      },
+      "agentic": {
+        "kl_divergence": 0.03410301292719425,
+        "kl_divergence_max": 0.3015602916324765,
+        "top1_agreement": 0.8984375,
+        "kl_status": "ok",
+        "kl_support": "topk_intersection_renormalized",
+        "kl_positions": 128,
+        "kl_paired": 128,
+        "kl_infinite": false,
+        "kl_verdict": "fail",
+        "length_mismatch": false
+      }
+    },
+    "overall": {
+      "kl_divergence": 0.021462740345580676,
+      "kl_divergence_max": 0.341752735933514,
+      "top1_agreement": 0.9234375,
+      "kl_status": "ok",
+      "kl_support": "topk_intersection_renormalized",
+      "kl_positions": 640,
+      "kl_paired": 640,
+      "kl_infinite": false,
+      "kl_verdict": "warn",
+      "length_mismatch": false
+    },
+    "runtime_error": false,
+    "semantics": "topk_intersection_renormalized: each per-token KL renormalizes the reference and the candidate onto the tokens both responses gave a logprob for, then takes KL(reference || candidate). Tokens present on only one side are dropped. This is not the full-vocabulary KL. top-1 agreement compares each side's own highest-logprob token before that intersection. Log probabilities are natural logs."
+  },
+  "notes": [
+    "Top-10 logprobs from llama-server b13104 (patched); KL is renormalized on the shared top-k token set (topk semantics).",
+    "Placement differs between sides (stock --fit on vs repack hot-GPU/cold-CPU), so KL includes GPU/CPU placement numerics."
+  ]
+}
