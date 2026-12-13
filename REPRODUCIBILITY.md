@@ -1,6 +1,175 @@
 # Reproducing TierWiseAI runs
 
-Two procedures live here. The laptop measurements below are the verified 9 Dec 2026 bench. The patched llama.cpp binaries are a separate build of release `b13104` plus `patches/llama.cpp/`. Those binaries did not produce the tok/s in the results file.
+Several procedures live here. The laptop measurements in [Reproducing the laptop measurements](#reproducing-the-laptop-measurements) are the verified 9 Dec 2026 bench, run with the official llama.cpp **b13101** zip. The later 10–12 Dec 2026 runs used a patched llama.cpp **b13104** loader and are indexed in [benchmarks/runs/README.md](benchmarks/runs/README.md). The patched llama.cpp binaries are a separate build of release `b13104` plus `patches/llama.cpp/`, described at the end. The unpatched b13101 binaries did not produce the tok/s of the later repacked runs, and the patched binaries did not produce the 9 Dec tok/s.
+
+## Quick reproduction
+
+The shortest path to each verified result. Each step names the committed file to compare against. Details, flags, and caveats are in the sections below.
+
+**9 Dec 2026 3-way bench (OLMoE and Qwen3-30B-A3B, official b13101):**
+
+1. Run `setup.ps1` (see [Windows, step by step](#windows-step-by-step)).
+2. Run `fetch-models.ps1 -VerifyHash` to download the catalog models and check their SHA-256.
+3. Run `bench.ps1 -Root E:\TierWise -RunTimeoutSec 600`.
+4. Compare `E:\TierWise\results\RESULTS.md` against [docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md). The verified run used b13101 already on disk; a fresh setup downloads b13104, so say which tag you ran.
+
+**10–11 Dec 2026 Qwen4-35B-A3B 7-domain bench (patched b13104 loader):**
+
+1. Put both `UD-Q4_K_M` shards of [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) in `E:\TierWise\models` and check them against the byte counts and SHA-256 values in [Models used on 12 Dec 2026](#models-used-on-12-dec-2026). These shards are not in `scripts/windows/models.json`, so `fetch-models.ps1` does not fetch them.
+2. Use a patched b13104 loader that reports hot/cold tensors (`bench.ps1` records `patched_capabilities`).
+3. Run `bench.ps1 -Root E:\TierWise -ModelFilter "*Qwen4*" -Domains coding,math,science,agentic,reasoning,terminal_sysadmin,writing -RepackVramBudgetMiB 5400`.
+4. Compare against [benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/RESULTS.md](benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/RESULTS.md) and `RESULTS.json` in the same folder.
+
+**12 Dec 2026 ABBA, leftover-bucket KL, and coding-session studies:**
+
+1. Start from the same Qwen4 `UD-Q4_K_M` shards and the patched b13104 `llama-server.exe` / `llama-completion.exe`.
+2. Build the routing profile (`tierwise profile task --trace ...`), then the repack (`tierwise repack --vram-budget-mib 5400`).
+3. Run the configs in A B B A order and summarise with `tierwise bench --session-mode abba --measurements <file>`; run forced-token KL with `tierwise quality-gate --kl-mode forced`.
+4. For the coding-session study, the prompt split and the scripts that drove the laptop are committed under [benchmarks/runs/2026-12-12_rtx3060_coding_session/](benchmarks/runs/2026-12-12_rtx3060_coding_session/). Those scripts hard-code `E:\TierWise` paths. The binary `.mct1` traces are only on Hugging Face.
+5. Compare against [benchmarks/runs/2026-12-12_rtx3060_abba_leftover_kl/RESULTS.md](benchmarks/runs/2026-12-12_rtx3060_abba_leftover_kl/RESULTS.md) and [benchmarks/runs/2026-12-12_rtx3060_coding_session/RESULTS.md](benchmarks/runs/2026-12-12_rtx3060_coding_session/RESULTS.md).
+
+Expect the same ballpark, not identical tok/s. See [Expected outcomes](#expected-outcomes-rtx-3060-laptop-6-gb-vram).
+
+## Pipeline
+
+The 9 Dec bench plans layer placement. The 10–12 Dec Qwen4 runs add a routing profile and a hot/cold repack. In both cases the tok/s come from llama.cpp output, not from the planner.
+
+```text
+9 Dec 3-way bench
+  GGUF --> tierwise planner (cost model, microseconds) --> command generation
+       --> llama.cpp b13101 llama-completion --> tok/s from llama.cpp log --> RESULTS.md / RESULTS.json
+
+10-12 Dec Qwen4 profile and repack runs
+  GGUF (shards checked by bytes + SHA-256)
+    |
+    v
+  routing capture (LLAMA_MOE_CACHE_TRACE -> .mct1, decode steps only)
+    |
+    v
+  tierwise profile task --> profile JSON
+    |
+    v
+  tierwise repack --vram-budget-mib 5400 --> hot/cold GGUF (.weight.cold tail)
+    |
+    v
+  patched llama.cpp b13104 (llama-completion / llama-server)
+    |
+    +--> ABBA speed session (A B B A, 1 Hz GPU telemetry)
+    +--> leftover-bucket forced-token KL (quality-gate --kl-mode forced)
+    +--> float-free tierwise.receipt.v1 receipts --> validate_receipt
+    |
+    v
+  RESULTS.md + JSON + telemetry --> benchmarks/runs/ and Hugging Face bundle
+```
+
+## What "verified" means
+
+In this document and the linked results files, **verified** means all of the following hold for that run:
+
+- The run completed and every reported row exited cleanly (exit code 0, `status: ok`).
+- The raw logs, the result JSON, and the GPU telemetry CSV were retained, or the results file says which of them were not published.
+- tok/s were taken from llama.cpp output (`prompt eval time` and `eval time`, or the server timings), not from the planner.
+- The measurement was made on the physical RTX 3060 Laptop described in [Hardware and OS that were measured](#hardware-and-os-that-were-measured).
+- Where a receipt was written, the float-free `tierwise.receipt.v1` receipt passed `validate_receipt`.
+- Where model identity was checked, the local file's SHA-256 matched the upstream Hugging Face LFS SHA-256.
+
+Verified does not mean bit-exact reproduction on another machine, and it does not mean the planner's microsecond estimate predicts tok/s.
+
+## Expected outcomes (RTX 3060 Laptop, 6 GB VRAM)
+
+These are the measured values from the committed files, for a sanity check. Another machine, driver, or llama.cpp build will differ. All of them are from the one laptop described below.
+
+### 9 Dec 2026 3-way bench (b13101, ctx 2048, `-n 512`, median of 2)
+
+Source: [docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md).
+
+| Model | Prompt | stock gen tok/s | baseline-moe gen tok/s | tuned gen tok/s | VRAM MiB (stock / baseline-moe / tuned) |
+| --- | --- | ---: | ---: | ---: | --- |
+| OLMoE-1B-7B Q4_K_M | physics | 249.01 | 249.26 | 250.72 | 4477 / 4477 / 4477 |
+| OLMoE-1B-7B Q4_K_M | code | 249.93 | 245.44 | 251.32 | 4477 / 4476 / 4477 |
+| Qwen3-30B-A3B Q4_K_M | physics | 4.59 | 25.71 | 25.55 | 5955 / 5113 / 5027 |
+| Qwen3-30B-A3B Q4_K_M | code | 4.60 | 25.19 | 26.19 | 5955 / 5113 / 5027 |
+
+OLMoE fits in 6 GB, so all three modes land near 250 tok/s. Qwen3 stock `--fit on` sits near 4.6 tok/s because the file is about three times VRAM.
+
+### Qwen4-35B-A3B `UD-Q4_K_M` 7-domain bench (`2026-12-11_0042_rtx3060-laptop-6gb`, ctx 2048, `-n 512`, median of 2)
+
+Source: [benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/RESULTS.md](benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/RESULTS.md). Generation tok/s:
+
+| Domain | stock | baseline-moe | tuned | repacked (5400 MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| coding | 27.34 | 29.44 | 27.95 | 29.74 |
+| math | 27.45 | 29.94 | 28.34 | 30.11 |
+| science | 29.68 | 31.09 | 29.19 | 29.70 |
+| agentic | 29.77 | 30.70 | 29.93 | 29.05 |
+| reasoning | 28.99 | 30.79 | 29.93 | 29.18 |
+| terminal_sysadmin | 28.59 | 29.19 | 27.98 | 29.09 |
+| writing | 28.91 | 30.44 | 29.72 | 28.41 |
+
+Unlike Qwen3-30B-A3B on 9 Dec, Qwen4 stock `--fit on` decodes at 27–30 tok/s here, so the repacked rows are close to stock rather than several times faster.
+
+### 12 Dec 2026 ABBA global vs per-layer, and leftover-bucket KL
+
+Source: [benchmarks/runs/2026-12-12_rtx3060_abba_leftover_kl/RESULTS.md](benchmarks/runs/2026-12-12_rtx3060_abba_leftover_kl/RESULTS.md).
+
+| ABBA session | A decode tok/s | B decode tok/s | Mean B−A decode |
+| --- | ---: | ---: | ---: |
+| 1 — A/A control, per-layer budget vs global budget (byte-identical GGUFs) | 28.11 | 27.69 | -0.42 tok/s (-1.5%) |
+| 2 — per-layer coverage vs global budget | 28.12 | 27.75 | -0.37 tok/s (-1.3%) |
+
+Session 1's -0.42 tok/s is the run-order/thermal noise floor of this harness. Session 2 sits inside it, so global vs per-layer spread at the same 1,019-expert budget showed no measurable decode difference.
+
+Forced-token KL, `topk_leftover_bucket`, 640 positions, 95% prompt-bootstrap CIs (2,000 resamples, 5 prompt groups, so coarse):
+
+| Pair | Mean KL | Mean KL 95% CI | Max KL | Top-1 | Top-1 95% CI | Leftover / closed / intersection |
+| --- | ---: | --- | ---: | ---: | --- | --- |
+| stock `UD-Q2_K_XL` vs stock `UD-Q4_K_M` | 0.0815 | [0.0517, 0.1282] | 8.6551 | 85.3% | [83.1%, 87.3%] | 443 / 197 / 0 |
+| 4-bit agentic repack vs stock `UD-Q4_K_M` `--fit on` | 0.0185 | [0.0129, 0.0251] | 0.3221 | 92.34% | [90.5%, 94.4%] | 425 / 215 / 0 |
+
+The `UD-Q2_K_XL` gate verdict is **fail** because top-1 85.3% is below the default `--min-top1 0.90` policy. That threshold is a policy, not a measurement.
+
+### 12 Dec 2026 coding-session study
+
+Source: [benchmarks/runs/2026-12-12_rtx3060_coding_session/RESULTS.md](benchmarks/runs/2026-12-12_rtx3060_coding_session/RESULTS.md). 17 profiling sessions, 9 held-out eval sessions, repacks at `--vram-budget-mib 5400`.
+
+| | Coding repack | General agentic repack |
+| --- | ---: | ---: |
+| Hot experts | 1,020 / 10,240 | 1,019 / 10,240 |
+| Profile-derived (in-sample) coverage | 45.70% | 79.93% |
+| Out-of-sample hit rate, held-out coding eval | 44.27% [40.42%, 48.06%] | 30.19% [26.43%, 33.96%] |
+
+Out-of-sample difference: +14.07 points, paired session-bootstrap 95% CI [+7.10, +21.56]; coding wins 8 of 9 eval sessions. Overlap 335 shared hot experts, Jaccard 0.197. Uniform baseline 9.99% / 9.96%.
+
+| ABBA session (9 held-out sessions, 256 tokens, ctx 4096) | A decode | B decode | Mean B−A decode | A prefill | B prefill |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1: A coding repack vs B agentic repack | 28.05 | 27.24 | -0.81 tok/s (-2.88%) | 103.83 | 102.95 |
+| 2b: A coding repack vs B stock `UD-Q4_K_M` `--fit on` (clean rerun) | 28.83 | 30.18 | +1.35 tok/s (+4.69%) | 106.00 | 99.18 |
+
+Session 1: the coding repack decodes 0.81 tok/s faster than the agentic repack, about twice the A/A floor. Session 2b: stock `--fit on` decodes faster than the coding repack, while the coding repack prefills faster. Session 2 is kept for the record but was disturbed mid-run (mean SM clock 1,489 MHz); use 2b.
+
+Coding repack vs stock forced-token KL: mean KL 0.0168 [0.0108, 0.0228], max 0.3449, top-1 92.03% [89.22%, 95.31%], leftover / closed / intersection 426 / 214 / 0.
+
+### Framing caveats for these numbers
+
+- **Lossless weights, not bit-exact outputs.** With drafting off, a repack keeps the publisher's quantized weight bytes (no re-quantization). Its outputs are numerically equivalent to stock within GPU/CPU placement noise, because the hot/cold split changes summation order. They are not claimed to be bit-exact.
+- **Traces are decode-only.** `LLAMA_MOE_CACHE_TRACE` records decode-step routing only; prompt-prefill batches are not written. Profiles captured with `-n 16` hold 17 decode tokens per layer, which is why the older agentic profile's 79.93% is in-sample coverage that fell to 30.19% on held-out coding sessions. Profile-derived coverage is not a hit rate measured at inference time.
+- **Power cap.** The 12 Dec ABBA runs record `enforced_power_limit_w: 95.0`, a 95 W enforced GPU power cap. `power.limit` reads `[N/A]` on this laptop and is recorded as null.
+
+## Benchmark artefact checklist
+
+An external tester's report is easiest to check when it includes:
+
+- `RESULTS.md` and `RESULTS.json` (with `command` / `argv` per row and `samples[]`)
+- `gpu-telemetry.csv` (1 Hz `nvidia-smi` log), unless telemetry was off
+- Hardware and OS: GPU name and VRAM, RAM, OS and shell, and the GPU driver version
+- llama.cpp build: tag (b13101, b13104, ...) and whether it is the official zip or the patched build, plus the TierWiseAI commit
+- Model file names, byte counts, and SHA-256 of each GGUF shard used
+- Prompt files or the prompt split manifest
+- For profile/repack runs: profile JSON, repack report, and repack SHA-256
+- For ABBA runs: the `tierwiseai.abba.v1` session JSON and per-run detail JSON
+- For KL runs: the quality-gate or forced-KL JSON, naming `kl_mode` and `kl_support`
+- `tierwise.receipt.v1` receipts and the `validate_receipt` output, where receipts were written
+- `.mct1` traces, if they can be hosted outside git (for example on Hugging Face)
 
 # Reproducing the laptop measurements
 
@@ -187,6 +356,40 @@ There is no PowerShell VRAM poller on Linux. Sample GPU memory yourself (`nvidia
 
 **What this still does not show.** Patched-binary features listed above, ROCm, the R9700s, EPYC NUMA bandwidth, `llama-bench` JSON attached to `tierwise bench`, or any claim that the cost model predicts these tok/s.
 
+
+## Verified runs and provenance
+
+Every published tok/s figure is from one machine: the RTX 3060 Laptop GPU, 6 GB VRAM, 32 GB RAM, Windows. It does not transfer to another GPU, and none of it was measured on the EPYC 7413 / RTX 4080 Super / R9700 design target.
+
+| Run | Date | llama.cpp | TierWiseAI code | Results |
+| --- | --- | --- | --- | --- |
+| 3-way bench, OLMoE and Qwen3-30B-A3B | 9 Dec 2026 | official b13101 zip | `a5bcbf3` | [docs/results/2026-12-09-laptop-3060-3way-fixed.md](docs/results/2026-12-09-laptop-3060-3way-fixed.md) |
+| Qwen4-35B-A3B 7-domain bench, clean repacked re-run | 2026-12-11 00:42 UTC | patched b13104 loader (`llama_version` null) | `216527a` | [benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/](benchmarks/runs/2026-12-11_0042_rtx3060-laptop-6gb/) |
+| Head-to-head, Strata Compact, placement controls, forced-token KL | 2026-12-12 15:46–18:15 UTC | patched b13104, mainline b13146 | `c63c35f` | [benchmarks/runs/2026-12-12_rtx3060_head2head_strata/](benchmarks/runs/2026-12-12_rtx3060_head2head_strata/) |
+| ABBA global vs per-layer; live leftover-bucket KL | 2026-12-12 21:03–22:14 UTC | patched b13104 | ABBA on `bbef245`, KL re-check on `e85510b` | [benchmarks/runs/2026-12-12_rtx3060_abba_leftover_kl/](benchmarks/runs/2026-12-12_rtx3060_abba_leftover_kl/) |
+| Coding-session domain profiling study | 2026-12-12 22:43–23:41 UTC | patched b13104 | `e85510b` | [benchmarks/runs/2026-12-12_rtx3060_coding_session/](benchmarks/runs/2026-12-12_rtx3060_coding_session/) |
+
+The 10–12 Dec folders are listed in [benchmarks/runs/README.md](benchmarks/runs/README.md). `main` at `e6bff6b` contains all of them. The lightweight JSON, receipts, prompt files, and telemetry are in git. `.gguf` weights and binary `.mct1` traces are not.
+
+### Models used on 12 Dec 2026
+
+From [benchmarks/runs/2026-12-12_rtx3060_coding_session/model_provenance.json](benchmarks/runs/2026-12-12_rtx3060_coding_session/model_provenance.json). Upstream repo [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF), base model `Qwen/Qwen4-35B-A3B`, Apache-2.0.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [`UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf) | 23,664,328,800 | `d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433` |
+| [`UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf) (PLE shard) | 11,520,258,240 | `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4` |
+| [`UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf) | 16,161,538,144 | `f24fad17c2c44302e95b501338790ab60b71da283e91460c4222a420cf01d406` (HF LFS; local byte count matched, not re-hashed in that pass) |
+
+For the two `UD-Q4_K_M` shards, the local `Get-FileHash` SHA-256 matched the HF LFS SHA-256 exactly. The PLE shard is passed with `--ple` because a repacked file name is not the numbered `00001-of-00002` name llama.cpp uses to find the sibling.
+
+### Hugging Face bundle and reports
+
+- Reproducibility dataset: [`ezaihelp/tierwise-qwen4-profiles`](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles), commit [`4a742cf`](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles/commit/4a742cf5d9d63360d8c9afe496ced6efd40c3f98). The coding-session bundle, including the `.mct1` traces and server logs, is under [`runs/2026-12-12_rtx3060_coding_session/`](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles/tree/main/runs/2026-12-12_rtx3060_coding_session). `MANIFEST.sha256` at the dataset root lists the bundle files.
+- Offline report in this repo: [docs/benchmark-report.html](docs/benchmark-report.html).
+- Live benchmark page: [TierWiseAI Qwen4 & Qwen3 benchmarks](https://tierwiseai-qwen4-and-qwen3-benchmarks-723s.pages.grok.bot/).
+
+Known limits carried over from those runs: forced-token KL is top-10 plus one leftover bin, not full-vocabulary KL; bootstrap CIs resample 5 prompt groups and are coarse; ABBA sessions are 4 runs each on one laptop, and differences under about 1.5% are inside the measured A/A floor; the official `llama-perplexity` cannot load a repacked GGUF, so candidate ΔNLL was not measured for the coding repack.
 
 ## Patched llama.cpp binaries
 
