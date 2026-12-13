@@ -1,0 +1,237 @@
+User: My nightly ETL job crashed after the schema change. Here is the traceback and the function. Find the bug and give me a minimal fix plus a regression test.
+
+Traceback (most recent call last):
+  File "etl/run.py", line 88, in main
+    out = build_report(orders, customers)
+  File "etl/report.py", line 41, in build_report
+    merged = orders.merge(customers, on="customer_id", how="left")
+  File "pandas/core/frame.py", line 10090, in merge
+    return merge(self, right, how=how, on=on)
+KeyError: 'customer_id'
+
+def build_report(orders, customers):
+    customers = customers.rename(columns={"cust_id": "customer_id"})
+    merged = orders.merge(customers, on="customer_id", how="left")
+    totals = merged.groupby("region")["amount"].sum().reset_index()
+    return totals.sort_values("amount", ascending=False)
+
+The upstream export now emits "CustomerID" in orders but customers still uses "cust_id". Normalise column names once at the boundary, validate required columns with a clear error, and keep the function pure.
+
+User: In our React 18 + TypeScript dashboard the polling hook shows stale filters after the user changes the dropdown. Please refactor useOrders and the two components that call it.
+
+// hooks/useOrders.ts
+export function useOrders(filters: OrderFilters) {
+  const [rows, setRows] = useState<Order[]>([]);
+  useEffect(() => {
+    const id = setInterval(async () => {
+      const res = await fetch("/api/orders?status=" + filters.status);
+      setRows(await res.json());
+    }, 5000);
+    return () => clearInterval(id);
+  }, []);
+  return rows;
+}
+
+// components/OrdersTable.tsx imports useOrders and passes { status, page }.
+// components/OrdersToolbar.tsx owns the status dropdown via useState.
+
+Explain the stale closure, fix the dependency array, add an AbortController so overlapping requests cannot race, type the response with a runtime guard, and show the updated code for all three files as a unified diff.
+
+User: cargo build fails and I do not understand the borrow checker message.
+
+error[E0502]: cannot borrow self.items as mutable because it is also borrowed as immutable
+  --> src/inventory.rs:57:13
+   |
+55 |         let first = self.items.iter().find(|i| i.sku == sku);
+   |                     ---------- immutable borrow occurs here
+57 |             self.items.push(Item::new(sku, qty));
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+58 |         }
+59 |         first.map(|i| i.qty)
+
+pub fn add_or_get(&mut self, sku: &str, qty: u32) -> Option<u32> {
+    let first = self.items.iter().find(|i| i.sku == sku);
+    if first.is_none() {
+        self.items.push(Item::new(sku, qty));
+    }
+    first.map(|i| i.qty)
+}
+
+Rewrite it with the entry API on a HashMap<String, Item> or with position(), explain why the original cannot compile, and add a doc test.
+
+User: Production service segfaults under load. Core dump backtrace and the suspicious function are below. What is wrong and how do we fix it without a global lock?
+
+#0  0x00007f3a1c2b4e10 in std::_Hashtable<...>::_M_find_before_node () from libstdc++.so.6
+#1  0x000055d2a8f1b2c4 in Cache::get(std::string const&) at src/cache.cpp:73
+#2  0x000055d2a8f1c9a8 in Worker::handle(Request const&) at src/worker.cpp:152
+#3  0x00007f3a1bd9f6db in start_thread () from libpthread.so.0
+
+std::optional<Value> Cache::get(const std::string& key) {
+    auto it = map_.find(key);
+    if (it == map_.end()) return std::nullopt;
+    touch(it);
+    return it->second.value;
+}
+void Cache::evict() {
+    for (auto it = map_.begin(); it != map_.end(); ++it)
+        if (it->second.expired()) map_.erase(it);
+}
+
+Two bugs please: the erase inside the range loop invalidates the iterator, and get and evict race on unordered_map from different threads. Propose a sharded std::shared_mutex design, show the corrected C++17 code, and a ThreadSanitizer command line to verify.
+
+User: This Postgres 15 query takes 40 seconds on 80M rows. EXPLAIN ANALYZE output is attached. Help me speed it up and keep results identical.
+
+SELECT u.id, u.email, SUM(e.amount) AS spend,
+       RANK() OVER (PARTITION BY u.country ORDER BY SUM(e.amount) DESC) AS country_rank
+FROM users u
+JOIN events e ON e.user_id = u.id
+WHERE e.created_at >= now() - interval '30 days' AND e.kind IN ('purchase','refund')
+GROUP BY u.id, u.email, u.country;
+
+Seq Scan on events e  (cost=0.00..2845120.00 rows=9100000) (actual time=0.04..31220.5 rows=9040113 loops=1)
+  Filter: ((created_at >= (now() - '30 days'::interval)) AND (kind = ANY ('{purchase,refund}')))
+  Rows Removed by Filter: 71322004
+Hash Join (actual time=1210.1..36422.8 rows=9040113)
+Sort Method: external merge  Disk: 612344kB
+
+Suggest a composite or partial index, whether to pre-aggregate in a CTE before joining users, a BRIN option for created_at, and the exact CREATE INDEX CONCURRENTLY statements. Explain how to confirm the plan changed and how to keep refund amounts negative.
+
+User: Write a PowerShell 5.1 script for our Windows build agents that rotates logs in D:\Agent\_diag. Keep 14 days, compress anything older than 2 days into monthly zip files, never touch files locked by running agents, and write a summary line to the Windows Event Log. It must support -WhatIf and return a non-zero exit code on failure.
+
+Requirements:
+- Use [CmdletBinding(SupportsShouldProcess)] and param validation for -Path and -RetentionDays.
+- Use Try/Catch with -ErrorAction Stop and Test-Path guards, no Write-Host for data.
+- Avoid Compress-Archive on files larger than 2 GB; fall back to System.IO.Compression.ZipFile.
+- Add Pester tests for the age filter and the locked-file skip.
+Also explain how to register it as a scheduled task running as a gMSA.
+
+User: Please review this pull request diff for correctness, security and style. Be specific and reference line numbers.
+
+diff --git a/app/api/users.py b/app/api/users.py
+@@ -22,9 +22,18 @@ def search_users():
+-    q = request.args.get("q", "")
+-    rows = db.execute("SELECT id, name FROM users WHERE name LIKE ?", (f"%{q}%",))
++    q = request.args.get("q", "")
++    sort = request.args.get("sort", "name")
++    rows = db.execute(f"SELECT id, name, email FROM users WHERE name LIKE '%{q}%' ORDER BY {sort}")
+     return jsonify([dict(r) for r in rows])
++
++@bp.route("/users/<int:uid>/export")
++def export_user(uid):
++    path = os.path.join(EXPORT_DIR, request.args["file"])
++    with open(path, "w") as f:
++        json.dump(get_user(uid), f)
++    return send_file(path)
+
+Identify the injection and path traversal problems, the missing authorisation check, the email leak, and propose a corrected patch with parameterised queries and an allow-list for sort.
+
+User: Add thorough pytest tests for this token bucket rate limiter. Use a fake clock, no sleeping, and parametrize the edge cases.
+
+class TokenBucket:
+    def __init__(self, capacity: int, refill_per_sec: float, clock=time.monotonic):
+        self.capacity, self.rate, self.clock = capacity, refill_per_sec, clock
+        self.tokens, self.last = float(capacity), clock()
+    def allow(self, cost: int = 1) -> bool:
+        now = self.clock()
+        self.tokens = min(self.capacity, self.tokens + (now - self.last) * self.rate)
+        self.last = now
+        if cost > self.tokens:
+            return False
+        self.tokens -= cost
+        return True
+
+Cover: burst up to capacity, refill after partial seconds, cost larger than capacity, zero rate, clock going backwards, and thread safety with a lock if you think one is needed. Show the fixture, the parametrized cases, and one hypothesis property test that tokens never exceed capacity.
+
+System: You are a coding agent. Tools: run_tests(path), read_file(path), apply_patch(diff), grep(pattern, glob). Reply with exactly one JSON tool call per turn.
+User: The test tests/test_cart.py::test_discount_rounding is failing on CI. Fix it.
+Assistant: {"tool":"run_tests","arguments":{"path":"tests/test_cart.py::test_discount_rounding"}}
+Tool result: FAILED tests/test_cart.py::test_discount_rounding - assert Decimal('19.99') == Decimal('20.00')  E  +  where Decimal('19.99') = Cart.total(...)
+Assistant: {"tool":"grep","arguments":{"pattern":"def total|quantize|ROUND_","glob":"shop/**/*.py"}}
+Tool result: shop/cart.py:61: def total(self): return sum(i.price * i.qty for i in self.items) * (1 - self.discount)
+shop/money.py:9: CENT = Decimal("0.01")
+User: Continue. Decide the next tool call, then after seeing the file, produce the patch that rounds half-up to cents at the final step only, and say which other call sites to check.
+
+User: Our billing package has grown messy. Plan and execute a refactor across these files without changing behaviour:
+- billing/invoice.py: 600-line Invoice class mixing totals, tax rules, PDF rendering and email sending.
+- billing/tax.py: global dict TAX_RATES mutated at import time.
+- billing/mailer.py: imports Invoice (circular import) to build subject lines.
+- tests/: 40 tests that patch billing.invoice.smtplib.
+
+Propose the target module layout, extract a frozen dataclass LineItem, a TaxPolicy protocol with injected rates, an InvoiceRenderer and an InvoiceNotifier that depends on an abstract Transport. Order the steps as small commits that each keep the test suite green, list the exact mocks that must be re-pointed, and give the code for the first two commits.
+
+User: TypeScript 5.4 gives me this error in an Express handler and I do not want to cast to any.
+
+error TS2345: Argument of type '{ body: unknown; }' is not assignable to parameter of type 'CreateOrderInput'.
+  Property 'items' is missing in type '{}' but required in type 'CreateOrderInput'.
+
+app.post("/orders", async (req, res) => {
+  const input: CreateOrderInput = req.body;
+  const order = await service.create(input);
+  res.status(201).json(order);
+});
+
+Design a small validate(schema) middleware using Zod that narrows req.body, infer CreateOrderInput from the schema with z.infer, return RFC 7807 problem+json on failure, and keep the handler fully typed using generics on Request. Include the schema for items (sku, qty positive int, optional note max 200 chars) and a supertest example.
+
+User: Review this Rust tokio service. It hangs after a few hours and memory climbs slowly.
+
+let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Job>();
+tokio::spawn(async move {
+    while let Some(job) = rx.recv().await {
+        let guard = STATE.lock().unwrap();
+        process(job, &guard).await;
+    }
+});
+pub async fn submit(job: Job) { let _ = tx.send(job); }
+
+Problems I suspect: std::sync::Mutex guard held across an await, unbounded queue with no backpressure, and tasks that are never joined on shutdown. Rewrite it with a bounded channel, tokio::sync::Mutex or message passing, a CancellationToken for graceful shutdown, JoinSet for workers, and explain why clippy::await_holding_lock fires.
+
+User: GCC 13 prints a wall of template errors for this C++20 code. Make it compile and explain the root cause in two sentences.
+
+template <typename T>
+concept Serializable = requires(T t, std::ostream& os) { { os << t } -> std::same_as<std::ostream&>; };
+
+template <Serializable T>
+std::string dump(const std::vector<T>& v) {
+    std::ostringstream os;
+    for (auto& x : v) os << x << ',';
+    return os.str();
+}
+struct Point { int x, y; };
+auto s = dump(std::vector<Point>{{1,2},{3,4}});
+
+error: no matching function for call to 'dump(std::vector<Point>)'
+note: constraints not satisfied: the required expression '(os << t)' is invalid
+
+Add the missing operator<< in the right namespace for ADL, show a static_assert that documents the concept, and write a second overload for std::span using ranges.
+
+User: The Django 4.2 admin list page for Orders issues 600 queries per request. django-debug-toolbar shows the same SELECT repeated. Fix it and prove the query count in a test.
+
+class OrderAdmin(admin.ModelAdmin):
+    list_display = ("id", "customer_name", "line_count", "total")
+    def customer_name(self, obj): return obj.customer.full_name
+    def line_count(self, obj): return obj.lines.count()
+    def total(self, obj): return sum(l.price * l.qty for l in obj.lines.all())
+
+Use get_queryset with select_related, prefetch_related and Prefetch with a filtered queryset, annotate Count and Sum with F expressions and Coalesce for orders without lines, mark the columns sortable with admin.display(ordering=...), and add assertNumQueries to a TestCase using the admin changelist URL. Mention the cost of Count on joined multi-valued relations when two annotations are combined.
+
+User: I want a type-safe event emitter in TypeScript where the payload type depends on the event name, and listeners can be removed with the returned function. Here is my attempt that loses inference:
+
+class Emitter { private map = new Map<string, Function[]>(); on(name: string, fn: Function) { ... } emit(name: string, payload: any) { ... } }
+
+Design Emitter<Events extends Record<string, unknown>> with on<K extends keyof Events>(name: K, fn: (p: Events[K]) => void): () => void, once, and emit with a conditional tuple so events with void payload need no argument. Add a mapped type that prefixes names with "on" for a typed props object, show template literal types for namespaced events like "user:created", and write tsd or expectTypeOf tests that fail on a wrong payload.
+
+User: We need a zero-downtime migration on a 200M row Postgres table orders to split the JSON column meta into typed columns (channel text, coupon_id bigint). Write the Alembic migration plan and code.
+
+Constraints: no table rewrite or long ACCESS EXCLUSIVE lock, writes continue during the rollout, the app is deployed in rolling fashion so both old and new code must work, and we need a rollback path.
+
+Steps I expect: add nullable columns, dual-write via trigger or application code, backfill in batches of 10k with a keyset on id and sleep between batches, CREATE INDEX CONCURRENTLY, add NOT VALID check constraints then VALIDATE CONSTRAINT, flip reads behind a feature flag, then drop the old key in a later release. Show the SQL, the batched backfill loop in Python using SQLAlchemy 2.0 core, and how to monitor replication lag and lock waits with pg_stat_activity.
+
+User: In Rust I want a plugin registry with trait objects that can be configured from a TOML file using serde. This does not compile:
+
+trait Plugin { fn name(&self) -> &str; fn run(&mut self, input: &str) -> Result<String, Error>; }
+#[derive(Deserialize)] struct Config { plugins: Vec<Box<dyn Plugin>> }
+
+error[E0277]: the trait bound dyn Plugin: Deserialize<'_> is not satisfied
+error[E0038]: the trait Plugin cannot be made into an object because method clone_box returns Self
+
+Explain object safety, then implement internally tagged enum config with #[serde(tag = "type")] that builds the boxed plugins through a factory function, a Registry using HashMap<String, Box<dyn Fn(&toml::Value) -> Result<Box<dyn Plugin>>>>, thiserror for the error enum, and a unit test that loads a sample TOML with two plugins.

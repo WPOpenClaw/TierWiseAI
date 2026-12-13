@@ -1,0 +1,5 @@
+User: We need a zero-downtime migration on a 200M row Postgres table orders to split the JSON column meta into typed columns (channel text, coupon_id bigint). Write the Alembic migration plan and code.
+
+Constraints: no table rewrite or long ACCESS EXCLUSIVE lock, writes continue during the rollout, the app is deployed in rolling fashion so both old and new code must work, and we need a rollback path.
+
+Steps I expect: add nullable columns, dual-write via trigger or application code, backfill in batches of 10k with a keyset on id and sleep between batches, CREATE INDEX CONCURRENTLY, add NOT VALID check constraints then VALIDATE CONSTRAINT, flip reads behind a feature flag, then drop the old key in a later release. Show the SQL, the batched backfill loop in Python using SQLAlchemy 2.0 core, and how to monitor replication lag and lock waits with pg_stat_activity.

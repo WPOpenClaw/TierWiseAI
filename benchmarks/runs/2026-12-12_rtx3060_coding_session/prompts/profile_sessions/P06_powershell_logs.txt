@@ -1,0 +1,8 @@
+User: Write a PowerShell 5.1 script for our Windows build agents that rotates logs in D:\Agent\_diag. Keep 14 days, compress anything older than 2 days into monthly zip files, never touch files locked by running agents, and write a summary line to the Windows Event Log. It must support -WhatIf and return a non-zero exit code on failure.
+
+Requirements:
+- Use [CmdletBinding(SupportsShouldProcess)] and param validation for -Path and -RetentionDays.
+- Use Try/Catch with -ErrorAction Stop and Test-Path guards, no Write-Host for data.
+- Avoid Compress-Archive on files larger than 2 GB; fall back to System.IO.Compression.ZipFile.
+- Add Pester tests for the age filter and the locked-file skip.
+Also explain how to register it as a scheduled task running as a gMSA.

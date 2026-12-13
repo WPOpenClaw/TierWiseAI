@@ -1,0 +1,13 @@
+User: Our ASP.NET Framework 4.8 endpoint hangs under load and sometimes times out. I think it is an async deadlock. Review this C# and give a safe migration path.
+
+public ActionResult Report(int id) {
+    var data = _service.LoadAsync(id).Result;
+    return View(data);
+}
+public async Task<ReportData> LoadAsync(int id) {
+    var rows = await _repo.QueryAsync(id);
+    return Map(rows);
+}
+// Thread dump shows many threads blocked in Task.Wait on the AspNetSynchronizationContext.
+
+Explain why .Result blocks the captured context, show the async controller action, where ConfigureAwait(false) is appropriate in library code, how to propagate CancellationToken from the request, and write an xUnit test with a custom SynchronizationContext that reproduces the deadlock before the fix and passes afterward.

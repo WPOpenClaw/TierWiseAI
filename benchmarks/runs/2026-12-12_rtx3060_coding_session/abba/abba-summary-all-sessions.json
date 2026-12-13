@@ -1,0 +1,131 @@
+{
+ "session1-codingrepack-vs-agenticrepack": {
+  "config_a": "coding-repack",
+  "config_b": "agentic-repack",
+  "gen_a": 28.050301458651102,
+  "gen_b": 27.242170475775232,
+  "gen_b_minus_a": -0.8081309828758698,
+  "gen_pct": -2.8810064093861314,
+  "pp_a": 103.82503297462313,
+  "pp_b": 102.95273932010662,
+  "pp_b_minus_a": -0.8722936545165112,
+  "pp_pct": -0.8401573585146049,
+  "abba_v1_gen_delta": -0.8081309828758716,
+  "abba_v1_pp_delta": -0.8722936545165112,
+  "wall_s": 490.6867735385895,
+  "temp_min": 46.0,
+  "temp_max": 84.0,
+  "enforced_power_limit_w": [
+   95.0
+  ],
+  "power_limit_w": [
+   "None"
+  ],
+  "power_draw_mean_by_run": [
+   75.9,
+   78.4,
+   78.6,
+   80.2
+  ],
+  "vram_peak_by_run": [
+   5017.0,
+   5013.0,
+   5013.0,
+   5017.0
+  ],
+  "per_run_gen": [
+   28.234,
+   27.171,
+   27.313,
+   27.867
+  ],
+  "text_hashes_identical_across_A_B": false,
+  "distinct_output_hash_sets": 2
+ },
+ "session2-codingrepack-vs-stock": {
+  "config_a": "coding-repack",
+  "config_b": "stock-q4km-fit-on",
+  "gen_a": 25.25847162867438,
+  "gen_b": 29.111585047910538,
+  "gen_b_minus_a": 3.853113419236159,
+  "gen_pct": 15.254737008164652,
+  "pp_a": 104.30527596840341,
+  "pp_b": 97.91617888769419,
+  "pp_b_minus_a": -6.38909708070922,
+  "pp_pct": -6.125382461616451,
+  "abba_v1_gen_delta": 3.853113419236159,
+  "abba_v1_pp_delta": -6.38909708070922,
+  "wall_s": 542.5073382854462,
+  "temp_min": 56.0,
+  "temp_max": 82.0,
+  "enforced_power_limit_w": [
+   95.0
+  ],
+  "power_limit_w": [
+   "None"
+  ],
+  "power_draw_mean_by_run": [
+   78.9,
+   60.1,
+   68.1,
+   58.5
+  ],
+  "vram_peak_by_run": [
+   5017.0,
+   4247.0,
+   4247.0,
+   5017.0
+  ],
+  "per_run_gen": [
+   28.358,
+   28.686,
+   29.537,
+   22.159
+  ],
+  "text_hashes_identical_across_A_B": false,
+  "distinct_output_hash_sets": 2
+ },
+ "session2b-codingrepack-vs-stock-rerun": {
+  "config_a": "coding-repack",
+  "config_b": "stock-q4km-fit-on",
+  "gen_a": 28.829359038815902,
+  "gen_b": 30.182012748801455,
+  "gen_b_minus_a": 1.3526537099855531,
+  "gen_pct": 4.6919312641128705,
+  "pp_a": 105.9955792985538,
+  "pp_b": 99.1771812449079,
+  "pp_b_minus_a": -6.8183980536459075,
+  "pp_pct": -6.432719268829863,
+  "abba_v1_gen_delta": 1.3526537099855513,
+  "abba_v1_pp_delta": -6.8183980536459,
+  "wall_s": 470.74547934532166,
+  "temp_min": 53.0,
+  "temp_max": 84.0,
+  "enforced_power_limit_w": [
+   95.0
+  ],
+  "power_limit_w": [
+   "None"
+  ],
+  "power_draw_mean_by_run": [
+   78.7,
+   71.2,
+   72.2,
+   80.9
+  ],
+  "vram_peak_by_run": [
+   5017.0,
+   4247.0,
+   4247.0,
+   5017.0
+  ],
+  "per_run_gen": [
+   29.011,
+   30.079,
+   30.285,
+   28.648
+  ],
+  "text_hashes_identical_across_A_B": false,
+  "distinct_output_hash_sets": 2
+ }
+}

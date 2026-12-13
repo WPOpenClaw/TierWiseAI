@@ -1,0 +1,19 @@
+User: In our React 18 + TypeScript dashboard the polling hook shows stale filters after the user changes the dropdown. Please refactor useOrders and the two components that call it.
+
+// hooks/useOrders.ts
+export function useOrders(filters: OrderFilters) {
+  const [rows, setRows] = useState<Order[]>([]);
+  useEffect(() => {
+    const id = setInterval(async () => {
+      const res = await fetch("/api/orders?status=" + filters.status);
+      setRows(await res.json());
+    }, 5000);
+    return () => clearInterval(id);
+  }, []);
+  return rows;
+}
+
+// components/OrdersTable.tsx imports useOrders and passes { status, page }.
+// components/OrdersToolbar.tsx owns the status dropdown via useState.
+
+Explain the stale closure, fix the dependency array, add an AbortController so overlapping requests cannot race, type the response with a runtime guard, and show the updated code for all three files as a unified diff.

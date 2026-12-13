@@ -1,0 +1,12 @@
+User: Review this Rust tokio service. It hangs after a few hours and memory climbs slowly.
+
+let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Job>();
+tokio::spawn(async move {
+    while let Some(job) = rx.recv().await {
+        let guard = STATE.lock().unwrap();
+        process(job, &guard).await;
+    }
+});
+pub async fn submit(job: Job) { let _ = tx.send(job); }
+
+Problems I suspect: std::sync::Mutex guard held across an await, unbounded queue with no backpressure, and tasks that are never joined on shutdown. Rewrite it with a bounded channel, tokio::sync::Mutex or message passing, a CancellationToken for graceful shutdown, JoinSet for workers, and explain why clippy::await_holding_lock fires.

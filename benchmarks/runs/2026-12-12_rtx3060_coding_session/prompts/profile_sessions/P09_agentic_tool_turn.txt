@@ -1,0 +1,8 @@
+System: You are a coding agent. Tools: run_tests(path), read_file(path), apply_patch(diff), grep(pattern, glob). Reply with exactly one JSON tool call per turn.
+User: The test tests/test_cart.py::test_discount_rounding is failing on CI. Fix it.
+Assistant: {"tool":"run_tests","arguments":{"path":"tests/test_cart.py::test_discount_rounding"}}
+Tool result: FAILED tests/test_cart.py::test_discount_rounding - assert Decimal('19.99') == Decimal('20.00')  E  +  where Decimal('19.99') = Cart.total(...)
+Assistant: {"tool":"grep","arguments":{"pattern":"def total|quantize|ROUND_","glob":"shop/**/*.py"}}
+Tool result: shop/cart.py:61: def total(self): return sum(i.price * i.qty for i in self.items) * (1 - self.discount)
+shop/money.py:9: CENT = Decimal("0.01")
+User: Continue. Decide the next tool call, then after seeing the file, produce the patch that rounds half-up to cents at the final step only, and say which other call sites to check.

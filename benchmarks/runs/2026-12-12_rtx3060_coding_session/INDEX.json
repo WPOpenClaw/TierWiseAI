@@ -1,0 +1,8 @@
+{
+  "date_label": "2026-12-12 22:43–23:41 UTC",
+  "stamp": "2026-12-12_2243",
+  "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU (6 GB)",
+  "models": "Qwen4-35B-A3B UD-Q4_K_M (unsloth/Qwen4-35B-A3B-GGUF) + TierWise coding and agentic repacks at 5,400 MiB",
+  "domains": "coding sessions: 17 profiling, 9 held-out eval (ABBA speed + out-of-sample hit rate); coding, math, reasoning, writing, agentic (forced-token KL)",
+  "note": "Index row for a hand-packaged run folder that has RESULTS.md but no RESULTS.json. Read by tierwiseai.publish when it rebuilds benchmarks/runs/README.md."
+}

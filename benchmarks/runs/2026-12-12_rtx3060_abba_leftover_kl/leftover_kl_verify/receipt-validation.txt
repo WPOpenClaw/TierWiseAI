@@ -1,0 +1,63 @@
+receipt-qgate-q4km-vs-q2kxl-forced-kl.json tierwise.receipt.v1 quality_gate validate_receipt OK canonical OK floats= False hash_methods= {"binary_sha256": "sha256", "candidate_model_fingerprint_sha256": "tierwise.file_fingerprint.v1", "corpus_sha256": "tierwise.corpus_fingerprint.v1", "kl_binary_sha256": "sha256", "ple_sha256": "sha256", "ple_sha256_2": "sha256", "source_model_fingerprint_sha256": "tierwise.file_fingerprint.v1"}
+{"baseline": "UD-Q4_K_M", "baseline_ppl_e6": 2884872, "bootstrap_prompts": 5, "bootstrap_resamples": 2000, "bootstrap_seed": 20261211, "candidate_ppl_e6": 2847645, "delta_nll_e6": -12988, "delta_nll_se_e6": 5955, "kl_bootstrap_hi_e6": 128193, "kl_bootstrap_lo_e6": 51717, "kl_bootstrap_se_e6": 21020, "kl_closed_positions": 197, "kl_div_e6": 81515, "kl_div_max_e6": 8655146, "kl_infinite": false, "kl_intersection_positions": 0, "kl_leftover_positions": 443, "kl_mode": "forced", "kl_paired_hi_e6": 128193, "kl_paired_lo_e6": 51717, "kl_paired_se_e6": 21020, "kl_positions": 640, "kl_status": "ok", "kl_support": "topk_leftover_bucket", "label": "UD-Q2_K_XL", "passed": false, "ppl_change_pct_e3": -1290, "status": "fail", "top1_bootstrap_hi_bps": 8734, "top1_bootstrap_lo_bps": 8312, "top1_bootstrap_se_bps": 108, "top1_bps": 8531, "top1_paired_hi_bps": 8734, "top1_paired_lo_bps": 8312, "top1_paired_se_bps": 108}
+   {"delta_nll_e6": -14611, "domain": "coding", "kl_closed_positions": 34, "kl_div_e6": 43829, "kl_div_max_e6": 413444, "kl_intersection_positions": 0, "kl_leftover_positions": 94, "kl_status": "ok", "passed": false, "status": "fail", "top1_bps": 8125}
+   {"delta_nll_e6": -6044, "domain": "math", "kl_closed_positions": 52, "kl_div_e6": 171986, "kl_div_max_e6": 8655146, "kl_intersection_positions": 0, "kl_leftover_positions": 76, "kl_status": "ok", "passed": false, "status": "fail", "top1_bps": 8672}
+   {"delta_nll_e6": -1212, "domain": "reasoning", "kl_closed_positions": 51, "kl_div_e6": 66754, "kl_div_max_e6": 593042, "kl_intersection_positions": 0, "kl_leftover_positions": 77, "kl_status": "ok", "passed": false, "status": "fail", "top1_bps": 8594}
+   {"delta_nll_e6": -52539, "domain": "writing", "kl_closed_positions": 11, "kl_div_e6": 52114, "kl_div_max_e6": 1223434, "kl_intersection_positions": 0, "kl_leftover_positions": 117, "kl_status": "ok", "passed": false, "status": "fail", "top1_bps": 8828}
+   {"delta_nll_e6": -1222, "domain": "agentic", "kl_closed_positions": 49, "kl_div_e6": 72893, "kl_div_max_e6": 2008041, "kl_intersection_positions": 0, "kl_leftover_positions": 79, "kl_status": "ok", "passed": false, "status": "fail", "top1_bps": 8438}
+kl_mode forced verdict fail worst fail
+error_bars {"unit": "prompt", "resamples": 2000, "seed": 20261211, "n_prompts": 5, "kl": {"point": 0.08151527183625296, "se": 0.021020076104649406, "lo": 0.05171724029099073, "hi": 0.12819305200542017}, "top1": {"point": 0.853125, "se": 0.010828152929933315, "lo": 0.8312109375, "hi": 0.8734375}, "paired": {"kl": {"point": 0.08151527183625296, "se": 0.021020076104649406, "lo": 0.05171724029099073, "hi": 0.12819305200542017}, "top1": {"point": 0.853125, "se": 0.010828152929933315, "lo": 0.8312109375, "hi": 0.8734375}}}
+comparisons[0]/overall/kl_divergence 0.08151527183625294
+comparisons[0]/overall/kl_divergence_max 8.655146389544715
+comparisons[0]/overall/top1_agreement 0.853125
+comparisons[0]/overall/kl_support topk_leftover_bucket
+comparisons[0]/overall/kl_positions 640
+comparisons[0]/overall/kl_verdict fail
+comparisons[0]/overall/kl_leftover_positions 443
+comparisons[0]/overall/kl_closed_positions 197
+comparisons[0]/overall/kl_intersection_positions 0
+comparisons[0]/domains[0]/kl_divergence 0.04382887140058922
+comparisons[0]/domains[0]/kl_divergence_max 0.4134437257866449
+comparisons[0]/domains[0]/top1_agreement 0.8125
+comparisons[0]/domains[0]/kl_support topk_leftover_bucket
+comparisons[0]/domains[0]/kl_positions 128
+comparisons[0]/domains[0]/kl_verdict fail
+comparisons[0]/domains[0]/kl_leftover_positions 94
+comparisons[0]/domains[0]/kl_closed_positions 34
+comparisons[0]/domains[0]/kl_intersection_positions 0
+comparisons[0]/domains[1]/kl_divergence 0.17198605222343175
+comparisons[0]/domains[1]/kl_divergence_max 8.655146389544715
+comparisons[0]/domains[1]/top1_agreement 0.8671875
+comparisons[0]/domains[1]/kl_support topk_leftover_bucket
+comparisons[0]/domains[1]/kl_positions 128
+comparisons[0]/domains[1]/kl_verdict fail
+comparisons[0]/domains[1]/kl_leftover_positions 76
+comparisons[0]/domains[1]/kl_closed_positions 52
+comparisons[0]/domains[1]/kl_intersection_positions 0
+comparisons[0]/domains[2]/kl_divergence 0.0667543322004381
+comparisons[0]/domains[2]/kl_divergence_max 0.5930421812971524
+comparisons[0]/domains[2]/top1_agreement 0.859375
+comparisons[0]/domains[2]/kl_support topk_leftover_bucket
+comparisons[0]/domains[2]/kl_positions 128
+comparisons[0]/domains[2]/kl_verdict fail
+comparisons[0]/domains[2]/kl_leftover_positions 77
+comparisons[0]/domains[2]/kl_closed_positions 51
+comparisons[0]/domains[2]/kl_intersection_positions 0
+comparisons[0]/domains[3]/kl_divergence 0.052113889943288805
+comparisons[0]/domains[3]/kl_divergence_max 1.2234336928166312
+comparisons[0]/domains[3]/top1_agreement 0.8828125
+comparisons[0]/domains[3]/kl_support topk_leftover_bucket
+comparisons[0]/domains[3]/kl_positions 128
+comparisons[0]/domains[3]/kl_verdict fail
+comparisons[0]/domains[3]/kl_leftover_positions 117
+comparisons[0]/domains[3]/kl_closed_positions 11
+comparisons[0]/domains[3]/kl_intersection_positions 0
+comparisons[0]/domains[4]/kl_divergence 0.07289321341351687
+comparisons[0]/domains[4]/kl_divergence_max 2.008041183607082
+comparisons[0]/domains[4]/top1_agreement 0.84375
+comparisons[0]/domains[4]/kl_support topk_leftover_bucket
+comparisons[0]/domains[4]/kl_positions 128
+comparisons[0]/domains[4]/kl_verdict fail
+comparisons[0]/domains[4]/kl_leftover_positions 79
+comparisons[0]/domains[4]/kl_closed_positions 49
+comparisons[0]/domains[4]/kl_intersection_positions 0

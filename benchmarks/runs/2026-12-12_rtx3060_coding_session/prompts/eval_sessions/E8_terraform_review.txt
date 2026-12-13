@@ -1,0 +1,13 @@
+User: Review this Terraform module change for an AWS S3 bucket and IAM role. Point out security, drift and state problems and rewrite the HCL.
+
+resource "aws_s3_bucket" "logs" { bucket = "acme-logs" acl = "public-read" }
+resource "aws_iam_role_policy" "writer" {
+  role = aws_iam_role.app.id
+  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = "s3:*", Resource = "*" }] })
+}
+variable "env" { default = "prod" }
+terraform { backend "local" {} }
+
+Plan output says: Plan: 1 to add, 0 to change, 1 to destroy (aws_s3_bucket.logs must be replaced because bucket name changed).
+
+Give the least-privilege policy using aws_iam_policy_document, block public access, enable versioning, SSE-KMS and lifecycle rules, move state to an S3 backend with DynamoDB locking, avoid replacement with a moved block, and add terraform validate, tflint and checkov to CI.

@@ -1,0 +1,9 @@
+User: The Django 4.2 admin list page for Orders issues 600 queries per request. django-debug-toolbar shows the same SELECT repeated. Fix it and prove the query count in a test.
+
+class OrderAdmin(admin.ModelAdmin):
+    list_display = ("id", "customer_name", "line_count", "total")
+    def customer_name(self, obj): return obj.customer.full_name
+    def line_count(self, obj): return obj.lines.count()
+    def total(self, obj): return sum(l.price * l.qty for l in obj.lines.all())
+
+Use get_queryset with select_related, prefetch_related and Prefetch with a filtered queryset, annotate Count and Sum with F expressions and Coalesce for orders without lines, mark the columns sortable with admin.display(ordering=...), and add assertNumQueries to a TestCase using the admin changelist URL. Mention the cost of Count on joined multi-valued relations when two annotations are combined.

@@ -1,0 +1,57 @@
+{
+  "artifacts": {
+    "corpus_sha256": "e16d2f7ad68887cfd46daa07b49eae151efd9b3bf21a302981d133045d624b55",
+    "profile_sha256": "685fa61601322f30cdec563aca335e826068673b96c4c2b24e19afa178c28900",
+    "source_model_fingerprint_sha256": "385f2d0e58fa15b0ddad6e06874239efdc829849954602c302fcf6a55d84b907"
+  },
+  "command": "profile",
+  "created_at": "2026-12-12T22:57:44Z",
+  "data_classes": [
+    "routing_profile",
+    "eval_corpus"
+  ],
+  "destination": "ezai_local_inference",
+  "evidence_refs": [
+    "385f2d0e58fa15b0ddad6e06874239efdc829849954602c302fcf6a55d84b907",
+    "685fa61601322f30cdec563aca335e826068673b96c4c2b24e19afa178c28900",
+    "e16d2f7ad68887cfd46daa07b49eae151efd9b3bf21a302981d133045d624b55"
+  ],
+  "file_bytes": {
+    "corpus": 2617100,
+    "profile": 131769,
+    "source_model": 23664328800
+  },
+  "flags": {
+    "cmd": "profile",
+    "imatrix": null,
+    "llama_imatrix": "llama-imatrix",
+    "model": "E:\\TierWise\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "name": "Qwen4-35B-A3B-UD-Q4_K_M-coding-heldout-eval",
+    "output": "E:\\TierWise\\results\\2026-12-12_coding_session_study\\profile-coding-heldout-eval-2026-12-12.json",
+    "profile_cmd": "task",
+    "prompt_dir": null,
+    "prompts": null,
+    "trace": "E:\\TierWise\\results\\2026-12-12_coding_session_study\\coding_eval_merged.mct1"
+  },
+  "hash_methods": {
+    "corpus_sha256": "sha256",
+    "profile_sha256": "sha256",
+    "source_model_fingerprint_sha256": "tierwise.file_fingerprint.v1"
+  },
+  "metrics": {
+    "n_layers": 40,
+    "name": "Qwen4-35B-A3B-UD-Q4_K_M-coding-heldout-eval",
+    "passed": true,
+    "profile_passed": true,
+    "status": "ok",
+    "written": true
+  },
+  "oversight_required": false,
+  "purpose": "model_optimisation_verification",
+  "review_status": "working-draft",
+  "run_id": "tw-profile-20261212T225744Z-d285374a",
+  "schema_version": "tierwise.receipt.v1",
+  "scope": "tierwise.profile",
+  "stage": "profile",
+  "tierwise_version": "0.4.0a1"
+}

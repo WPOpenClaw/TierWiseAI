@@ -1,0 +1,14 @@
+User: This Python 3.12 asyncio crawler sometimes hangs at shutdown and swallows exceptions. Rework it with structured concurrency.
+
+async def crawl(urls):
+    tasks = [asyncio.create_task(fetch(u)) for u in urls]
+    done = await asyncio.gather(*tasks, return_exceptions=True)
+    return [d for d in done if not isinstance(d, Exception)]
+async def fetch(u):
+    async with aiohttp.ClientSession() as s:
+        async with s.get(u) as r:
+            return await r.text()
+RuntimeWarning: coroutine 'fetch' was never awaited
+Task exception was never retrieved: aiohttp.client_exceptions.ServerDisconnectedError
+
+Use asyncio.TaskGroup with ExceptionGroup handling via except*, one shared ClientSession, asyncio.Semaphore for concurrency limits, asyncio.timeout per request, tenacity-style retry with jitter, graceful SIGINT handling, and a pytest-asyncio test using aioresponses that proves cancellation propagates.

@@ -1,0 +1,42 @@
+{
+ "mass_tolerance": 0.01,
+ "domains": {
+  "coding": {
+   "n": 128,
+   "no_observable_tail": 39,
+   "min_sum": 0.3638682750808762,
+   "max_sum": 0.9999882085140595,
+   "mean_sum": 0.9044787465319342
+  },
+  "math": {
+   "n": 128,
+   "no_observable_tail": 60,
+   "min_sum": 0.0006087794987103695,
+   "max_sum": 0.9999986943430704,
+   "mean_sum": 0.9423621428487977
+  },
+  "reasoning": {
+   "n": 128,
+   "no_observable_tail": 58,
+   "min_sum": 0.24843924809461676,
+   "max_sum": 0.9999486729691258,
+   "mean_sum": 0.93978592228058
+  },
+  "writing": {
+   "n": 128,
+   "no_observable_tail": 14,
+   "min_sum": 0.10427436193509075,
+   "max_sum": 0.9999996491396669,
+   "mean_sum": 0.7106040909261251
+  },
+  "agentic": {
+   "n": 128,
+   "no_observable_tail": 53,
+   "min_sum": 0.22389778706549765,
+   "max_sum": 0.9999774769451897,
+   "mean_sum": 0.8789082505043869
+  }
+ },
+ "total": 640,
+ "total_no_tail": 224
+}

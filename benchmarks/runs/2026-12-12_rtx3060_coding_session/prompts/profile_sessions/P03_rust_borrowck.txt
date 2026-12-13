@@ -1,0 +1,21 @@
+User: cargo build fails and I do not understand the borrow checker message.
+
+error[E0502]: cannot borrow self.items as mutable because it is also borrowed as immutable
+  --> src/inventory.rs:57:13
+   |
+55 |         let first = self.items.iter().find(|i| i.sku == sku);
+   |                     ---------- immutable borrow occurs here
+57 |             self.items.push(Item::new(sku, qty));
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+58 |         }
+59 |         first.map(|i| i.qty)
+
+pub fn add_or_get(&mut self, sku: &str, qty: u32) -> Option<u32> {
+    let first = self.items.iter().find(|i| i.sku == sku);
+    if first.is_none() {
+        self.items.push(Item::new(sku, qty));
+    }
+    first.map(|i| i.qty)
+}
+
+Rewrite it with the entry API on a HashMap<String, Item> or with position(), explain why the original cannot compile, and add a doc test.

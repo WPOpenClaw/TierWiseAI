@@ -1,0 +1,5 @@
+User: I want a type-safe event emitter in TypeScript where the payload type depends on the event name, and listeners can be removed with the returned function. Here is my attempt that loses inference:
+
+class Emitter { private map = new Map<string, Function[]>(); on(name: string, fn: Function) { ... } emit(name: string, payload: any) { ... } }
+
+Design Emitter<Events extends Record<string, unknown>> with on<K extends keyof Events>(name: K, fn: (p: Events[K]) => void): () => void, once, and emit with a conditional tuple so events with void payload need no argument. Add a mapped type that prefixes names with "on" for a typed props object, show template literal types for namespaced events like "user:created", and write tsd or expectTypeOf tests that fail on a wrong payload.

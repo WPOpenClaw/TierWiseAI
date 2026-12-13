@@ -1,0 +1,9 @@
+User: In Rust I want a plugin registry with trait objects that can be configured from a TOML file using serde. This does not compile:
+
+trait Plugin { fn name(&self) -> &str; fn run(&mut self, input: &str) -> Result<String, Error>; }
+#[derive(Deserialize)] struct Config { plugins: Vec<Box<dyn Plugin>> }
+
+error[E0277]: the trait bound dyn Plugin: Deserialize<'_> is not satisfied
+error[E0038]: the trait Plugin cannot be made into an object because method clone_box returns Self
+
+Explain object safety, then implement internally tagged enum config with #[serde(tag = "type")] that builds the boxed plugins through a factory function, a Registry using HashMap<String, Box<dyn Fn(&toml::Value) -> Result<Box<dyn Plugin>>>>, thiserror for the error enum, and a unit test that loads a sample TOML with two plugins.
