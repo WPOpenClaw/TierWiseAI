@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping measure **TierWiseAI** (Alpha, `0.4.0a1`). Today only one machine has been measured: an RTX 3060 Laptop (6 GB VRAM, 32 GB RAM, Windows 11, llama.cpp `b13104`). Runs on **8-16 GB** cards are the most wanted; 6 GB and 24 GB cards are welcome too.
+        Thanks for helping measure **TierWiseAI** (Alpha, `0.5.0a1`). Today only one machine has been measured: an RTX 3060 Laptop (6 GB VRAM, 32 GB RAM, Windows 11, llama.cpp `b13104`). Runs on **8-16 GB** cards are the most wanted; 6 GB and 24 GB cards are welcome too.
 
         **Before you start**
         - Run `tierwise --version` and use the exact commands from the [planner](https://huggingface.co/spaces/ezaihelp/tierwise-planner) or `docs/PHASE2_SPRINT2.md`.
@@ -79,7 +79,7 @@ body:
     attributes:
       label: TierWiseAI version
       description: Output of `tierwise --version`.
-      placeholder: tierwiseai 0.4.0a1 (alpha)
+      placeholder: tierwiseai 0.5.0a1 (alpha)
     validations:
       required: true
   - type: input

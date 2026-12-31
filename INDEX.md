@@ -156,7 +156,7 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [ezaihelp](https://huggingface.co/ezaihelp) — Hugging Face org.
 - [ezaihelp/tierwise-planner](https://huggingface.co/spaces/ezaihelp/tierwise-planner) — interactive VRAM/tier planner Space.
 - [ezaihelp/tierwise-qwen4-profiles](https://huggingface.co/datasets/ezaihelp/tierwise-qwen4-profiles) — routing profiles, selected bench runs, and the six Sprint 1 and Sprint 2 JSON receipts in `results/`.
-- [Alpha (0.4.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.4.0a1) — current GitHub pre-release.
+- [Alpha (0.5.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.5.0a1) — current GitHub pre-release.
 - [llama-patched-b13104](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) — patched llama.cpp binaries. Tag commit `e7141d3` has patches `0001`–`0004` only. `0005` and `0006` are in this tree, pending a fresh binary build.
 - [`.github/ISSUE_TEMPLATE/benchmark-submission.yml`](.github/ISSUE_TEMPLATE/benchmark-submission.yml) — community benchmark submission. `benchmarks/runs/` still has only the RTX 3060 Laptop.
 

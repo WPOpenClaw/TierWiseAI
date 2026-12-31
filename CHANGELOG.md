@@ -4,7 +4,7 @@
 
 ## 0.5.0a1 — Alpha
 
-Prepared on 31 Dec 2026. TierWiseAI is now alpha: the core job works and we use it for real work, with rough edges and known gaps.
+Prepared on 31 Dec 2026. This is an alpha: the core job works and we use it for real work, with rough edges and known gaps.
 
 - This adds the changes merged since `0.4.0a1`.
 - Quality checks now measure KL divergence and top-1 agreement, including forced-token checks ([#66](https://github.com/WPOpenClaw/TierWiseAI/pull/66), [#68](https://github.com/WPOpenClaw/TierWiseAI/pull/68), [#72](https://github.com/WPOpenClaw/TierWiseAI/pull/72), [#73](https://github.com/WPOpenClaw/TierWiseAI/pull/73)).

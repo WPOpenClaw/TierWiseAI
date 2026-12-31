@@ -1,7 +1,7 @@
 # TierWiseAI
 
-**Alpha** (`0.4.0a1`, GitHub pre-release
-[Alpha (0.4.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.4.0a1)).
+**Alpha** (`0.5.0a1`, GitHub pre-release
+[Alpha (0.5.0a1)](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/TierWiseAI-0.5.0a1)).
 Hardware-aware autotuner, test harness, and scheduler
 for Mixture-of-Experts inference on [llama.cpp](https://github.com/ggml-org/llama.cpp).
 It is a planner and a wrapper. It is not a fork of llama.cpp. The patch series
@@ -43,8 +43,8 @@ See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for what has been tested and th
 
 ## Release and hosted copies
 
-`0.4.0a1` is the current published alpha. Commits on `main` after that tag are
-listed under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
+`0.5.0a1` is the current published alpha. See [CHANGELOG.md](CHANGELOG.md)
+and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
 Patched llama.cpp binaries are the separate release
 [`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104)
@@ -79,7 +79,7 @@ has only the RTX 3060 Laptop.
 
 [ROADMAP.md](ROADMAP.md) is the full positioning. The short form:
 
-- With drafting off, repack is lossless on the quantized weight bytes: bit-exact publisher bytes, reordered into a hot prefix and a `.weight.cold` tail, with no re-quantization. Router rows move with the experts. Outputs are numerically equivalent within GPU/CPU placement noise, not bit-identical logits. On 12 Dec 2026 an RTX 3060 Laptop 6 GB run of Qwen4-35B-A3B `UD-Q4_K_M` measured that. The same stock config launched twice was 0.0 KL, top-1 1.0, and 640/640 identical top-10 distributions. Repack versus stock with every expert on CPU was mean KL 0.01761 and top-1 96.3% over 136 paired tokens. Stock `--fit on` versus stock `-cmoe` was mean KL 0.01279 and top-1 86.1% over 36 paired tokens. The hot/cold split changes summation order, and that drift is the same order as moving stock experts between GPU and CPU. Sprint 2 scored the stock files only.
+- With drafting off, the repack is lossless on quantized weight bytes. Publisher bytes are reordered into a hot prefix and a `.weight.cold` tail, with no re-quantization. Router rows move with the experts. It is numerically equivalent on outputs within GPU/CPU placement noise. On 12 Dec 2026 an RTX 3060 Laptop 6 GB run of Qwen4-35B-A3B `UD-Q4_K_M` measured that. The same stock config launched twice was 0.0 KL, top-1 1.0, and 640/640 identical top-10 distributions. Repack versus stock with every expert on CPU was mean KL 0.01761 and top-1 96.3% over 136 paired tokens. Stock `--fit on` versus stock `-cmoe` was mean KL 0.01279 and top-1 86.1% over 36 paired tokens. The hot/cold split changes summation order, and that drift is the same order as moving stock experts between GPU and CPU. Sprint 2 scored the stock files only.
 - Opt-in MTP (`--fast-interactive`, `--spec-type draft-mtp`) is a different path. Sprint 1 records `text_stable: false` on math and coding. Sprint 2 records `text_matches_control: false` on `UD-Q2_K_XL` `repacked-mtp2[none]`.
 - `tierwise quality-gate` is a smoke test of the built-in corpus. It is not a general quality benchmark. A negative delta NLL on that corpus means no measurable loss on this corpus. KL and top-1 agreement are opt-in (`--kl-runner` or `--kl-logits`). `--kl-mode forced` teacher-forces corpus prefixes. `--kl-mode greedy-prefix` scores each model's own continuation. The report and the receipt name the mode. Top-k logprobs are labeled `topk_leftover_bucket` when any scored position has an observable tail, and `topk_intersection_renormalized` when every position sums to about 1 or the probabilities are missing. Neither label is a full-vocabulary KL. A missing distribution is `kl_status: unavailable`, not a KL of 0. Official b13104 `llama-perplexity` cannot load a repacked GGUF (`check_tensor_dims`); the patched workflow builds `llama-perplexity` for that shape.
 - `quality-gate`, `spec-ab`, `bench`, `profile task`, and `repack` accept `--receipt` and write a float-free `tierwise.receipt.v1` file (hashes and fixed-point metrics, no prompt text). Exit codes are 0 pass, 1 gate failure, 2 CLI error, 3 runtime error. See [docs/RECEIPTS.md](docs/RECEIPTS.md). `spec-ab` exits 0 when `text_stable` is false unless `--require-text-stable` or `--require-stable-domains` is set.
