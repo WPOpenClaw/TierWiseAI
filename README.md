@@ -39,6 +39,8 @@ Hosted benchmark pages:
 - [The interactive 5-domain report](https://tierwiseai-5-domain-benchmark-o76w.pages.grok.bot/):
   the hosted page from the earlier bench.
 
+See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for what has been tested and the known limits.
+
 ## Release and hosted copies
 
 `0.4.0a1` is the current published alpha. Commits on `main` after that tag are

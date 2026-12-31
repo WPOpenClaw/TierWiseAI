@@ -146,7 +146,8 @@ The AA suite is `coding`, `math`, `science`, `agentic`, `reasoning`, `terminal_s
 - [`docs/results/2026-12-09-laptop-3060-3way.md`](docs/results/2026-12-09-laptop-3060-3way.md) — pre-fix 512-token 3-way paste.
 - [`docs/results/2026-12-09-laptop-3060-3way-fixed.md`](docs/results/2026-12-09-laptop-3060-3way-fixed.md) — verified post-fix laptop numbers.
 - [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) — how those laptop numbers were produced, and how to build the patched llama.cpp binaries.
-- [`CHANGELOG.md`](CHANGELOG.md) — release notes. `0.4.0a1` is the published alpha. Later `main` commits are under Unreleased.
+- [`CHANGELOG.md`](CHANGELOG.md) — release notes.
+- [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md) — what has been tested, what has not, and known limits.
 - [`CREDITS.md`](CREDITS.md) — thanks to upstream projects, pull-request authors, and model creators.
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — ideas and licenses, no copied GPL.
 

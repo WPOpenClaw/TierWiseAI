@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.5.0a1 — Alpha
+
+Prepared on 31 Dec 2026. TierWiseAI is now alpha: the core job works and we use it for real work, with rough edges and known gaps.
+
+- This adds the changes merged since `0.4.0a1`.
+- Quality checks now measure KL divergence and top-1 agreement, including forced-token checks ([#66](https://github.com/WPOpenClaw/TierWiseAI/pull/66), [#68](https://github.com/WPOpenClaw/TierWiseAI/pull/68), [#72](https://github.com/WPOpenClaw/TierWiseAI/pull/72), [#73](https://github.com/WPOpenClaw/TierWiseAI/pull/73)).
+- Several commands can write hash-only receipts. These receipts do not store prompt text or model output.
+- New opt-in ABBA benchmark sessions compare two setups. A new opt-in mode ranks experts across all layers ([#72](https://github.com/WPOpenClaw/TierWiseAI/pull/72)).
+- Telemetry now records GPU power limits ([#72](https://github.com/WPOpenClaw/TierWiseAI/pull/72)).
+- Patch `0006` adds sparse flash attention for a `q4_0` KV cache. Credit goes to the upstream authors ([#67](https://github.com/WPOpenClaw/TierWiseAI/pull/67)).
+- The build workflow now builds a patched `llama-perplexity`. This release does not add new prebuilt binaries.
+- New laptop benchmark results and a refreshed reproduction guide are included ([#69](https://github.com/WPOpenClaw/TierWiseAI/pull/69), [#74](https://github.com/WPOpenClaw/TierWiseAI/pull/74), [#75](https://github.com/WPOpenClaw/TierWiseAI/pull/75)).
+
+The repack is lossless on quantized weight bytes. It is numerically equivalent on outputs within GPU/CPU placement noise.
+
+See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for what has and has not been tested.
+
+### Detailed changes
+
 - `topk_leftover_bucket` stays engaged on an unrenormalized top-k stream that mixes confident tokens (top-k mass within 0.01 of 1) with positions that have an observable tail. A confident head is scored on the reported probabilities and counted as `kl_closed_positions`. It no longer rescores the run as `topk_intersection_renormalized`. A run where every position sums to about 1, or where the probabilities are missing or invalid, still uses the intersection and does not invent a zero tail. The receipt stores the integer counts `kl_leftover_positions`, `kl_closed_positions`, and `kl_intersection_positions`. Older receipts that omit them stay valid. No new benchmark numbers.
 - `tierwise quality-gate` collects KL from llama.cpp b13104 generated-token logprobs. `echo` and `n_predict: 0` return no prompt logprobs on that server, so `--kl-mode forced` teacher-forces each corpus prefix with `n_predict: 1`, and `--kl-mode greedy-prefix` scores each model's own temperature-0 continuation. The report and the `tierwise.receipt.v1` file name the mode (`forced`, `greedy-prefix`, or `logits-file`). An empty distribution stays `kl_status: unavailable` and exit 3. `--kl-baseline-arg` / `--kl-candidate-arg` and `--baseline-extra` / `--candidate-extra` / `--candidate-runner` let stock `--fit on` and a repacked `-ngl 99 --fit off -ot` run in one command. An unpatched `llama-perplexity` that hits `check_tensor_dims` on a repacked GGUF prints that a patched `llama-perplexity` is required.
 - `.github/workflows/build-patched-llama.yml` builds and packages `llama-perplexity` next to `llama-cli`, `llama-server`, and `llama-completion` on Linux CPU and Windows CUDA. The published [`llama-patched-b13104`](https://github.com/WPOpenClaw/TierWiseAI/releases/tag/llama-patched-b13104) archives (tag commit `e7141d3`) do not include that binary yet.
